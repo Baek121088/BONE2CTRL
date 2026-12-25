@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """AI layout for the Face Board: prompt → JSON plan → deterministic board.
 
-The automatic board guesses what every morph does from its name, which goes wrong on
-models with unusual names. Here an AI chat does the guessing instead:
+Where a morph belongs is measured from the points it moves (face_motion), so no AI is needed for
+that. An AI chat can improve the meaning and the short names of morphs with unusual names:
 
-1. build_prompt() lists every morph (name, Japanese name, PMX panel, current guess) and
-   the fixed ROLES vocabulary the board understands.
+1. build_prompt() lists every morph (name, original name, measured place and movement, current
+   role) and the fixed ROLES vocabulary the board understands.
 2. The user pastes the prompt into any AI chat and copies back its JSON answer.
 3. parse_plan() validates the JSON; save_plan() stores it on the blendShape node.
 4. facial_rig.build_facial_gui_board() then places every morph by its role, so the same
@@ -164,11 +164,38 @@ def collect_morphs(bs_target):
     return rows
 
 
+PLACES = {"Brow": "brow", "Eye": "eye", "Cheek": "nose/cheek", "Mouth": "mouth", "Teeth": "teeth/tongue",
+          "Whole": "whole face"}
+
+
+def facts(bs_target):
+    """[{name, original, place, moves, role, label}] as measured, for an AI to read."""
+    from . import expressions, face_scene
+
+    nodes = _bs_list(bs_target)
+    table = expressions.seats(nodes, load_plan(bs_target))
+    info = face_scene._info(nodes)
+    out = []
+    for name, seat in table.items():
+        r = seat.reading
+        place = "body" if r.body else "moves nothing" if r.still else PLACES.get(r.place, "unknown")
+        if r.place:
+            place += {"L": ", left", "R": ", right"}.get(r.side, ", both sides")
+        moves = " ".join(r.motion) or "-"
+        if r.same:
+            moves += " (same as {})".format(r.same)
+        elif r.opposite:
+            moves += " (opposite of {})".format(r.opposite)
+        out.append(dict(name=name, original=info.get(name, {}).get("jp", ""), place=place, moves=moves,
+                        role=seat.role, label=seat.label))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # prompt
 # ---------------------------------------------------------------------------
-def build_prompt(bs_target, max_sliders=64):
-    rows = collect_morphs(bs_target)
+def build_prompt(bs_target, max_sliders=0):
+    rows = facts(bs_target)
     if not rows:
         raise RuntimeError(T("No blendshape node."))
     role_lines = []
@@ -178,12 +205,15 @@ def build_prompt(bs_target, max_sliders=64):
             region = reg
             role_lines.append("[{}]".format(reg or "none"))
         role_lines.append("  {:<12} {}".format(name, meaning))
-    morph_lines = ["# | morph name (Maya) | Japanese name | PMX panel | current guess | brow hint"]
-    for i, (t, jp, panel, reg, lbl) in enumerate(rows):
-        hint=brow_layout.infer(t,jp,lbl,reg)
-        morph_lines.append("{} | {} | {} | {} | {}/{} | {}".format(i,t,jp or "-",panel or "-",reg,lbl,hint or "-"))
+    morph_lines = ["# | morph name (Maya) | original name | measured place | measured movement | current role | current label"]
+    for i, m in enumerate(rows):
+        morph_lines.append("{} | {} | {} | {} | {} | {} | {}".format(
+            i, m["name"], m["original"] or "-", m["place"], m["moves"], m["role"], m["label"]))
+    limited = max_sliders and max_sliders < len(rows)
     return PROMPT_TEMPLATE.format(
-        count=len(rows), max_sliders=max_sliders,
+        count=len(rows),
+        limit=" Keep at most {} non-skip morphs; skip the least useful ones first.".format(max_sliders) if limited else "",
+        check_limit="\n- Non-skip count is <= {}.".format(max_sliders) if limited else "",
         roles="\n".join(role_lines), morphs="\n".join(morph_lines))
 
 
@@ -196,8 +226,12 @@ Assign every blendShape morph ({count} total) in <morphs> to one ROLE from <role
 - Eye: two side boxes plus a center box. The user chooses which side is shown on screen left. Never invert the anatomical role to simulate this.
 - NoseCheek: nose, blush and cheek controls.
 - Mouth: JawOpen controls the central handle. A I U E O are independent speech controls.
-- TeethTongue and Other: side panel.
+- Everything else stands beside the head at the height of the part it moves. Numbered variants share one handle.
 </board_layout>
+
+<measured>
+"measured place" and "measured movement" come from the points each morph moves on this character. The place and the side are facts: choose a role of that part and side. What you decide is the meaning (which role) and a clear short label.
+</measured>
 
 <brow_rules>
 Read the original PMX Japanese name first, then the alias. Do not infer the side from list order, numbering, or screen X.
@@ -213,8 +247,8 @@ Uncertain shapes use BrowExtra, BrowExtra_L or BrowExtra_R. Never fill the oppos
 2. "role" must be an exact role name from <roles>. Use each specific role at most once; put additional similar morphs on the matching *Extra role with a short "label".
 3. Left / right always refers to the CHARACTER's own anatomical left / right. In MMD, ウィンク / ウィンク２ without 右 is the LEFT eye, and ウィンク右 / ｳｨﾝｸ２右 is the RIGHT eye (左 = left, 右 = right).
 4. "label" (required only for *Extra and Other roles): ASCII `[A-Za-z0-9_]`, max 12 characters, ending in `_L` or `_R` for one-sided morphs (e.g. "PupilSmall", "Pout", "Fang", "Tears").
-5. Use "skip" for non-facial morphs: mesh on/off toggles, debug/physics morphs, exact duplicates, glasses, hair/body morphs, line or shadow overlays. Keep at most {max_sliders} non-skip morphs; skip the least useful ones first.
-6. Treat PMX panel (`eyebrow` / `eye` / `mouth` / `other`) and Japanese name as primary signals. Do NOT blindly copy the "current guess" column — it is frequently wrong.
+5. Use "skip" for non-facial morphs: mesh on/off toggles, debug/physics morphs, exact duplicates, glasses, hair/body morphs, line or shadow overlays.{limit}
+6. "current role" is what the board uses without your answer. Keep it when the names give no better meaning; correct it when the original name or the movement says something else.
 7. Output ONLY one ```json code block matching <output_schema>. No prose outside the JSON block.
 </rules>
 
@@ -225,10 +259,10 @@ Uncertain shapes use BrowExtra, BrowExtra_L or BrowExtra_R. Never fill the oppos
 <examples>
 <example>
 <input>
-0 | mabataki | まばたき | eye | Eye/Blink
-1 | wink2 | ウィンク２ | eye | Eye/Wink
-2 | hitomi_s | 瞳小 | eye | Other/hitomi_s
-3 | kesu | 眼鏡消 | other | Other/kesu
+0 | mabataki | まばたき | eye, both sides | Close | Blink | Blink
+1 | wink2 | ウィンク２ | eye, left | Close | EyeExtra_L | Wink2
+2 | hitomi_s | 瞳小 | eye, both sides | Small | EyeExtra | PupilSmall
+3 | kesu | 眼鏡消 | whole face, both sides | Back | Other | Hide
 </input>
 <output>
 ```json
@@ -240,8 +274,7 @@ Uncertain shapes use BrowExtra, BrowExtra_L or BrowExtra_R. Never fill the oppos
 
 <verification>
 Before emitting JSON, verify:
-- Total items in "morphs" equals {count} and no morph is duplicated or missing.
-- Non-skip count is <= {max_sliders}.
+- Total items in "morphs" equals {count} and no morph is duplicated or missing.{check_limit}
 - Every specific (non-*Extra, non-Other, non-skip) role is used at most once.
 </verification>
 
@@ -291,9 +324,13 @@ def parse_plan(text, bs_target):
     else:
         raise RuntimeError(T("Unexpected JSON shape: use {\"morphs\": [...]}."))
 
-    rows=collect_morphs(bs_target)
-    hints={t:brow_layout.infer(t,jp,label,reg) for t,jp,_,reg,label in rows}
-    known = list(hints)
+    from .expressions import profile
+
+    rows = collect_morphs(bs_target)
+    known = [row[0] for row in rows]
+    # only the Classic layout corrects an answer about brows by the name; the other layouts measured the place
+    hints = {t: brow_layout.infer(t, jp, label, reg) for t, jp, _, reg, label in rows
+             } if profile(bs_target) == "Classic" else {}
     by_lower = {k.lower(): k for k in known}
     plan, unknown_morphs, unknown_roles, dup_roles, twice = {}, [], [], [], []
     used_specific = {}
@@ -314,8 +351,8 @@ def parse_plan(text, bs_target):
         if not role:
             unknown_roles.append("{} → {}".format(morph, role_raw))
             role = "Other"
-        if hints[morph]:
-            role=brow_layout.resolve({"role":role},hints[morph])
+        if hints.get(morph):
+            role = brow_layout.resolve({"role": role}, hints[morph])
         info = ROLE_INFO[role]
         if info[3] is not None:  # specific role: the board slot can take one morph
             if role in used_specific:
@@ -328,6 +365,9 @@ def parse_plan(text, bs_target):
             else:
                 used_specific[role] = morph
         plan[morph] = {"role": role, "label": label}
+    for morph, kept in load_plan(bs_target).items():
+        if kept.get("manual") and morph in known:
+            plan[morph] = kept  # what the user placed by hand stays
     missing = [m for m in known if m not in plan]
     report = {
         "total": len(known),

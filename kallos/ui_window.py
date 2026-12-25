@@ -43,6 +43,7 @@ from . import (
     bone_renamer,
     ctrl_library,
     facial_ai,
+    face_scene,
     facial_rig,
     finger_roll,
     character,
@@ -79,8 +80,8 @@ from .ui_style import (
 
 WIN_NAME = "kallosWindow"
 PRODUCT = "BONE2CTRL"
-VERSION = "0.0.2"
-VERSION_LABEL = "Beta v0.0.2"
+VERSION = "0.0.3"
+VERSION_LABEL = "Beta v0.0.3"
 _WINDOW = {"ref": None}
 
 
@@ -1522,6 +1523,8 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self.chk_skip_fkik = self._check(T("Skip joints that belong to an IK/FK rig"), True)
         self.chk_skip_exist = self._check(T("Skip joints that already have a control"), True)
         fal.addLayout(self._row(self.chk_skip_fkik, self.chk_skip_exist))
+        self.chk_skip_idle = self._check(T("Skip end joints that move nothing"), True)
+        fal.addWidget(self.chk_skip_idle)
         fal.addWidget(self._note(T("Left / right name rules are in Settings → Naming.")))
         v2.addWidget(fadv_g)
 
@@ -2454,7 +2457,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self.facial_badge = QtWidgets.QLabel(T("Not scanned yet"))
         self.facial_badge.setObjectName("BadgeWarn")
         self.facial_badge.setWordWrap(True)
-        refresh = self._btn(T("Refresh"), self._refresh_facial_ui)
+        refresh = self._btn(T("Refresh"), self._rescan_face)
         refresh.setSizePolicy(
             qt_enum(QtWidgets.QSizePolicy, "Policy", "Fixed"),
             qt_enum(QtWidgets.QSizePolicy, "Policy", "Fixed"),
@@ -2469,8 +2472,10 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
                                          ("above_head", T("Above the head"))])
         self.fac_scale_sp = self._dspin(0.4, 2.5, 1.0, 0.1)
         self.fac_max_spin = NoWheelSpinBox()
-        self.fac_max_spin.setRange(4, 200)
-        self.fac_max_spin.setValue(64)
+        self.fac_max_spin.setRange(0, 400)
+        self.fac_max_spin.setValue(0)
+        self.fac_max_spin.setSpecialValueText(T("All morphs"))
+        self.fac_max_spin.setToolTip(T("The most morphs that get a control. All morphs is recommended."))
         f = self._form()
         f.addRow(T("Placement"), self.fac_place_cb)
         f.addRow(T("Scale / sliders"), self._row(self.fac_scale_sp, self.fac_max_spin))
@@ -2496,7 +2501,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
                                T("Morphs in the wrong place? Let an AI chat decide: copy the prompt, paste it into "
                                  "ChatGPT / Claude / Gemini, paste its JSON answer below, then Apply. The layout is "
                                  "saved on the blendshape node and every rebuild uses it."))
-        self.fac_ai_badge = QtWidgets.QLabel(T("No AI layout yet: the board guesses from morph names."))
+        self.fac_ai_badge = QtWidgets.QLabel(T("No AI layout: the board places morphs by what they move."))
         self.fac_ai_badge.setObjectName("BadgeWarn")
         self.fac_ai_badge.setWordWrap(True)
         al.addWidget(self.fac_ai_badge)
@@ -3273,11 +3278,15 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
                 self.chk_hier.isChecked(), self.chk_follow.isChecked(), self.chk_scale.isChecked(),
                 self.sp_fk_width.value(),
                 skip_fkik=self.chk_skip_fkik.isChecked(), skip_existing=self.chk_skip_exist.isChecked(),
+                skip_idle=self.chk_skip_idle.isChecked(),
             ),
             T("Building NURBS FK curves & constraints…"),
         )
-        self._toast(T("Created {} FK controls (skipped {} FK/IK, {} existing)").format(
-            res["created"], res["skipped_fkik"], res["skipped_existing"]))
+        text = T("Created {} FK controls (skipped {} FK/IK, {} existing)").format(
+            res["created"], res["skipped_fkik"], res["skipped_existing"])
+        if res["skipped_idle"]:
+            text += T(" · {} end joints that move nothing left out").format(res["skipped_idle"])
+        self._toast(text)
 
     def _ctrl_ss_add(self):
         res = squash_stretch.add_squash_stretch(axis=self.ss_axis_cb.currentData(),
@@ -4363,6 +4372,10 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
     # =========================================================================
     # Tab 6 actions
     # =========================================================================
+    def _rescan_face(self):
+        face_scene.forget()  # measure again: a morph may have been sculpted
+        self._refresh_facial_ui()
+
     def _refresh_facial_ui(self):
         mine = character.meant()
         with character.scope(mine) if mine else contextlib.nullcontext():
@@ -4481,9 +4494,12 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         )
         self._rebuild_morph_sliders()
         self._fac_ai_update_badge()
-        msg = T("Face Board: {} sliders · {} morphs · {} BS · anim kept {}").format(
-            res["slider_count"], res["attr_count"], res.get("synced_bs_count", 1),
-            res.get("restored_animation", 0))
+        msg = T("Face Board: {} controls for {} morphs · anim kept {}").format(
+            res["slider_count"], res["shown"], res.get("restored_animation", 0))
+        gone = sum(map(len, res["left_out"].values()))
+        if gone:
+            msg += T(" · {} morphs without a control: {}").format(gone, ", ".join(
+                "{} {}".format(T(facial_rig.LEFT_OUT[why]), len(names)) for why, names in res["left_out"].items()))
         if res.get("joint_brows"):
             msg += T(" · brow joints {}").format(res["joint_brows"])
         if res.get("ai_plan"):
@@ -4531,7 +4547,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             self._set_badge(self.fac_ai_badge, T("AI layout saved on {}: {} morphs ({} sliders). Rebuilds use it.").format(
                 short_name(facial_ai.plan_host(target)), len(plan), shown), True)
         else:
-            self._set_badge(self.fac_ai_badge, T("No AI layout yet: the board guesses from morph names."), False)
+            self._set_badge(self.fac_ai_badge, T("No AI layout: the board places morphs by what they move."), False)
 
     def _fac_ai_copy_prompt(self):
         target = self._fac_ai_target()
@@ -4570,7 +4586,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         if facial_ai.clear_plan(target):
             self._toast(T("AI layout cleared. Rebuild the board to go back to automatic placement."))
         else:
-            self._toast(T("No AI layout yet: the board guesses from morph names."))
+            self._toast(T("No AI layout: the board places morphs by what they move."))
         self._fac_ai_update_badge()
 
     def _open_face_board_view(self):

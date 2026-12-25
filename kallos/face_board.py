@@ -771,6 +771,9 @@ _NOSE_CHEEK_KEYS = (
 _PLAN_OVERRIDE = {"region": {}, "side": {}}
 
 
+_SEATS = {}  # {target: face_plan.Seat} while a measured board builds
+
+
 def set_plan_override(region=None, side=None):
     _PLAN_OVERRIDE["region"] = dict(region or {})
     _PLAN_OVERRIDE["side"] = dict(side or {})
@@ -851,6 +854,14 @@ def _pop_match(pool, label_of, predicates):
     return None
 
 
+def _node_label(label_of, target):
+    """Name for the nodes of a handle: the label with its side, FaceCtrl_Wink_L."""
+    seat = _SEATS.get(target)
+    if seat is None:
+        return label_of(target)
+    return seat.label + ("_" + seat.side if seat.side in ("L", "R") else "")
+
+
 def _short_label(label_of, target, max_len=11):
     lbl = _clean_text(label_of(target))
     if len(lbl) <= max_len:
@@ -909,6 +920,11 @@ def _normalize_box_closing_axes(raw_map, closing_keys, attr_map, bindings, name_
         raw_plug = raw_map.get(key)
         if t and raw_plug and t in attr_map:
             entries.append((key, t, raw_plug, attr_map[t]))
+    _never_above_one(entries, name_tag)
+
+
+def _never_above_one(entries, name_tag):
+    """[(key, morph, raw plug, master plug)]: together at most 1."""
     if len(entries) < 2:
         return
 
@@ -1008,7 +1024,7 @@ def _build_1d_slider(
         l_polys, _w = text_polylines(lbl, lx, ly, label_cap, align=align, max_width=max_label_w)
         label_lines.extend(l_polys)
 
-    base = re.sub(r"[^A-Za-z0-9_]", "_", label_of(target) or "Morph")
+    base = re.sub(r"[^A-Za-z0-9_]", "_", _node_label(label_of, target) or "Morph")
     slot = cmds.ls(cmds.createNode("transform", name=unique_name("FaceSlot_" + base), parent=sliders_parent), long=True)[0]
     cmds.setAttr(slot + ".translate", x0, y0, 0.0)
 
@@ -1077,7 +1093,7 @@ def _build_bipolar_1d_slider(
                                 LABEL_CAP_SM, align="right", max_width=max_label_w)
         label_lines.extend(lp1 + lp2)
 
-    base = re.sub(r"[^A-Za-z0-9_]", "_", label_of(pos_target) or "Bipolar")
+    base = re.sub(r"[^A-Za-z0-9_]", "_", _node_label(label_of, pos_target) or "Bipolar")
     slot = cmds.ls(cmds.createNode("transform", name=unique_name("FaceSlot_" + base), parent=sliders_parent), long=True)[0]
     cmds.setAttr(slot + ".translate", cx, cy, 0.0)
     lock_hide(slot)
@@ -1244,6 +1260,78 @@ def _build_2d_control(
 
 
 # --- Semantic Layout Planner (pure Python, testable offline!) ------------------------
+def _plan_measured(shown, seats, busy, profile, screen_left):
+    """The layout of a measured face: everything next to the part it moves."""
+    from .expressions import place
+    around, inside = place(shown, seats, busy, profile, screen_left,
+                           (HEAD_FRAME_W, HEAD_FRAME_TOP, HEAD_FRAME_BOT), MOUTH_CENTER_Y)
+    keys = ("brow_actions", "r_eye_bind", "c_eye_bind", "l_eye_bind", "eye_temple_actions", "eye_sub_actions",
+            "nose_actions", "m_bind", "lip_corner_actions", "vowel_dock_items", "jaw_chin_target", "aux_sections",
+            "gaze_boxes", "lip_detail")
+    plan = dict(zip(keys, inside))
+    plan.update(head_cx=around["cx"], head_cy=around["cy"], eye_y=around["cy"] + EYE_CENTER_Y,
+                mouth_cy=around["cy"] + MOUTH_CENTER_Y, aux_sections=[], aux_cols=0, aux_frame_w=0.0,
+                aux_frame_h=0.0, around=around)
+    return plan
+
+
+def _build_around(plan, sliders, tracks, guide_lines, label_lines, head_lines, label_of, weights, attr_map):
+    """Draw the controls around the head. Returns {target: knob}."""
+    from .face_plan import EDGE, SLOT_W
+
+    handles = {}
+    around = plan["around"]
+    for block in around["blocks"]:
+        lines = tracks.get(block.part, tracks[""])
+        title, _ = text_polylines(block.title, block.x + 0.9, block.y - 1.45, 0.80, max_width=block.w - 1.8)
+        head_lines.extend(title)
+        guide_lines.append([(block.x + 0.9, block.y - 1.95), (block.x + block.w - 1.1, block.y - 1.95)])
+        for c in block.items:
+            x0, x1, mid = c.x + 0.9, c.x + SLOT_W - 1.1, c.x + (SLOT_W - 0.2) * 0.5
+            half = (x1 - x0) * 0.5
+
+            def write(text, x, y, align, width, cap=LABEL_CAP_SM):
+                polys, _w = text_polylines(text, x, y, cap, align=align, max_width=width)
+                label_lines.extend(polys)
+
+            if c.kind == "slider":
+                t = c.bind["pos_x"]
+                handles[t] = _build_1d_slider(
+                    t, x0, c.y - 2.55, 0.0, x1 - x0, sliders, lines, label_lines, label_of, weights.get(t, 0.0),
+                    attr_map[t], label_pos="above_track", label_offset=1.12, label_align="left",
+                    label_cap=LABEL_CAP_SM, max_label_w=x1 - x0)
+            elif c.kind == "pair":
+                pos, neg = c.bind["pos_x"], c.bind["neg_x"]
+                handles[pos] = handles[neg] = _build_bipolar_1d_slider(
+                    pos, neg, mid, c.y - 2.55, "X", half, sliders, lines, [], label_of, weights, attr_map)
+                if c.title:
+                    write(c.title, mid, c.y - 1.43, "center", half * 1.05)
+                room = half * (0.44 if c.title else 0.95)
+                write(c.marks["neg_x"], x0, c.y - 1.43, "left", room)
+                write(c.marks["pos_x"], x1, c.y - 1.43, "right", room)
+            else:
+                cy, hx, hy = c.y - 4.55, 2.0, 1.55
+                first = next(iter(c.bind.values()))
+                knob, bound = _build_2d_control(
+                    re.sub(r"[^A-Za-z0-9_]", "_", c.title or _node_label(label_of, first)) + "_" + (
+                        c.side if c.side in ("L", "R") else "Pad"),
+                    mid, cy, hx, hy, c.bind, sliders, lines, [], label_of, weights, attr_map)
+                for t in bound:
+                    handles[t] = knob
+                guide_lines.append(_rect_loop(mid - hx, cy - hy, mid + hx, cy + hy))
+                write(c.title, mid, c.y - 1.2, "center", x1 - x0)
+                for axis, x, y, align in (("pos_y", mid, cy + hy + 0.45, "center"),
+                                          ("neg_y", mid, cy - hy - 1.0, "center"),
+                                          ("pos_x", mid + hx + 0.85, cy - 0.3, "left"),
+                                          ("neg_x", mid - hx - 0.85, cy - 0.3, "right")):
+                    if axis in c.bind:
+                        write(c.marks[axis], x, y, align, 2.3, 0.62)
+    if around["wing"]:
+        for x in (around["wing"], around["width"] - around["wing"]):
+            guide_lines.append([(x, -around["top"] - EDGE), (x, -around["height"] + around["bottom"] + EDGE)])
+    return handles
+
+
 def _plan_board_layout(shown, classify, label_of, animated_targets=None, morph_meta=None, roles=None, profile="Classic"):
     """Compute exact anatomical coordinates for every morph in head-local coordinates."""
     animated_targets = set(animated_targets or ())
@@ -1808,16 +1896,26 @@ def build_face_board(
     animated_targets=None,
     target_sources=None,
     board_title_sub=None,
-    morph_meta=None, roles=None, profile="Classic", screen_left="R",
+    morph_meta=None, roles=None, profile="Classic", screen_left="R", seats=None, loose=None,
 ):
     """Create the Anatomical Pure-Curve Human-Head Face Board.
 
     Returns (root_grp, master, {target: knob}, {target: master_plug}, (width, height)).
     """
     shown = list(targets if slider_targets is None else slider_targets)
-    plan = _plan_board_layout(shown, classify, label_of, animated_targets=animated_targets, morph_meta=morph_meta, roles=roles, profile=profile)
-
     screen_left = "L" if screen_left == "L" else "R"
+    _SEATS.clear()
+    if seats:
+        _SEATS.update(seats)
+        busy = {t: t for t, w in weight_snapshot.items() if w > 1e-4}
+        busy.update(animated_targets if isinstance(animated_targets, dict) else {t: t for t in animated_targets or ()})
+        plan = _plan_measured(shown, seats, busy, profile, screen_left)
+    else:
+        if isinstance(animated_targets, dict):
+            animated_targets = {t for t, owner in animated_targets.items() if t == owner}
+        plan = _plan_board_layout(shown, classify, label_of, animated_targets=animated_targets, morph_meta=morph_meta, roles=roles, profile=profile)
+    around = plan.get("around")
+
     screen_right = "R" if screen_left == "L" else "L"
     if screen_left == "L":
         from .brow_layout import orient
@@ -1832,8 +1930,9 @@ def build_face_board(
     aux_frame_h = plan["aux_frame_h"]
 
     aux_gap = 2.4
-    board_w = HEAD_FRAME_W + ((aux_gap + aux_frame_w) if aux_sections else 0.0)
-    board_h = max(HEAD_FRAME_H, aux_frame_h)
+    frame_w, frame_h = (around["width"], around["height"]) if around else (HEAD_FRAME_W, HEAD_FRAME_H)
+    board_w = frame_w + ((aux_gap + aux_frame_w) if aux_sections else 0.0)
+    board_h = max(frame_h, aux_frame_h)
 
     # --- Placement & Head-Proportional World Scale -----------------------------------
     if head_pos_override is not None:
@@ -1869,8 +1968,7 @@ def build_face_board(
         cmds.parentConstraint(head_joint, root, maintainOffset=True)
 
     # Master outer rectangle framing the Head Board (move/scale whole board)
-    master_pts = [(0, 0, 0), (HEAD_FRAME_W, 0, 0), (HEAD_FRAME_W, -HEAD_FRAME_H, 0),
-                  (0, -HEAD_FRAME_H, 0), (0, 0, 0)]
+    master_pts = [(0, 0, 0), (frame_w, 0, 0), (frame_w, -frame_h, 0), (0, -frame_h, 0), (0, 0, 0)]
     master = cmds.curve(degree=1, point=master_pts, name=unique_name("Facial_Master_ctrl"))
     set_curve_color(master, COL_FRAME)
     set_curve_width(master, 1.8)
@@ -1933,6 +2031,8 @@ def build_face_board(
                  "BrowInUp":"InnerUp","BrowOutUp":"OuterUp","BrowUp":"Up","BrowDn":"Down",
                  "JawInput":"Jaw","BothBlink":"Blink","CheekPuff":"Puff","CheekSq":"Lift"}
         def label_of(t):
+            if t in _SEATS:
+                return _SEATS[t].label
             name=t if t in virtual else original_label(t)
             suffix=name[-2:] if name.endswith(("_L","_R")) else ""
             stem=name[:-2] if suffix else name
@@ -1950,8 +2050,8 @@ def build_face_board(
     sub_label_lines = []
 
     # Crisp corner title + side R/L badges
-    t_title, _ = text_polylines("FACE BOARD", 1.3, -HEAD_FRAME_H + 1.1, 0.86, align="left")
-    t_bs, _ = text_polylines(board_title_sub or short_name(bs_node or "JOINTS"), HEAD_FRAME_W - 1.3, -HEAD_FRAME_H + 1.1, 0.68,
+    t_title, _ = text_polylines("FACE BOARD", 1.3, -frame_h + 1.1, 0.86, align="left")
+    t_bs, _ = text_polylines(board_title_sub or short_name(bs_node or "JOINTS"), frame_w - 1.3, -frame_h + 1.1, 0.68,
                              align="right", max_width=22.0)
     r_mk, _ = text_polylines(screen_left, head_cx - 26.6, head_cy + 10.6, 1.05, align="center")
     l_mk, _ = text_polylines(screen_right, head_cx + 26.6, head_cy + 10.6, 1.05, align="center")
@@ -1972,6 +2072,9 @@ def build_face_board(
             keyed=animated_targets or set()
             independent = ((t in keyed or weight_snapshot.get(t,0)>0) and
                            (other in keyed or weight_snapshot.get(other,0)>0))
+            if independent and seats:
+                from .face_plan import clash
+                independent = clash(t,other,busy)
             if other and not independent:
                 half=ln*.5
                 knob=_build_bipolar_1d_slider(t,other,center,y+half,"Y",half,sliders,
@@ -2018,11 +2121,15 @@ def build_face_board(
             keys.append(k)
         return keys
 
-    for tag, ex, hx, hy, top_off, bot_off, bind in (
+    eye_pads = (
         ("Eye"+screen_left, head_cx - EYE_CENTER_X, BOX_HALF_EYE_X, BOX_HALF_EYE_Y, 3.65, 3.15, plan[screen_left.lower()+"_eye_bind"]),
         ("EyesCenter", head_cx, BOX_HALF_CENTER_EYE_X, BOX_HALF_CENTER_EYE_Y, 3.10, 3.15, plan["c_eye_bind"]),
         ("Eye"+screen_right, head_cx + EYE_CENTER_X, BOX_HALF_EYE_X, BOX_HALF_EYE_Y, 3.65, 3.15, plan[screen_right.lower()+"_eye_bind"]),
-    ):
+    )
+    from .expressions import split_groups
+    no_limit, apart = split_groups(loose, {p[0]: {p[6][k] for k in _eye_closing_keys(p[6])} for p in eye_pads})
+    for tag, ex, hx, hy, top_off, bot_off, bind in eye_pads:
+        closing = () if tag in no_limit else _eye_closing_keys(bind)
         knob, bound = _build_2d_control(
             tag, ex, eye_y, hx, hy, bind, sliders, eye_track_lines, label_lines,
             label_of, weight_snapshot, attr_map,
@@ -2030,7 +2137,7 @@ def build_face_board(
             label_top_offset=top_off,
             label_bot_offset=bot_off,
             max_label_w=7.8,
-            normalize_keys=_eye_closing_keys(bind),
+            normalize_keys=closing,
         )
         for t in bound:
             handles[t] = knob
@@ -2157,6 +2264,13 @@ def build_face_board(
                 )
             y_cur -= nrows * SIDE_ROW_H + 1.15
 
+    if around:
+        handles.update(_build_around(
+            plan, sliders, {"Brow": brow_track_lines, "Eye": eye_track_lines, "Cheek": nose_track_lines,
+                            "Mouth": lips_track_lines, "Teeth": lips_track_lines, "Speech": lips_track_lines,
+                            "": side_track_lines},
+            guide_lines, label_lines, sub_label_lines, label_of, weight_snapshot, attr_map))
+
     # --- 6) Commit Anatomical Art & Color-Coded Curves -------------------------------
     # Outer Head Silhouette stays calm architectural grey (Template = display_type 1)
     outline=[_build_head_outline_loop(head_cx, head_cy)]
@@ -2227,13 +2341,27 @@ def build_face_board(
     cmds.setAttr(master + ".rtBoardScreenLeft", screen_left, type="string")
     if modern:
         from .expressions import mix
+        for i, group in enumerate(apart):
+            # morphs with keys that shared a handle on the board before
+            _never_above_one([(k, t, cmds.connectionInfo(attr_map[t], sourceFromDestination=True), attr_map[t])
+                              for k, t in enumerate(sorted(group))
+                              if t in attr_map and cmds.connectionInfo(attr_map[t], isDestination=True)],
+                             "Apart{}".format(i))
         for role in virtual:
             attr_map.pop(role)
-        mix(master,attr_map,roles,sources,handles)
+        mirror=None
+        if seats:
+            from .face_plan import mirrors
+            mirror=mirrors(seats)
+        if loose and loose["twins"] is not None:
+            mirror=loose["twins"]
+        mix(master,attr_map,roles,sources,handles,mirror,loose)
         import json
         locations={t:"Face" for t in shown}
         for title,items in aux_sections:
             locations.update(dict.fromkeys(items,title))
+        for block in around["blocks"] if around else ():
+            locations.update((t,block.title) for control in block.items for t in control.names)
         cmds.addAttr(master,ln="rtBoardLocations",dt="string")
         cmds.setAttr(master+".rtBoardLocations",json.dumps(locations),type="string")
     # Activate non-selectable artwork selection guard

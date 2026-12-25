@@ -363,8 +363,11 @@ def describe(role):
     return side, zone, direction
 
 
-def arrange(shown, roles, x, y, used):
-    """Reserve a physical region per segment. Never borrow an opposite-side or adjacent slot."""
+def arrange(shown, roles, x, y, used, side_of=None, loose=None, caption=None, twin=None):
+    """Reserve a physical region per segment. Never borrow an opposite-side or adjacent slot.
+
+    `loose` one-sided brow shapes (angry, worried ...) stand in the rails that would stay empty, those with a partner
+    on the other side (`twin`) at the mirrored place."""
     pools = defaultdict(list)
     actions = []
     for t in sorted(shown, key=lambda s: (s.casefold(), s)):
@@ -390,7 +393,7 @@ def arrange(shown, roles, x, y, used):
         if not (up or dn or shape):
             return False
         # Keep separate channels for independent or overlapping animation curves.
-        gap = 1.02 if up and dn else 0
+        gap = (1.02 if dx >= 0 else -1.02) if up and dn else 0
         rail(up, dx - gap, base, length, caption)
         rail(dn, dx + gap, base, length, "" if up else caption, True)
         if not (up or dn):
@@ -398,11 +401,14 @@ def arrange(shown, roles, x, y, used):
         return True
 
     mid = any(role.startswith("BrowMid") and role.endswith(("_L", "_R")) and ts for role, ts in pools.items())
+    spots = {(6.1, 13.4), (12.2, 14.1), (18.3, 12.9)}
     for s, sign in (("R", -1), ("L", 1)):
         suffix = "_" + s
         for zone, dist, base in (("Inner", 6.1, 13.4), ("Mid", 12.2, 14.1), ("Outer", 18.3, 12.9)):
-            pair("Brow" + zone, suffix, sign * dist, base, 4.3, LABEL[zone])
-        pair("Brow", suffix, sign * (24.2 if mid else 12.2), 12.4 if mid else 14.1, 4.3, "BROW " + s)
+            if pair("Brow" + zone, suffix, sign * dist, base, 4.3, LABEL[zone]):
+                spots.discard((dist, base))
+        if pair("Brow", suffix, sign * (24.2 if mid else 12.2), 12.4 if mid else 14.1, 4.3, "BROW " + s) and not mid:
+            spots.discard((12.2, 14.1))
     pair("Brow", "", 0, 13.4, 4.3, "BOTH")
     # Bilateral regional controls share a centered row.
     common = [z for z in ZONES if any(pick("Brow" + z + d) for d in ("", "Up", "Down"))]
@@ -416,6 +422,19 @@ def arrange(shown, roles, x, y, used):
             "BOTH " + LABEL[zone],
         )
     emotions = [role for role in EXPRESSION if pick(role)]
+    if loose:
+        if pick("BrowUp") or pick("BrowDown") or pick("Brow"):
+            spots.discard((6.1, 13.4))
+        spots = [(d, b, 4.3) for d, b in sorted(spots)]
+        if not emotions and not common:
+            spots += [(d, 20.9, 3.4) for d in (4.4, 9.9, 15.4)]
+        twin = twin or {}
+        free = {s: [t for t in shown if t in loose and t not in used and roles[t] == "BrowExtra_" + s] for s in "RL"}
+        both = [t for t in free["R"] if twin.get(t) in free["L"]]
+        alone = {s: [t for t in free[s] if t not in twin] for s in "RL"}
+        for s, sign, pairs in (("R", -1, both), ("L", 1, [twin[t] for t in both])):
+            for (dist, base, length), t in zip(spots, pairs + alone[s]):
+                rail(t, sign * dist, base, length, caption(t))
     for i, role in enumerate(emotions):
         rail(pick(role), (i - (len(emotions) - 1) / 2) * 6, 21.9, 3.5, role[4:].upper())
     return actions

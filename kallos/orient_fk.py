@@ -393,6 +393,77 @@ def find_existing_control_for_joint(joint):
     return None
 
 
+# connections that only store or show a joint
+_IDLE_TYPES = ("dagPose", "objectSet", "displayLayer", "nodeGraphEditorInfo", "hyperLayout", "hyperGraphInfo")
+
+
+def _weighted_joints(clusters):
+    """Joints that really move points of these skinClusters. A cluster that cannot be read counts with all its joints."""
+    import maya.api.OpenMaya as om
+    import maya.api.OpenMayaAnim as oma
+
+    found = set()
+    for sc in clusters:
+        paths = cmds.ls(cmds.skinCluster(sc, q=True, influence=True) or [], long=True)
+        try:
+            fn = oma.MFnSkinCluster(om.MSelectionList().add(sc).getDependNode(0))
+            paths = [p.fullPathName() for p in fn.influenceObjects()]
+            moved = set()
+            for shape in cmds.skinCluster(sc, q=True, geometry=True):
+                dag = om.MSelectionList().add(shape).getDagPath(0)
+                comp = om.MFnSingleIndexedComponent().create(om.MFn.kMeshVertComponent)
+                om.MFnSingleIndexedComponent(comp).setCompleteData(om.MFnMesh(dag).numVertices)
+                weights, count = fn.getWeights(dag, comp)
+                weights = list(weights)
+                moved.update(p for i, p in enumerate(paths) if max(weights[i::count] or [0.0]) > 1e-4)
+        except Exception:
+            moved = paths  # not a mesh
+        found.update(moved)
+    return found
+
+
+def _drives_something(j):
+    """True if another node follows the joint: a constraint, an IK handle, an expression ..."""
+    pairs = cmds.listConnections(j, source=False, destination=True, plugs=True, connections=True) or []
+    for src, dst in zip(pairs[::2], pairs[1::2]):
+        node, attr = dst.split(".", 1)
+        kind = cmds.nodeType(node)
+        if src.endswith(".message") or kind in _IDLE_TYPES or kind == "skinCluster" or attr == "inverseScale":
+            continue
+        if cmds.objectType(node, isAType="constraint") and not attr.startswith("target["):
+            continue  # it drives the joint, not the other way round
+        return True
+    return False
+
+
+def joints_without_effect(joints):
+    """Those of `joints` that move nothing, neither themselves nor through the joints below them: the last joint of a
+    hair or skirt chain often only marks where the bone ends. Empty for a skeleton without skinning."""
+    tree = set(joints)
+    for j in joints:
+        tree.update(cmds.listRelatives(j, allDescendents=True, type="joint", fullPath=True) or [])
+    roots = {"|".join(j.split("|")[:2]) for j in tree}
+    skeleton = set(tree)
+    for r in roots:
+        skeleton.update(cmds.listRelatives(r, allDescendents=True, type="joint", fullPath=True) or [])
+    clusters = cmds.listConnections(sorted(skeleton), source=False, destination=True, type="skinCluster") or []
+    live = _weighted_joints(dict.fromkeys(clusters)) & skeleton
+    if not live:
+        return set()
+    live &= tree
+    for j in tree - live:
+        kids = cmds.listRelatives(j, children=True, type="transform", fullPath=True) or []
+        kids = [k for k in kids if cmds.nodeType(k) == "transform"]
+        if kids and cmds.listRelatives(kids, allDescendents=True, type="shape") or _drives_something(j):
+            live.add(j)
+    useful = set()
+    for j in live:
+        while j and j not in useful:
+            useful.add(j)
+            j = j.rpartition("|")[0]
+    return set(joints) - useful
+
+
 @undoable
 @sort_after
 @paused()
@@ -411,14 +482,22 @@ def create_controls(
     line_width=2.0,
     skip_fkik=True,
     skip_existing=True,
+    skip_idle=False,
 ):
-    """Create FK controls for selected joints, safely skipping FK/IK or already-controlled joints."""
-    all_targets = collect_joints(selected_joints(), hierarchy)
+    """Create FK controls for selected joints, safely skipping FK/IK or already-controlled joints.
+
+    `skip_idle`: also leave out joints that move nothing, unless only such joints are selected."""
+    chosen = selected_joints()
+    all_targets = collect_joints(chosen, hierarchy)
+    idle = joints_without_effect(all_targets) if skip_idle else set()
+    if idle.issuperset(chosen):
+        idle = set()
     fkik_joints = get_fkik_driven_joints() if skip_fkik else set()
 
     targets = []
     skipped_fkik = 0
     skipped_existing = 0
+    skipped_idle = 0
     for j in all_targets:
         if skip_fkik and j in fkik_joints:
             skipped_fkik += 1
@@ -426,12 +505,15 @@ def create_controls(
         if skip_existing and find_existing_control_for_joint(j) is not None:
             skipped_existing += 1
             continue
+        if j in idle:
+            skipped_idle += 1
+            continue
         targets.append(j)
 
     if not targets:
         raise RuntimeError(
-            "No eligible joints left to create FK controls (skipped {} FK/IK, {} existing).".format(
-                skipped_fkik, skipped_existing
+            "No eligible joints left to create FK controls (skipped {} FK/IK, {} existing, {} that move nothing).".format(
+                skipped_fkik, skipped_existing, skipped_idle
             )
         )
 
@@ -493,6 +575,7 @@ def create_controls(
         "created": len(made),
         "skipped_fkik": skipped_fkik,
         "skipped_existing": skipped_existing,
+        "skipped_idle": skipped_idle,
         "controls_grp": ctrl_grp,
     }
 

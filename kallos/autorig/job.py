@@ -31,7 +31,8 @@ The usual order:
 5. detect_rig. If it misses a body part that the model has, find that bone with list_bones show=all, name it with
    translate_bones, and detect again. A model that has no such bone (no toes, no fingers) is fine as it is.
 6. build_rig.
-7. When there are face morphs: list_morphs, then build_face with a layout.
+7. When there are face morphs: list_morphs, then build_face. The place of every morph is measured already; give a
+   layout only for morphs whose role or label is wrong or unclear. Name the morphs that got no control in the summary.
 8. organize.
 9. check_rig. Fix every problem it reports with the tool it names, and check again.
 10. finish with a short summary.

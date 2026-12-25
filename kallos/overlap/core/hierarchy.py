@@ -249,7 +249,7 @@ def _select_branch_children(
         return picked
 
     probe_visited = set(visited) | set(picked)
-    deep = [c for c in picked if _find_chain_children(c, probe_visited, preferred_archetype)]
+    deep = [c for c in picked if _find_chain_children(c, probe_visited, preferred_archetype) or _bone_beyond(c)]
     if deep and len(deep) < len(picked):
         picked = deep
     return picked
@@ -520,6 +520,20 @@ _OVERRIDE_AXIS_MAP: Dict[str, np.ndarray] = {
 }
 
 
+def _bone_beyond(ctrl: str) -> Optional[str]:
+    """The joint after the one a control drives. The end joint of a strand moves nothing and has no control of its own,
+    but it still tells where the last bone points and how long it is."""
+    import maya.cmds as cmds
+
+    if cmds.nodeType(ctrl) == "joint" or not cmds.attributeQuery("rtDrivenJoint", node=ctrl, exists=True):
+        return None
+    from ...squash_stretch import driven_joint_of_control
+
+    joint = driven_joint_of_control(ctrl)
+    kids = (cmds.listRelatives(joint, children=True, type="joint", fullPath=True) or []) if joint else []
+    return kids[0] if len(kids) == 1 else None
+
+
 def inspect_chain_nodes(
     node_names: Sequence[str],
     aim_axis_override: str = "auto",
@@ -577,6 +591,15 @@ def inspect_chain_nodes(
         else:
             aim_axis = forced_axis.copy() if forced_axis is not None else prev_aim.copy()
             seg_len = prev_len
+            end = _bone_beyond(node)
+            if end:
+                delta = np.array(cmds.xform(end, q=True, ws=True, t=True), dtype=np.float64) - world_positions[i]
+                length = float(np.linalg.norm(delta))
+                if length > EPS:
+                    seg_len = length
+                    if forced_axis is None:
+                        aim_axis = _detect_dominant_axis(
+                            quat_rotate_vec(quat_conjugate(world_quats[i]), delta / length))
 
         has_parent_in_chain = i > 0 and _is_descendant_of(node, long_names[i - 1])
 

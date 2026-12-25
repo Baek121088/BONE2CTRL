@@ -1594,6 +1594,71 @@ def _reattach_morph_animation(curve, old_scale, new_plug, new_scale):
         return False
 
 
+def _curve_reader(curve):
+    """value(time) of an animation curve, or None when it is not driven by time."""
+    from maya.api import OpenMayaAnim as oma
+
+    if not cmds.nodeType(curve).startswith("animCurveT"):
+        return None
+    fn = oma.MFnAnimCurve(om.MSelectionList().add(curve).getDependNode(0))
+    unit = om.MTime.uiUnit()
+    return lambda t: fn.evaluate(om.MTime(t, unit))
+
+
+def _plays(curve, sign):
+    """Does the curve reach values of this sign (between its keys too)?"""
+    if any(v * sign > 1e-5 for v in cmds.keyframe(curve, q=True, valueChange=True) or []):
+        return True
+    value, times = _curve_reader(curve), cmds.keyframe(curve, q=True) or []
+    return bool(value) and any(value(a + (b - a) * k / 8.0) * sign > 1e-5
+                               for a, b in zip(times, times[1:]) for k in range(1, 8))
+
+
+def _split_curve(curve):
+    """Two morphs shared one curve, one above and one below zero. `curve` keeps what is above, the returned copy gets
+    what is below, each with zero in between. The shape of the kept parts does not change."""
+    value, times = _curve_reader(curve), cmds.keyframe(curve, q=True) or []
+    if value is None:
+        return None
+    crossings = []
+    for a, b in zip(times, times[1:]):
+        steps = [t for t in (a + (b - a) * k / 24.0 for k in range(25)) if abs(value(t)) > 1e-9]
+        for lo, hi in zip(steps, steps[1:]):
+            if value(lo) * value(hi) < 0:
+                for _ in range(40):
+                    mid = (lo + hi) * 0.5
+                    lo, hi = (mid, hi) if value(lo) * value(mid) > 0 else (lo, mid)
+                crossings.append((lo + hi) * 0.5)
+    for t in crossings:
+        cmds.setKeyframe(curve, insert=True, time=(t, t))
+    cmds.keyTangent(curve, lock=False)
+    times = cmds.keyframe(curve, q=True) or []
+    spots = [value(t) for t in times]
+    middles = [value((a + b) * 0.5) for a, b in zip(times, times[1:])]
+    shapes = list(zip(cmds.keyTangent(curve, q=True, inTangentType=True), cmds.keyTangent(
+        curve, q=True, outTangentType=True)))
+    for i, (into, out) in enumerate(shapes):
+        # the slope of a smooth key depends on its neighbours, which are going to change
+        how = {}
+        if not into.startswith("step"):
+            how["inTangentType"] = "fixed"
+        if not out.startswith("step"):
+            how["outTangentType"] = "fixed"
+        if how:
+            cmds.keyTangent(curve, index=(i, i), **how)
+    below = cmds.duplicate(curve)[0]
+    for node, sign in ((curve, 1), (below, -1)):
+        for i, v in enumerate(spots):
+            if v * sign < 1e-7:
+                cmds.keyframe(node, index=(i, i), valueChange=0.0, absolute=True)
+        for i, v in enumerate(middles):
+            if v * sign < 1e-7:
+                if not shapes[i][1].startswith("step"):
+                    cmds.keyTangent(node, index=(i, i), outTangentType="flat")
+                cmds.keyTangent(node, index=(i + 1, i + 1), inTangentType="flat")
+    return below
+
+
 # ---------------------------------------------------------------------------
 # Builder 2: UNREAL-INSPIRED HORIZONTAL FACIAL CONTROL BOARD
 # ---------------------------------------------------------------------------
@@ -2139,7 +2204,7 @@ def _build_joint_brow_channels(specs, face_board_mod):
 @sort_after
 def build_facial_gui_board(
     bs_node,
-    max_sliders=64,
+    max_sliders=0,
     follow_head=True,
     show_hud_annotations=False,
     rebuild_existing=True,
@@ -2150,6 +2215,7 @@ def build_facial_gui_board(
 ):
     """Build the transparent pure-curve anatomical Human-Head Face Board.
 
+    `max_sliders`: 0 = every morph of the face gets a control.
     `ai_plan`: "auto" uses the AI layout saved on the blendShape node (facial_ai), a dict uses
     that plan, None ignores any plan and guesses from morph names.
 
@@ -2162,8 +2228,10 @@ def build_facial_gui_board(
       - Preserves current weights and existing VMD/slider animation curves across rebuilds.
     """
     from . import face_board
+    from . import face_scene
     from . import facial_ai
 
+    face_scene.forget()  # a morph may have been sculpted since the last look
     all_bs = scene_blendshapes()
     merge_all = (bs_node or "").startswith(ALL_BS)
     scene_info = inspect_facial_rig()
@@ -2269,11 +2337,15 @@ def build_facial_gui_board(
             pass
 
     extra={}
+    extra_plugs={}
     board_offset=None
     joint_brow_snapshot = {}
     saved_joint_anim = {}
-    old_master=_my_masters(cmds.ls("*.rtRoles",objectsOnly=True,long=True) or [])
+    old_master=_my_masters(sorted(set(cmds.ls("*.rtRoles","*.JawInput","*.BothBlink",objectsOnly=True,long=True) or [])))
+    from .expressions import Marks
+    marks=Marks()
     if rebuild_existing and len(old_master)==1:
+        marks=Marks(old_master[0],active_bs_list)
         board_offset=[cmds.getAttr(old_master[0]+"."+channel)[0] for channel in ("translate","rotate")]
         for k in ("LipNormalize","BothBlink","JawInput","JawGain","FaceSymmetry","BrowJointRange"):
             plug=old_master[0]+"."+k
@@ -2281,6 +2353,7 @@ def build_facial_gui_board(
                 plug,scale=_resolve_writable_driver(old_master[0],k)
                 src=cmds.connectionInfo(plug,sfd=True)
                 extra[k]=(cmds.getAttr(plug)/scale,src,scale)
+                extra_plugs[plug]=k
                 if src and cmds.nodeType(src.split(".")[0]).startswith("animCurve"):
                     cmds.disconnectAttr(src,plug)
         if cmds.attributeQuery("rtJointBrowAttrs", node=old_master[0], exists=True):
@@ -2332,7 +2405,9 @@ def build_facial_gui_board(
 
     # Keep existing morph animation (VMD facial keys or keyed sliders of a previous board).
     saved_anim = {}
-    detached_morph_plugs = set()
+    detached_morph_plugs = {}
+    extra_partners = {}
+    partners = {}  # morph: the morph that owns the curve both are played by
     ordered_targets = sorted(
         targets, key=lambda t: (0 if (morph_drivers.get(t, (None, 1.0))[1] or 0) >= 0 else 1)
     )
@@ -2340,13 +2415,24 @@ def build_facial_gui_board(
         driver, _scale = morph_drivers.get(target, (None, 1.0))
         if driver and driver in detached_morph_plugs:
             weight_snapshot[target] = 0.0
+            owner = detached_morph_plugs[driver]
+            if (_scale or 0) < 0 < (morph_drivers[owner][1] or 0) and _plays(saved_anim[owner][0], -1):
+                partners[target] = owner
             continue
         b0, t0 = target_sources[target][0]
+        if driver in extra_plugs:
+            # one handle opens the mouth down and moves this morph up: the curve is kept with the other value
+            src, other_scale = extra[extra_plugs[driver]][1:]
+            curve = (src or "").split(".")[0]
+            if curve and cmds.nodeType(curve).startswith("animCurve") and (_scale or 0) * other_scale < 0 and _plays(
+                    curve, _scale):
+                extra_partners[target] = (extra_plugs[driver], curve, _scale)
+            continue
         sub = _detach_morph_animation(b0, [t0])
         if t0 in sub:
             saved_anim[target] = sub[t0]
             if driver:
-                detached_morph_plugs.add(driver)
+                detached_morph_plugs[driver] = target
 
     if rebuild_existing:
         face_board.close_face_board_view()
@@ -2387,13 +2473,25 @@ def build_facial_gui_board(
     plan = {t: v for t, v in plan.items() if t in target_sources}
     from . import expressions as ex
     profile = ex.profile(bs_node) if primary_bs else "MMD Anime"
-    roles = {
-        t: ex.brow_layout.resolve(
-            plan.get(t, {}),
-            ex.guess(t, meta_map.get(t, {}).get("jp", ""), _auto_label(t), _auto_classify(t)),
-        )
-        for t in targets
-    }
+    seats, loose = None, None
+    if profile != "Classic":
+        # Where a morph goes is measured from what it moves, names and the AI layout add the meaning.
+        busy = set(saved_anim) | set(partners) | set(extra_partners) | {t for t, w in weight_snapshot.items() if w > 1e-4}
+        seats = ex.seats(active_bs_list, plan, busy, set(targets))
+        on = {k for k, (value, src, _s) in extra.items() if src or value > 1e-4}
+        if "JawGain" in on and not extra["JawGain"][1] and abs(extra["JawGain"][0] - 1.0) < 1e-6:
+            on.discard("JawGain")  # as it comes
+        ex.keep_owners(marks, seats, ex.used_roles(on), busy, plan)
+        roles = {t: seats[t].role for t in targets}
+        loose = ex.loose_morphs(marks, roles, busy | on)
+    else:
+        roles = {
+            t: ex.brow_layout.resolve(
+                plan.get(t, {}),
+                ex.guess(t, meta_map.get(t, {}).get("jp", ""), _auto_label(t), _auto_classify(t)),
+            )
+            for t in targets
+        }
 
     # Automatic fallback: if no eyebrow morphs exist on the blendShape(s), bind detected brow joints!
     has_brow_role = any(r.startswith("Brow") and r != "skip" for r in roles.values())
@@ -2424,6 +2522,12 @@ def build_facial_gui_board(
                 if jt in saved_joint_anim:
                     saved_anim[jt] = saved_joint_anim[jt]
                 jb_target_set.add(jt)
+                if seats is not None:
+                    from .face_plan import Seat
+                    seat = seats[jt] = Seat(jt, None)
+                    seat.role, seat.part = jb_roles[jt], "Brow"
+                    seat.side = jb_roles[jt][-1] if jb_roles[jt].endswith(("_L", "_R")) else "C"
+                    seat.label = re.sub(r"_[LR]$", "", jb_labels[jt])
 
     if not targets:
         raise RuntimeError("No BlendShape targets or drivable brow joints found in the scene.")
@@ -2444,13 +2548,19 @@ def build_facial_gui_board(
         for jt in jb_target_set:
             if jt not in shown:
                 shown.insert(0, jt)
-        shown = shown[:max(1, int(max_sliders))]
+        shown = shown[:max(1, int(max_sliders or len(shown)))]
     else:
-        shown = _prioritize_facial_targets(targets, max_sliders, classify_fn=_classify_with_jnt)
+        shown = _prioritize_facial_targets(targets, max_sliders or len(targets), classify_fn=_classify_with_jnt)
         label_fn, classify_fn, region_ov, side_ov = _label_with_jnt, _classify_with_jnt, {}, {}
 
     if profile!="Classic":
-        shown = ex.prioritized(targets, roles, plan, profile, saved_anim, max_sliders)
+        shown = [t for t in targets if seats[t].shown]
+        if max_sliders and len(shown) > max_sliders:
+            keep = set(ex.prioritized(shown, roles, plan, profile, saved_anim, max_sliders))
+            for t in shown:
+                if t not in keep:
+                    seats[t].shown, seats[t].why = False, "limit"
+            shown = [t for t in shown if t in keep]
     auto_screen_left = _detect_board_screen_left(eye_joints_scene, default="R")
     saved_screen_left = ex.meta(facial_ai.plan_host(bs_node) if primary_bs else None, "rtBoardScreenLeft", "")
     resolved_screen_left = saved_screen_left if saved_screen_left in ("L", "R") else auto_screen_left
@@ -2471,11 +2581,12 @@ def build_facial_gui_board(
             shoulder_y=shoulder_y,
             char_height=char_h,
             slider_targets=shown,
-            animated_targets=set(saved_anim.keys()),
+            animated_targets=dict({t: t for t in list(saved_anim) + list(extra_partners)}, **partners),
             target_sources=target_sources,
             board_title_sub=board_label,
             morph_meta=meta_map, roles=roles, profile=profile,
             screen_left=resolved_screen_left,
+            seats=seats, loose=loose,
         )
     finally:
         face_board.set_plan_override()
@@ -2511,18 +2622,43 @@ def build_facial_gui_board(
     if board_offset:
         for channel,vec in zip(("translate","rotate"),board_offset):
             cmds.setAttr(master+"."+channel,*vec)
-    for k,(v,src,scale) in extra.items():
+    attached_plugs = set()
+    for k in extra:
         if not cmds.objExists(master+"."+k):
             cmds.addAttr(master,ln=k,at="double",k=True)
+    for target, (k, curve, scale) in extra_partners.items():
+        mine, other = _resolve_writable_driver(*target_sources[target][0]), _resolve_writable_driver(master, k)
+        if not (mine[0] == other[0] and (mine[1] or 0) * (other[1] or 0) < 0):
+            below = _split_curve(curve)
+            if below:
+                own, rest = (curve, below) if scale > 0 else (below, curve)
+                saved_anim[target] = (own, scale)
+                extra[k] = (extra[k][0], rest + ".output", extra[k][2])
+    for k,(v,src,scale) in extra.items():
         plug,new_scale=_resolve_writable_driver(master,k)
         try:
-            cmds.setAttr(plug,v*new_scale)
+            now=cmds.getAttr(plug)/new_scale
+            if now<-1e-6 and v>=-1e-6 and (v>1e-6 or src):
+                # its handle stands on the opposite morph now: both values stay, this one without the handle
+                here=cmds.connectionInfo(master+"."+k,sfd=True)
+                if here:
+                    cmds.disconnectAttr(here,master+"."+k)
+                plug,new_scale,now=master+"."+k,1.0,0.0
+            if v>1e-6 or v>=0 and now>=-1e-6:  # below zero the handle was on its other morph, which has its value
+                cmds.setAttr(plug,v*new_scale)
         except Exception:
             pass
         if src and cmds.objExists(src) and cmds.nodeType(src.split(".")[0]).startswith("animCurve"):
-            _reattach_morph_animation(src.split(".")[0],scale,plug,new_scale)
+            if _reattach_morph_animation(src.split(".")[0],scale,plug,new_scale):
+                attached_plugs.add(plug)
+    for target, owner in partners.items():
+        # still on one axis: one curve plays both. On two handles now: a curve each.
+        ends = [_resolve_writable_driver(*target_sources[t][0]) for t in (target, owner)]
+        if owner in saved_anim and not (ends[0][0] == ends[1][0] and (ends[0][1] or 0) * (ends[1][1] or 0) < 0):
+            below = _split_curve(saved_anim[owner][0])
+            if below:
+                saved_anim[target] = (below, morph_drivers[target][1])
     restored = 0
-    attached_plugs = set()
     for target, (curve, old_scale) in list(saved_anim.items()):
         if target in jb_attrs_map:
             new_plug, new_scale = _resolve_writable_driver(master, jb_attrs_map[target])
@@ -2547,14 +2683,44 @@ def build_facial_gui_board(
     return {
         "root_grp": root,
         "master_ctrl": master,
-        "slider_count": len(knobs),
+        "slider_count": len({k for k in knobs.values() if k}),
+        "shown": len(shown),
         "attr_count": len(targets),
         "synced_bs_count": len(active_bs_list),
         "joint_brows": len(jb_specs),
         "restored_animation": restored,
         "board_size": size,
         "ai_plan": len(plan),
+        "left_out": _left_out(seats, targets, shown),
+        "places": _places(seats, shown),
     }
+
+
+# why a morph has no control on the board, in words an animator understands
+LEFT_OUT = {
+    "copy": "same movement as another morph",
+    "body": "moves the body, not the face",
+    "still": "moves nothing",
+    "ai": "left out by the AI layout",
+    "chosen": "left out by you",
+    "limit": "over the slider limit",
+}
+
+
+def _left_out(seats, targets, shown):
+    if seats is None:
+        missing = [t for t in targets if t not in set(shown)]
+        return {"limit": missing} if missing else {}
+    from .face_plan import left_out
+    return left_out(seats)
+
+
+def _places(seats, shown):
+    out = {}
+    for t in shown if seats else ():
+        part = "Effect" if seats[t].effect else seats[t].part or "Other"
+        out[part] = out.get(part, 0) + 1
+    return out
 
 
 # ---------------------------------------------------------------------------

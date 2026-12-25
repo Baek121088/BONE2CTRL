@@ -500,23 +500,46 @@ class Panel(W.QDialog):
         hints = {
             t: e.brow_layout.infer(t, jp, e.face.friendly_morph_label(t, jp), reg) for t, jp, _, reg in rows
         }
-        sides = {t: face_board._side_of(t, e.face.friendly_morph_label(t, jp), jp) for t, jp, *_ in rows}
+
+        def data():
+            return {
+                k: dict(
+                    previous.get(k, {}),
+                    role=w.currentText(),
+                    manual=bool(previous.get(k, {}).get("manual") or defaults[k] != w.currentText()),
+                )
+                for k, w in choices.items()
+                if k in previous or defaults[k] != w.currentText()
+            }
+
         animated = {
             t for t, (plug, _) in e.drivers(target).items() if plug and c.keyframe(plug, q=True, kc=True)
         }
         names = {
             "Face": tr("얼굴", "Face"),
-            "EYES": tr("눈", "Eyes"),
-            "BROWS": tr("눈썹", "Brows"),
-            "CHEEKS / NOSE": tr("볼 · 코", "Cheeks"),
+            "EYE": tr("눈", "Eye"),
+            "BOTH EYES": tr("양쪽 눈", "Both eyes"),
+            "BROW": tr("눈썹", "Brow"),
+            "BROWS": tr("양쪽 눈썹", "Both brows"),
+            "CHEEK": tr("볼", "Cheek"),
+            "NOSE / CHEEKS": tr("볼 · 코", "Nose / cheeks"),
             "SPEECH": tr("발음", "Speech"),
-            "LIPS / JAW": tr("입 · 턱", "Lips / Jaw"),
+            "MOUTH": tr("입", "Mouth"),
             "TEETH / TONGUE": tr("치아 · 혀", "Teeth"),
-            "EXPRESSIONS": tr("감정", "Emotions"),
-            "UNMAPPED": tr("미분류", "Unmapped"),
+            "WHOLE FACE": tr("얼굴 전체", "Whole face"),
+            "EFFECTS": tr("효과", "Effects"),
+            "OTHER": tr("미분류", "Other"),
             "Limit": tr("개수 초과", "Over limit"),
             "Classic": tr("자동", "Auto"),
         }
+        reasons = {
+            "copy": (tr("같은 모양", "Copy"), tr("다른 모프와 움직임이 똑같습니다.", "Moves exactly like another morph.")),
+            "body": (tr("몸", "Body"), tr("얼굴이 아니라 몸을 움직입니다.", "Moves the body, not the face.")),
+            "still": (tr("움직임 없음", "Moves nothing"), tr("움직이는 점이 없습니다.", "No point moves.")),
+            "ai": (tr("AI가 제외", "Left out by AI"), tr("AI 배치에서 뺀 모프입니다.", "The AI layout left it out.")),
+            "chosen": (tr("직접 제외", "Left out"), tr("skip을 고른 모프입니다.", "You chose skip.")),
+        }
+        nodes = ai._bs_list(target)
 
         def filter_rows(q):
             for i, (t, *_) in enumerate(rows):
@@ -527,29 +550,31 @@ class Panel(W.QDialog):
             profile = layout.currentText()
             left.setEnabled(True)
             roles = {t: w.currentText() for t, w in choices.items()}
-            edited = {t for t, r in roles.items() if t in previous or r != defaults[t]}
-            shown = e.prioritized(
-                list(roles), roles, edited, profile, animated, self.owner.fac_max_spin.value()
-            )
-            places = dict.fromkeys(shown, "Face")
+            places, seats = {}, {}
             if profile != "Classic":
-                plan = e.fixed(
-                    shown,
-                    roles,
-                    animated,
-                    profile,
-                    0,
-                    0,
-                    0,
-                    lambda t: ai.ROLE_INFO[roles[t]][2] if t in edited else sides[t],
-                )
-                for title, items in plan[11]:
-                    places.update(dict.fromkeys(items, title))
+                seats = e.seats(nodes, data(), animated)
+                shown = [t for t, seat in seats.items() if seat.shown]
+                limit = self.owner.fac_max_spin.value()
+                if limit and len(shown) > limit:
+                    keep = set(e.prioritized(shown, {t: seats[t].role for t in shown}, previous, profile, animated, limit))
+                    places.update((t, "Limit") for t in shown if t not in keep)
+                    shown = [t for t in shown if t in keep]
+                around, _ = e.place(shown, seats, animated, profile, "RL"[left.currentIndex()],
+                                    (face_board.HEAD_FRAME_W, face_board.HEAD_FRAME_TOP, face_board.HEAD_FRAME_BOT),
+                                    face_board.MOUTH_CENTER_Y)
+                places.update(dict.fromkeys(shown, "Face"))
+                for block in around["blocks"]:
+                    places.update((t, block.title) for control in block.items for t in control.names)
             for i, (t, *_) in enumerate(rows):
-                location = "Classic" if profile == "Classic" else places.get(t, "Limit")
-                if roles[t] == "skip":
-                    location = "-"
+                location = "Classic" if profile == "Classic" else places.get(t, "-")
                 result = names.get(location, location)
+                tip = ""
+                if location == "-" and seats[t].why:
+                    result, tip = "-  " + reasons[seats[t].why][0], reasons[seats[t].why][1]
+                    if seats[t].why == "copy":
+                        tip += "\n= " + seats[t].reading.same
+                if result == location and location[-2:] in (" L", " R"):
+                    result = names.get(location[:-2], location[:-2]) + location[-2:]
                 if location == "Face" and roles[t].startswith("Brow"):
                     side, zone, _ = e.brow_layout.describe(roles[t])
                     label = {
@@ -560,11 +585,12 @@ class Panel(W.QDialog):
                     }[zone]
                     result = (tr("양쪽", "Both") if side == "C" else side) + " · " + label
                 cell = W.QTableWidgetItem(result)
+                cell.setToolTip(tip or result)
                 color = (
                     "#73d5bc"
                     if location == "Face"
                     else "#ffc373"
-                    if location in ("UNMAPPED", "Limit")
+                    if location in ("OTHER", "Limit", "-")
                     else "#a9cbee"
                 )
                 cell.setForeground(G.QColor(color))
@@ -615,21 +641,11 @@ class Panel(W.QDialog):
         f.addWidget(
             W.QLabel(
                 tr(
-                    "원본을 클릭해 미리보기 · 남는 모프는 부위별로 정리됩니다.",
-                    "Click source to preview. Additional controls stay grouped by region.",
+                    "원본을 클릭해 미리보기 · 모프가 움직이는 부위 옆에 배치됩니다.",
+                    "Click source to preview. Every control stands beside the part its morph moves.",
                 )
             )
         )
-
-        def data():
-            return {
-                k: dict(
-                    previous.get(k, {}),
-                    role=w.currentText(),
-                    manual=bool(previous.get(k, {}).get("manual") or defaults[k] != w.currentText()),
-                )
-                for k, w in choices.items()
-            }
 
         def transfer(export):
             dialog = W.QFileDialog.getSaveFileName if export else W.QFileDialog.getOpenFileName
@@ -639,7 +655,8 @@ class Panel(W.QDialog):
             if export:
                 Path(path).write_text(
                     json.dumps(
-                        dict(profile=layout.currentText(), screenLeft="RL"[left.currentIndex()], plan=data()),
+                        dict(profile=layout.currentText(), screenLeft="RL"[left.currentIndex()],
+                             plan={k: dict(data().get(k, {}), role=w.currentText()) for k, w in choices.items()}),
                         ensure_ascii=False,
                         indent=2,
                     ),
@@ -651,7 +668,8 @@ class Panel(W.QDialog):
                 left.setCurrentIndex(int(raw.get("screenLeft", "R") == "L"))
                 for t, v in raw.get("plan", raw).items():
                     if t in choices and v["role"] in ai.ROLE_INFO:
-                        corrected = e.brow_layout.resolve(v, hints[t]) if hints[t] else v["role"]
+                        by_name = hints[t] and layout.currentText() == "Classic"
+                        corrected = e.brow_layout.resolve(v, hints[t]) if by_name else v["role"]
                         with Q.QSignalBlocker(choices[t]):
                             choices[t].setCurrentText(corrected)
                 locations()
@@ -718,13 +736,21 @@ class Panel(W.QDialog):
 
         def copy(side):
             vals = e.values(bs)
-            byrole = {r: t for t, r in roles.items()}
+            from . import face_plan
+
+            seats = e.seats(ai._bs_list(bs), ai.load_plan(bs))
+            byrole = {r: t for t, r in roles.items() if "Extra" not in r}
+            twins = {
+                t: byrole[r[:-1] + ("R" if r[-1] == "L" else "L")]
+                for r, t in byrole.items()
+                if r.endswith(("_L", "_R")) and r[:-1] + ("R" if r[-1] == "L" else "L") in byrole
+            }
+            twins = dict(face_plan.mirrors(seats), **twins)
             out = {}
-            for t, r in roles.items():
-                if r.endswith(("_L", "_R")) and (not side or r[-1] != side):
-                    source = byrole.get(r[:-1] + ("R" if r[-1] == "L" else "L"))
-                    if source and source in vals:
-                        out[t] = vals[source]
+            for t, source in twins.items():
+                own = seats[t].side if t in seats and seats[t].side in ("L", "R") else roles.get(t, "")[-1:]
+                if source in vals and (not side or own != side):
+                    out[t] = vals[source]
             e.write(bs, out)
 
         f.addLayout(

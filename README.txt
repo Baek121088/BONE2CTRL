@@ -1,4 +1,4 @@
-BONE2CTRL Beta v0.0.2  |  Autodesk Maya 2022-2027  |  Windows / macOS / Linux
+BONE2CTRL Beta v0.0.3  |  Autodesk Maya 2022-2027  |  Windows / macOS / Linux
 =============================================================================
 MMD / VRM / UEModel 캐릭터 리깅 도구 (피커와 Apex Overlap 포함)
 MMD / VRM / UEModel control rig toolbox with a built-in Animation Picker and Apex Overlap.
@@ -183,6 +183,26 @@ One exception: extra FK controls on PMX twist bones. A pose that turns them chan
 공을 당기는 것은 어디서나 됩니다.
 PMX의 비틀림 뼈에 따로 단 FK 컨트롤러를 돌려 둔 포즈는 예외입니다. 적용하면 그 팔의 모양이 달라지니 되돌린 뒤 적용하세요.
 
+Face board (page 2 Rig > Face)
+Every morph is measured on the character and gets its control beside the part it moves, whatever the morph is called.
+1. Press 'Build / rebuild face board'. Keys and the current expression are kept when a board is built again.
+2. Something at the wrong place or with an unclear name: open 'Mapping, poses & gaze', choose another role in the table and press
+   'Save mapping + build'. Export saves the table for other characters with the same morph names.
+3. Morphs without a control are counted after the build. The table shows why: a copy of another morph, moves the body, moves nothing.
+A square pad plays one morph in each direction. Two morphs at opposite ends of a slider cannot be on at the same time.
+After sculpting a morph, build the board again or press Refresh.
+MMD expressions made of bone movement only are not morphs in Maya and get no control.
+
+페이스 보드 (2 리그 > 얼굴)
+모프마다 캐릭터에서 실제로 움직이는 부위를 재서 그 옆에 컨트롤을 놓습니다. 모프 이름은 무엇이어도 됩니다.
+1. '페이스 보드 만들기 / 다시 만들기'를 누르세요. 다시 만들어도 키와 현재 표정은 유지됩니다.
+2. 자리가 틀렸거나 이름이 애매하면 '매핑 · 표정 · 시선'을 열고 표에서 다른 배치를 고른 뒤 '매핑 저장 및 보드 생성'을 누르세요.
+   Export로 저장하면 모프 이름이 같은 다른 캐릭터에도 쓸 수 있습니다.
+3. 컨트롤이 없는 모프는 만든 뒤에 개수로 알려 줍니다. 표에서 이유(같은 모양, 몸을 움직임, 움직임 없음)를 볼 수 있습니다.
+네모 패드는 방향마다 모프 하나를 움직입니다. 막대의 양쪽 끝에 있는 두 모프는 동시에 켤 수 없습니다.
+모프를 다시 조각했다면 보드를 다시 만들거나 새로고침을 누르세요.
+뼈 움직임으로만 된 MMD 표정은 Maya에서 모프가 아니어서 컨트롤이 생기지 않습니다.
+
 Character light (button at the top, on by default)
 The face and the side in shadow no longer turn black. As in MMD, every material keeps an even brightness and only a part of the
 picture depends on the light. It works inside the materials, so no light is added to the scene and Maya's default lighting is enough.
@@ -205,7 +225,7 @@ Let an AI do everything (menu AI > AI Assistance)
 3. Press Start. The plan and every step appear below. Stop ends the run after the step Maya is working on (a big import can
    take half a minute). What was done stays, and Ctrl+Z takes it back step by step, except the import of a .uemodel.
 The rig uses the options of the Quick Menu page. The AI may only use BONE2CTRL functions in Maya, never its own scripts.
-Names of bones, morphs, textures and files are sent to the service you choose. The model file is not.
+Names of bones, morphs, textures and files, and the part of the face each morph moves, are sent to the service you choose. The model file is not.
 Use of the AI counts against your own plan or API credit. Small models such as Claude Haiku or
 Gemini Flash-Lite are enough for most characters. Very small open models (gpt-oss-20b) often stop before the job is done.
 The final check tests the rig itself. Look at a few poses yourself before you animate.
@@ -232,7 +252,7 @@ AI에게 전부 맡기기 (AI > AI 어시스턴트)
 3. 시작을 누릅니다. 아래에 계획표와 지금 하는 일이 나옵니다. 중지하면 Maya가 하고 있던 단계까지만 끝내고 멈춥니다(큰 모델 불러오기는 30초쯤 걸립니다).
    한 작업은 남으며 Ctrl+Z로 한 단계씩 되돌릴 수 있습니다. .uemodel 불러오기는 되돌릴 수 없습니다.
 리그는 퀵 메뉴 페이지에서 정한 옵션으로 만듭니다. AI는 Maya에서 BONE2CTRL 기능만 쓰고 직접 만든 스크립트는 실행하지 않습니다.
-뼈, 모프, 텍스처, 파일의 이름은 고른 서비스로 전송됩니다. 모델 파일은 보내지 않습니다.
+뼈, 모프, 텍스처, 파일의 이름과 모프가 움직이는 얼굴 부위는 고른 서비스로 전송됩니다. 모델 파일은 보내지 않습니다.
 AI 사용량은 본인의 요금제나 API 잔액에서 나갑니다. Claude Haiku나 Gemini Flash-Lite 정도의 작은 모델이면 대부분 충분합니다.
 gpt-oss-20b처럼 아주 작은 공개 모델은 끝까지 못 가는 일이 많습니다.
 최종 검사는 리그의 동작을 검사합니다. 애니메이션을 시작하기 전에 몇 가지 포즈를 직접 확인하세요.

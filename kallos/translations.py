@@ -838,6 +838,14 @@ TR = {
         'IK/FK 리그에 속한 조인트 건너뛰기',
         'IK/FK リグに属するジョイントをスキップ',
         '跳过属于 IK/FK 绑定的关节'),
+    'Skip end joints that move nothing': (
+        '움직이는 것이 없는 끝 조인트 건너뛰기',
+        '何も動かさない末端ジョイントをスキップ',
+        '跳过不影响任何物体的末端关节'),
+    ' · {} end joints that move nothing left out': (
+        ' · 움직이는 것이 없는 끝 조인트 {}개 제외',
+        ' · 何も動かさない末端ジョイント {} 個を除外',
+        ' · 已排除 {} 个不影响任何物体的末端关节'),
     'Skip joints that already have a control': (
         '이미 컨트롤러가 있는 조인트 건너뛰기',
         'すでにコントローラーがあるジョイントをスキップ',
@@ -1150,6 +1158,42 @@ TR = {
         '배치',
         '配置',
         '放置'),
+    'All morphs': (
+        '모든 모프',
+        'すべてのモーフ',
+        '全部变形'),
+    'The most morphs that get a control. All morphs is recommended.': (
+        '컨트롤을 만들 모프의 최대 개수입니다. 모든 모프를 권장합니다.',
+        'コントロールを作るモーフの最大数です。「すべてのモーフ」を推奨します。',
+        '生成控制器的变形数量上限。建议使用全部变形。'),
+    ' · {} morphs without a control: {}': (
+        ' · 컨트롤 없는 모프 {}개: {}',
+        ' · コントロールなしのモーフ {} 個: {}',
+        ' · {} 个变形没有控制器：{}'),
+    'same movement as another morph': (
+        '다른 모프와 같은 모양',
+        '他のモーフと同じ形',
+        '与其他变形相同'),
+    'moves the body, not the face': (
+        '얼굴이 아닌 몸을 움직임',
+        '顔ではなく体を動かす',
+        '移动的是身体而非面部'),
+    'moves nothing': (
+        '움직임 없음',
+        '動きなし',
+        '没有移动'),
+    'left out by the AI layout': (
+        'AI 배치에서 제외',
+        'AI レイアウトで除外',
+        'AI 布局中排除'),
+    'left out by you': (
+        '직접 제외',
+        '自分で除外',
+        '手动排除'),
+    'over the slider limit': (
+        '개수 제한 초과',
+        '上限を超過',
+        '超出数量上限'),
     'Scale / sliders': (
         '스케일 / 슬라이더',
         'スケール / スライダー',
@@ -2098,10 +2142,10 @@ TR = {
         '눈 조준 생성: {}',
         'アイエイムを作成: {}',
         '已创建眼睛瞄准：{}'),
-    'Face Board: {} sliders · {} morphs · {} BS · anim kept {}': (
-        '페이스 보드: 슬라이더 {}개 · 모프 {}개 · BS {}개 · 유지한 애니 {}',
-        'フェイスボード: スライダー {} · モーフ {} · BS {} · 維持したアニメ {}',
-        '面部面板：滑块 {} 个 · 变形 {} 个 · BS {} 个 · 保留动画 {}'),
+    'Face Board: {} controls for {} morphs · anim kept {}': (
+        '페이스 보드: 모프 {1}개를 컨트롤 {0}개로 배치 · 유지한 애니메이션 {2}',
+        'フェイスボード: モーフ {1} 個をコントロール {0} 個に配置 · 維持したアニメーション {2}',
+        '面部面板：{1} 个变形由 {0} 个控制器操作 · 保留动画 {2}'),
     'Created {} facial joint controls (skipped {} existing)': (
         '얼굴 조인트 컨트롤러 {}개 생성 (기존 {}개 건너뜀)',
         '顔ジョイントコントローラーを {} 個作成 (既存 {} をスキップ)',
@@ -2678,10 +2722,10 @@ TR = {
         '모프가 엉뚱한 곳에 있나요? AI 채팅에 맡기세요: 프롬프트를 복사해 ChatGPT / Claude / Gemini에 붙여 넣고, JSON 답변을 아래에 붙여 넣은 뒤 적용하세요. 배치는 blendShape 노드에 저장되어 다시 만들 때마다 사용됩니다.',
         'モーフの位置がおかしい場合は AI チャットに任せましょう: プロンプトをコピーして ChatGPT / Claude / Gemini に貼り付け、JSON の回答を下に貼り付けてから適用します。レイアウトは blendShape ノードに保存され、再作成のたびに使われます。',
         '变形位置不对？交给 AI 聊天决定：复制提示词，粘贴到 ChatGPT / Claude / Gemini，再把 JSON 回答粘贴到下方并应用。布局保存在 blendShape 节点上，每次重建都会使用。'),
-    'No AI layout yet: the board guesses from morph names.': (
-        'AI 배치 없음: 보드가 모프 이름으로 추측합니다.',
-        'AI レイアウトなし: ボードはモーフ名から推測します。',
-        '暂无 AI 布局：面板根据变形名称推测。'),
+    'No AI layout: the board places morphs by what they move.': (
+        'AI 배치 없음: 모프가 실제로 움직이는 부위를 재서 배치합니다.',
+        'AI レイアウトなし: モーフが実際に動かす部位を測って配置します。',
+        '没有 AI 布局：面板按变形实际移动的部位放置。'),
     'Paste the JSON answer from the AI here, e.g. {"morphs": [{"name": "mabataki", "role": "Blink"}]}': (
         'AI의 JSON 답변을 여기에 붙여 넣으세요. 예: {"morphs": [{"name": "mabataki", "role": "Blink"}]}',
         'AI の JSON 回答をここに貼り付けます。例: {"morphs": [{"name": "mabataki", "role": "Blink"}]}',

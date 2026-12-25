@@ -1,0 +1,36 @@
+# BONE2CTRL
+
+MMD / VRM / UEModel 캐릭터를 위한 Autodesk Maya 컨트롤 리그 도구입니다. 애니메이션 피커와 Apex Overlap이 들어 있습니다.
+A control rig toolbox for MMD / VRM / UEModel characters in Autodesk Maya, with a built-in animation picker and Apex Overlap.
+
+**Beta v0.0.3** · Maya 2022–2027 · Windows / macOS / Linux
+
+## 설치
+
+1. [Releases](../../releases/latest)에서 `BONE2CTRL_v0.0.3.zip`을 받아 압축을 풉니다.
+2. `BONE2CTRL_Install.py`를 Maya 뷰포트에 끌어다 놓습니다.
+3. 셸프에 생긴 BONE2CTRL 버튼으로 엽니다.
+
+소스에서 바로 설치하려면 이 저장소를 받은 뒤 `install_drag_and_drop.py`를 뷰포트에 끌어다 놓으세요.
+사용법과 문제 해결은 [README.txt](README.txt), 바뀐 점은 [CHANGELOG_v0.0.3.txt](CHANGELOG_v0.0.3.txt)에 있습니다.
+
+## Install
+
+1. Download `BONE2CTRL_v0.0.3.zip` from [Releases](../../releases/latest) and unzip it.
+2. Drag `BONE2CTRL_Install.py` into the Maya viewport.
+3. Open it with the BONE2CTRL button on the shelf.
+
+To install from source, get this repository and drag `install_drag_and_drop.py` into the viewport instead.
+See [README.txt](README.txt) for usage and troubleshooting and [CHANGELOG_v0.0.3.txt](CHANGELOG_v0.0.3.txt) for changes.
+
+## AI
+
+AI 기능은 선택입니다. 쓰면 뼈, 모프, 텍스처, 파일의 이름과 모프가 움직이는 얼굴 부위가 고른 AI 서비스로 전송됩니다. 모델 파일 자체는 보내지 않습니다.
+The AI features are optional. When used, the names of bones, morphs, textures and files, and which part of the face each morph moves, are sent to the AI service you choose. Model files are not sent.
+
+## License
+
+[MIT](LICENSE). `kallos/mmd_studio/libzstd.dll` is Zstandard 1.5.7 by Meta Platforms, Inc., under the [BSD license](kallos/mmd_studio/ZSTD_LICENSE.txt).
+Format reference for `.uemodel`: [UEFormat](https://github.com/h4lfheart/UEFormat).
+
+Characters you import belong to their creators. Follow the terms of each model.

@@ -8,6 +8,7 @@ from pathlib import Path
 from maya import cmds as c
 
 from . import brow_layout
+from . import face_plan
 from . import facial_ai as ai
 from . import facial_rig as face
 from . import finger_roll
@@ -189,9 +190,45 @@ def guess(t, jp, label, region=""):
     return EXTRAS.get(region, "Other")
 
 
+def seats(nodes, plan=None, busy=(), only=None):
+    """{morph: face_plan.Seat}: role, part, side and label from the measured movement, the saved layout and the name."""
+    from . import face_scene
+
+    info = face_scene._info(nodes)
+    found = [r for r in face_scene.readings(nodes) if only is None or r.name in only]
+    guesses = {}
+    for r in found:
+        given = info.get(r.name, {})
+        jp, panel = given.get("jp", ""), ai.PANELS.get(given.get("panel"), given.get("panel", ""))
+        guesses[r.name] = guess(r.name, jp, face.friendly_morph_label(r.name, jp_hint=jp),
+                                face.infer_morph_region(r.name, jp_hint=jp, panel_hint=panel))
+    return face_plan.seats(found, guesses, ai.ROLE_INFO, plan, busy)
+
+
+def place(shown, table, busy, profile, screen_left, frame, mouth):
+    """(controls around the head drawing, controls inside it). `frame` = (width, top, bottom) of the head frame,
+    `mouth` the height of the mouth from the centre of the head."""
+    roles = {n: s.role for n, s in table.items()}
+    singles = {c.names[0] for c in face_plan.controls(shown, table, busy) if c.kind == "slider"}
+    twin = {a: b for a, b in face_plan.mirrors(table).items() if table[a].shown and table[b].shown}
+
+    def inside(x, y):
+        return fixed(shown, roles, busy, profile, x, y, y + mouth, lambda t: table[t].side, singles,
+                     lambda t: table[t].label, twin)
+
+    rest = {t for _title, items in inside(0, 0)[11] for t in items}
+    around = face_plan.arrange([t for t in shown if t in rest], table, busy, frame[0], frame[1], frame[2], screen_left)
+    return around, inside(around["cx"], around["cy"])
+
+
 def mapping(bs):
     plan = ai.load_plan(bs)
     rows = []
+    if profile(bs) != "Classic":
+        table = seats(ai._bs_list(bs), plan)
+        for t, jp, panel, _, label in ai.collect_morphs(bs):
+            rows.append((t, jp, table[t].role, face.infer_morph_region(t, jp_hint=jp, panel_hint=panel)))
+        return rows
     for t, jp, panel, _, label in ai.collect_morphs(bs):
         region = face.infer_morph_region(t, jp_hint=jp, panel_hint=panel)
         role = brow_layout.resolve(plan.get(t, {}), guess(t, jp, label, region))
@@ -237,10 +274,15 @@ def profile(bs):
     return meta(ai.plan_host(bs), "rtBoardProfile", "MMD Anime")
 
 
-def fixed(shown, roles, animated, profile, x, y, mouth, side_of):
-    """Keep the same primary handles, then use spare slots within each anatomical region."""
+def fixed(shown, roles, animated, profile, x, y, mouth, side_of, loose=None, caption=None, twin=None):
+    """Keep the same primary handles, then use spare slots within each anatomical region.
+
+    `loose`: only these may fill a spare slot (single sliders of the measured layout). `twin` {morph: the one of the
+    other side}: such a pair fills two mirrored slots or none."""
     slots = {}
     used = set()
+    twin = twin or {}
+    promised = {}
     for t in shown:
         slots.setdefault(roles[t], t)
 
@@ -251,13 +293,17 @@ def fixed(shown, roles, animated, profile, x, y, mouth, side_of):
                 used.add(t)
                 return t
 
-    def spare(region, side="C", preferred=()):
+    def spare(region, side="C", preferred=(), own=False, across=None):
+        """`across`: name of the mirrored slot when it is free too."""
+        def fits(t):
+            return t not in used and (loose is None or t in loose) and ai.ROLE_INFO[roles[t]][1] == region
+
         choices = [
             t
             for t in shown
-            if t not in used
-            and ai.ROLE_INFO[roles[t]][1] == region
-            and (side == "C" or side_of(t) in (side, "C"))
+            if fits(t)
+            and (side == "C" or side_of(t) in ((side,) if own else (side, "C")))
+            and (t not in twin or across and fits(twin[t]))
         ]
         if not choices:
             return None
@@ -267,6 +313,9 @@ def fixed(shown, roles, animated, profile, x, y, mouth, side_of):
 
         t = min(choices, key=order)
         used.add(t)
+        if t in twin:
+            promised[across] = twin[t]
+            used.add(twin[t])
         return t
 
     def box(keys):
@@ -274,7 +323,7 @@ def fixed(shown, roles, animated, profile, x, y, mouth, side_of):
         for axis, role in zip(("neg_y", "pos_y", "pos_x", "neg_x"), keys):
             t = slots.get(role)
             opposite = out.get("neg_y" if axis == "pos_y" else "pos_x")
-            if t and t not in used and not (opposite in animated and t in animated):
+            if t and t not in used and not face_plan.clash(opposite, t, animated):
                 out[axis] = take(role)
         return out
 
@@ -290,22 +339,31 @@ def fixed(shown, roles, animated, profile, x, y, mouth, side_of):
             look.append((side, x + sign * 23.3, y + 2.8, gaze))
     lips = box(("JawOpen", "MouthUp", "MouthLeft", "MouthRight"))
     vowels = [take(v) for v in VOWELS]
-    brow = brow_layout.arrange(shown, roles, x, y, used)
+    brow = brow_layout.arrange(shown, roles, x, y, used, side_of, loose, caption, twin)
     temples = []
     under = []
+    # one single control for both eyes must not stand under one of them
+    both = [t for t in shown if t in (loose or ()) and t not in used and side_of(t) == "C"
+            and ai.ROLE_INFO[roles[t]][1] == "Eye" and roles[t] not in ("PupilSmall", "PupilBig")]
+    alone = loose is not None and len(both) < 2
     for dx, role in ((-8.6, "PupilSmall"), (4, "PupilBig")):
         t = take(role)
         if t:
             under.append((t, x + dx, y - 3.4, 0, 4.6))
+    gazes = {item[0] for item in look}
+    full = {item[1] - x for item in under}
     for side, sign in (("R", -1), ("L", 1)):
-        if not any(item[0] == side for item in look):
-            t = spare("Eye", side, ("LowerLid", "EyeWide_" + side))
+        if side not in gazes:
+            t = promised.pop("temple", None) or spare("Eye", side, ("LowerLid", "EyeWide_" + side), loose is not None,
+                                                      sign < 0 and "L" not in gazes and "temple")
             if t:
                 temples.append((t, x + sign * 21.5, y + 5.05, -90, 4.5))
-        for dx in (-17.5, -8.6) if sign < 0 else (12.9, 4):
-            if any(item[1] == x + dx for item in under):
+        for right, left in ((-17.5, 12.9), (-8.6, 4)):
+            dx = right if sign < 0 else left
+            if any(abs(dx - v) < 1e-6 for v in full):
                 continue
-            t = spare("Eye", side)
+            t = promised.pop(left, None) or spare(
+                "Eye", side, own=alone, across=sign < 0 and not any(abs(left - v) < 1e-6 for v in full) and left)
             if t:
                 under.append((t, x + dx, y - 3.4, 0, 4.6))
 
@@ -326,8 +384,9 @@ def fixed(shown, roles, animated, profile, x, y, mouth, side_of):
         primary[0] = take("Sneer")
     if not primary[2]:
         primary[2] = take("CheekPuff")
-    for (dx, dy, angle, length, k), t in zip(cheek_slots, primary):
-        t = t or spare("NoseCheek", "R" if dx < 0 else "L")
+    for i, ((dx, dy, angle, length, k), t) in enumerate(zip(cheek_slots, primary)):
+        t = t or promised.pop(k, None) or spare("NoseCheek", "R" if dx < 0 else "L", across=(
+            k.endswith("_R") and not primary[i + 1] and cheek_slots[i + 1][4]))
         if t:
             nose.append((t, x + dx, y + dy, angle, length, "tip" if angle == 90 else "above_mid"))
 
@@ -352,15 +411,19 @@ def fixed(shown, roles, animated, profile, x, y, mouth, side_of):
         (10, -35, ("Jaw_L", "MouthDown")),
     ]
     secondary = [take(*k) for *_, k in lower_slots]
-    for (sign, dy, angle, _), t in zip(corner_slots, primary):
+    for i, ((sign, dy, angle, _), t) in enumerate(zip(corner_slots, primary)):
         side = "R" if sign < 0 else "L"
-        t = t or spare("Mouth", side, ("LipUp_" + side if dy > 0 else "LipDown_" + side, "Dimple_" + side))
+        t = t or promised.pop("corner%d" % i, None) or spare(
+            "Mouth", side, ("LipUp_" + side if dy > 0 else "LipDown_" + side, "Dimple_" + side), loose is not None,
+            sign < 0 and not primary[i + 1] and "corner%d" % (i + 1))
         if t:
             corners.append((t, x + sign * 10.5, mouth + dy, angle, 4.6))
     chin = chin or take("JawForward", "TongueOut") or spare("Mouth") or spare("TeethTongue")
-    for (dx, dy, _), t in zip(lower_slots, secondary):
+    for i, ((dx, dy, _), t) in enumerate(zip(lower_slots, secondary)):
         side = "R" if dx < 0 else "L"
-        t = t or spare("Mouth", side) or spare("TeethTongue", side)
+        across = dx < 0 and not secondary[i + 1] and "lower%d" % (i + 1)
+        t = t or promised.pop("lower%d" % i, None) or spare("Mouth", side, across=across) or spare(
+            "TeethTongue", side, across=across)
         if t:
             extra.append((t, x + dx, y + dy, 6.8))
 
@@ -449,7 +512,182 @@ def attr(n, k, default=0, high=1, low=0):
     return n + "." + k
 
 
-def mix(master, attrs, roles, sources, handles):
+SHUTS = ("Blink", "EyeSmile", "EyeHalf")
+WINKS = ("Wink_L", "Wink_R", "Wink2_L", "Wink2_R", "EyeSquint_L", "EyeSquint_R")
+
+
+class Marks(object):
+    """How the board that is about to be replaced treats its morphs, read from its connections and not guessed from
+    names, so that a new board can treat morphs with keys the same way:
+    `mixed` weights that go through mix(), `limited` morphs that give way to closed eyes, `shut` the morphs they give
+    way to (None without a limited one), `both` morphs the BothBlink value closes, `limit_both` BothBlink limits too,
+    `twins` {morph: the one of the other side} for the symmetry, `groups` morphs of one eye handle that never sum up
+    to more than 1 (None without a board)."""
+
+    def __init__(self, master="", nodes=()):
+        self.roles, self.mixed, self.limited, self.shut, self.groups = {}, set(), set(), None, None
+        self.both, self.limit_both, self.twins, self._drives, self._feeds = set(), False, {}, {}, {}
+        if not master:
+            return
+        try:
+            self.roles = json.loads(meta(master, "rtRoles", "{}") or "{}")
+        except ValueError:
+            pass
+        self.master, self.nodes = c.ls(master, l=True)[0], nodes
+        for n in c.ls("*.rtFaceRaw", o=True) or []:
+            self._read(n)
+        if self.roles:
+            self.groups = self._groups()
+
+    def _morphs(self, plug):
+        """The morphs an output drives."""
+        if plug not in self._drives:
+            out = set()
+            for there in c.listConnections(plug, s=False, d=True, p=True) or []:
+                node, _, name = there.partition(".")
+                if node in self.nodes:
+                    out.add(name)
+                elif there.endswith(".input[0]") and c.attributeQuery("rtFaceRaw", node=node, exists=True):
+                    out |= self._morphs(node + ".output")
+            self._drives[plug] = out
+        return self._drives[plug]
+
+    def _sources(self, plug):
+        if plug not in self._feeds:
+            self._feeds[plug] = c.listConnections(plug, s=True, d=False, p=True) or []
+        return self._feeds[plug]
+
+    def _own(self, plug):
+        """The name of an attribute of the board's master, else ""."""
+        node, _, name = plug.partition(".")
+        return name if c.ls(node, l=True) == [self.master] else ""
+
+    def _behind(self, plug):
+        """({morphs}, {other attributes of the master}) a value is made of."""
+        todo, seen, morphs, others = list(self._sources(plug)), set(), set(), set()
+        while todo:
+            p = todo.pop()
+            node = p.split(".")[0]
+            if self._own(p):
+                found = self._morphs(p)
+                morphs |= found
+                if not found:
+                    others.add(self._own(p))
+            elif node not in seen:
+                seen.add(node)
+                todo += self._sources(node)
+        return morphs, others
+
+    def _read(self, n):
+        """One output of mix(): [+ BothBlink] <- [limit] <- [symmetry] <- the value of the handle."""
+        mine = self._morphs(n + ".output")
+        self.mixed |= mine
+        top = (self._sources(n + ".input[1]") or [""])[0].split(".")[0]
+        if not top or not mine:
+            return
+        if c.nodeType(top) == "clamp":
+            inner = (self._sources(top + ".inputR") or [""])[0].split(".")[0]
+            if inner and c.nodeType(inner) == "plusMinusAverage" and "BothBlink" in [
+                    self._own(p) for p in self._sources(inner + ".input1D")]:
+                self.both |= mine
+                top = (self._sources(inner + ".input1D[0]") or [""])[0].split(".")[0]
+        shut = set()
+        if top and c.nodeType(top) == "clamp" and self._sources(top + ".maxR"):
+            shut, others = self._behind(top + ".maxR")
+            self.limited |= mine
+            self.shut = (self.shut or set()) | shut
+            self.limit_both = self.limit_both or "BothBlink" in others
+            morphs, others = self._behind(top + ".inputR")
+        else:
+            morphs, others = self._behind(n + ".input[1]")
+        if "FaceSymmetry" in others and len(morphs - mine) == 1:
+            for t in mine:
+                self.twins[t] = next(iter(morphs - mine))
+
+    def _groups(self):
+        from .face_board import _NORM_PASS_TAG
+
+        found = {}
+        for div in c.ls("*." + _NORM_PASS_TAG, o=True) or []:
+            total = c.listConnections(div + ".input2X", s=True, d=False) or [""]
+            for plug in c.listConnections(div + ".outputX", s=False, d=True, p=True) or []:
+                if self._own(plug):
+                    found.setdefault(total[0], set()).update(self._morphs(plug) or {self._own(plug)})
+        return [g for g in found.values() if len(g) > 1]
+
+
+def keep_owners(marks, seats, used, keyed, plan=None):
+    """The jaw input, the jaw strength, the lip limit and the blink of both eyes act on the owners of some roles.
+    While they are in use (`used` roles), a new board leaves these roles with the morphs that had them, and gives them
+    to no other morph that has keys (`keyed`)."""
+    given = {t: s.role for t, s in seats.items()}
+    for role, always in used.items() if marks.roles else ():
+        before = next((t for t, r in marks.roles.items() if r == role and t in seats and t in marks.mixed), None)
+        now = next((t for t, s in seats.items() if s.role == role), None)
+        if now == before or now and seats[now].manual:
+            continue
+        if before and seats[before].shown:
+            if now:
+                seats[now].role = seats[before].role
+            seats[before].role = role
+        elif now and (always or now in keyed):
+            seats[now].role = "Speech" if role in VOWELS else "MouthExtra" if role == "JawOpen" else "EyeExtra"
+    if any(s.role != given[t] for t, s in seats.items()):
+        face_plan._labels(seats, ai.ROLE_INFO, plan or {})
+
+
+def used_roles(on):
+    """{role: True when it may not get an owner, keys or not} for the master values in use."""
+    out = {}
+    if "LipNormalize" in on:
+        out.update(dict.fromkeys(VOWELS, False))
+    if "JawGain" in on:
+        out.update(A=False, JawOpen=False)
+    if "JawInput" in on:
+        out.update(A=True, JawOpen=True)
+    if "BothBlink" in on:
+        out["Blink"] = True
+    return out
+
+
+def loose_morphs(marks, roles, keyed):
+    """The board keeps an eye from closing twice: a wink gives way to the morphs that shut both eyes, and morphs on one
+    eye handle never sum up to more than 1. A morph with keys (`keyed`, master values in use too) keeps the treatment
+    it had on the board before, so a new board never changes an animation:
+    "free" no limit, "wink" still gives way, "shut" winks still give way to it; "groups" the keyed morphs that shared
+    a handle; "both" the morphs BothBlink closes and "twins" the pairs of the symmetry, None when the board decides."""
+    old = marks.roles
+    out = {"free": set(), "wink": set(), "shut": set(), "keyed": set(keyed)}
+    for t in keyed:
+        if t in old and t in roles:
+            wink = t in marks.limited
+            shut = old[t] in SHUTS if marks.shut is None else t in marks.shut
+            if roles[t] in WINKS and not wink or roles[t] in SHUTS and not shut:
+                out["free"].add(t)
+            if wink and roles[t] not in WINKS:
+                out["wink"].add(t)
+            if shut and roles[t] not in SHUTS:
+                out["shut"].add(t)
+    out["groups"] = None if marks.groups is None else [g for g in (set(g) & out["keyed"] for g in marks.groups)
+                                                      if len(g) > 1]
+    out["both"] = marks.both if old and "BothBlink" in keyed else None
+    out["limit_both"] = marks.limit_both
+    out["twins"] = marks.twins if old and "FaceSymmetry" in keyed else None
+    return out
+
+
+def split_groups(loose, pads):
+    """(names of the handles without the limit, groups to be limited across handles). `pads` {handle: closing morphs}."""
+    if not loose or loose["groups"] is None:
+        return set(), []
+    keyed, groups = loose["keyed"], loose["groups"]
+    apart = [g for g in groups if not any(g <= p and p & keyed <= g for p in pads.values())]
+    lost = set().union(*apart) if apart else set()
+    off = {k for k, p in pads.items() if p & lost or len(p & keyed) > 1 and not any(p & keyed <= g for g in groups)}
+    return off, apart
+
+
+def mix(master, attrs, roles, sources, handles, mirror=None, loose=None):
     slots = {}
     for t in [*handles, *attrs]:
         if t in attrs:
@@ -465,25 +703,37 @@ def mix(master, attrs, roles, sources, handles):
         raw["A"] = clamp(add(slots["A"], jaw))
     denom = clamp(add(*(raw[v] for v in VOWELS if v in raw)), 1, 5) if vowels else 1
     weight = add(1, mul(toggle, add(denom, -1)))
-    central = [slots[k] for k in ("Blink", "EyeSmile", "EyeHalf") if k in slots]
-    limit = add(1, mul(clamp(add(*central) if central else both), -1))
+    loose = loose or {}
+    free, held = loose.get("free", ()), loose.get("wink", ())
+    central = [p for t, p in attrs.items() if slots[roles[t]] == p and roles[t] in SHUTS and t not in free
+               or t in loose.get("shut", ())]
+    closed = loose.get("both")  # not None: BothBlink has a value from the board before
+    if closed is not None:
+        both = attr(master, "BothBlink")
+        central += [both] if loose["limit_both"] else []
+    elif not central:
+        central = [both]
+    limit = add(1, mul(clamp(add(*central)), -1)) if central else 1
     for t, p in attrs.items():
         role = roles[t]
         out = p
-        if slots[role] != p:
+        if mirror is None and slots[role] != p:
             continue
-        if role.endswith(("_L", "_R")):
-            other = slots.get(role[:-1] + ("R" if role.endswith("L") else "L"))
+        if role.endswith(("_L", "_R")) or mirror and t in mirror:
+            other = slots.get(role[:-1] + ("R" if role.endswith("L") else "L")) if mirror is None else attrs.get(
+                mirror.get(t))
             if other:
                 maximum = add(p, clamp(add(other, mul(p, -1))))
                 out = add(p, mul(sym, add(maximum, mul(p, -1))))
-        if role in ("Wink_L", "Wink_R", "Wink2_L", "Wink2_R", "EyeSquint_L", "EyeSquint_R"):
+        if slots[role] != p and t not in held:
+            pass
+        elif role in WINKS and t not in free or t in held:
             out = clamp(out, 0, limit)
-            if "Blink" not in slots and role.startswith("Wink_"):
+            if t in closed if closed is not None else "Blink" not in slots and role.startswith("Wink_"):
                 out = clamp(add(out, both))
-        if role in list(VOWELS):
+        if role in list(VOWELS) and slots[role] == p:
             out = mul(raw[role], weight, True)
-        if role in ("A", "JawOpen"):
+        if role in ("A", "JawOpen") and slots[role] == p:
             out = clamp(mul(out, strength))
         if out != p:
             # A separate raw input keeps keying and board rebuild traversal deterministic.

@@ -11,7 +11,7 @@ import re
 
 from maya import cmds
 
-from .. import bone_renamer, character, facial_ai, facial_rig, foot_guide, layers, limb_rig, organizer, quick_rig
+from .. import bone_renamer, character, face_scene, facial_ai, facial_rig, foot_guide, layers, limb_rig, organizer, quick_rig
 from ..math_utils import short_name
 from . import check
 
@@ -636,23 +636,27 @@ def _face_target():
 def _list_morphs(box):
     with box.scope():
         target = _face_target()
-        rows = facial_ai.collect_morphs(target)
-    return {"count": len(rows), "columns": "name | original | group | current guess",
-            "morphs": ["{} | {} | {} | {}/{}".format(t, jp or "-", panel or "-", region, label)
-                       for t, jp, panel, region, label in rows],
+        face_scene.forget()
+        rows = facial_ai.facts(target)
+    limit = box.options["face"].get("max_sliders")
+    return {"count": len(rows), "columns": "name | original | measured place | measured movement | role now | label now",
+            "morphs": ["{name} | {original} | {place} | {moves} | {role} | {label}".format(
+                **dict(m, original=m["original"] or "-")) for m in rows],
             "roles": ["{} ({}{}): {}".format(name, region or "none", ", " + side if side in ("L", "R") else "", text)
                       for name, region, side, _label, text in facial_ai.ROLES],
-            "rules": "Give every morph one role. Use each role once; similar morphs go to an ...Extra role with a short "
-                     "ASCII label. L and R are the character's own sides. Keep every morph an animator could use on "
-                     "the face; 'skip' is for toggles, exact duplicates and morphs of other body parts. At most {} morphs that are not skipped.".format(
-                         box.options["face"]["max_sliders"])}
+            "rules": "Place, side and movement are measured on this character, so they are right. The board already puts "
+                     "every morph beside the part it moves. Your part is the meaning: give a layout entry only for a "
+                     "morph whose role or label now is wrong or unclear, and choose a role of the measured part and "
+                     "side. Use each role once; similar morphs keep an ...Extra role with a short ASCII label. L and R "
+                     "are the character's own sides. 'skip' is for toggles and morphs an animator cannot use." + (
+                         " At most {} morphs that are not skipped.".format(limit) if limit else "")}
 
 
-@tool("build_face", "face", "Build the face board (sliders for the morphs) and the eye aim control. With `layout` every "
-      "morph goes where you say; without it the board guesses from the names.", changes=True,
+@tool("build_face", "face", "Build the face board (controls for the morphs) and the eye aim control. Every morph goes "
+      "beside the part of the face it moves; `layout` corrects the meaning and the label of single morphs.", changes=True,
       layout=({"type": "array", "items": {"type": "object", "required": ["name", "role"], "properties": {
           "name": {"type": "string"}, "role": {"type": "string"}, "label": {"type": "string"}}}},
-              "One entry per morph from list_morphs; label only for ...Extra and Other roles", False),
+              "Only the morphs of list_morphs to correct; label only for ...Extra and Other roles", False),
       eye_aim=("boolean", "Also build an eye aim control when there are eye bones (default true)", False))
 def _build_face(box, layout=None, eye_aim=True):
     out = {}
@@ -664,12 +668,26 @@ def _build_face(box, layout=None, eye_aim=True):
             out["layout"] = {"morphs": report["total"], "placed_as_you_said": report["planned"] - report["skipped"],
                              "skipped_as_you_said": report["skipped"],
                              "placed_automatically": len(report["missing"])}
-            for key in ("missing", "unknown_morphs", "unknown_roles", "duplicates"):
+            for key in ("unknown_morphs", "unknown_roles", "duplicates"):
                 if report.get(key):
                     out["layout"][key + "_names"] = report[key][:60]
         box.progress(30, "Face board")
         done = facial_rig.build_facial_gui_board(target, **box.options["face"])
-        out.update(sliders=done["slider_count"], morphs=done["attr_count"])
+        out.update(controls=done["slider_count"], morphs=done["attr_count"], morphs_on_the_board=done["shown"],
+                   by_part=done["places"])
+        if layout:
+            now = {m["name"]: m["role"] for m in facial_ai.facts(target)}
+            info = facial_ai.ROLE_INFO
+            kept = ["{}: {}".format(t, now[t]) for t, v in plan.items()
+                    if t in now and v["role"] != "skip" and (
+                        info[now[t]][1] != info[v["role"]][1] or
+                        info[now[t]][2] != info[v["role"]][2] and (info[v["role"]][2] in ("L", "R") or
+                                                                   info[v["role"]][3] is not None))]
+            if kept:
+                out["layout"]["kept_at_the_measured_part"] = kept[:60]
+        if done["left_out"]:
+            out["not_on_the_board"] = {facial_rig.LEFT_OUT.get(why, why): names[:60]
+                                       for why, names in done["left_out"].items()}
         if eye_aim:
             eyes = facial_rig.inspect_facial_rig()["facial_joints"]["eyes"]
             if eyes:
