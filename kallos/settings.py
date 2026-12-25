@@ -13,7 +13,7 @@ DEFAULTS = {
     "show_help": True,           # page descriptions and helper notes
     "expand_advanced": False,    # open "Advanced" sections by default
     "remember_page": True,
-    "last_page": "home",
+    "last_page": "ai",
     # rig build safety
     "reuse_existing_fk": True,
     "adopt_existing_fk": True,
@@ -24,6 +24,12 @@ DEFAULTS = {
     "org_master": "RIG_MASTER_grp",
     "org_controls": "Controls_grp",
     "org_constraints": "Constraints_grp",
+    # character light: on for every import, brightness of the shade and strength of the light
+    "character_light": True,
+    "light_shade": 0.9,
+    "light_strength": 0.5,
+    # AI page: provider, model and effort per provider, address, last folder (keys: autorig/keys.py)
+    "ai": {},
     # Advanced Skeleton NameMatcher custom folder override (empty = auto-detect)
     "as_namematcher_dir": "",
 }

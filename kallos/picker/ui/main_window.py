@@ -195,7 +195,7 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
         act_about = self.about_menu.addAction(t("About Picker"))
         act_about.triggered.connect(self.open_about_dialog)
 
-        act_shortcuts = self.about_menu.addAction(t("Keyboard & Mouse Shortcuts"))
+        act_shortcuts = self.about_menu.addAction(t("Keyboard & Mouse Shortcuts").replace("&", "&&"))
         act_shortcuts.triggered.connect(self.open_about_dialog)
 
     def _rebuild_preset_menu(self) -> None:

@@ -3,6 +3,7 @@
 
 from maya import cmds
 
+from . import character
 from .math_utils import (
     is_curve_control,
     is_referenced,
@@ -132,6 +133,19 @@ def list_all_controllers():
             seen.add(pars[0])
             out.append(pars[0])
     return out
+
+
+def character_controllers():
+    """Controls of the character that is selected or chosen in the window, else all of them."""
+    from . import layers
+
+    who = character.meant()
+    if not who:
+        return list_all_controllers()
+    with character.unlimited(), character.scope(who):
+        found = layers._collect(meshes=False)
+    tops = [n for k in layers.CONTROLS for n in found[k]]
+    return [n for n in list_all_controllers() if layers._under(n, tops)]
 
 
 def _ensure_group(name, parent=None, color=None):
@@ -339,7 +353,7 @@ def cleanup_empty_groups():
 
 
 def select_all_controllers():
-    ctrls = list_all_controllers()
+    ctrls = character_controllers()
     if not ctrls:
         raise RuntimeError("No editable controllers found in the scene.")
     cmds.select(ctrls, replace=True)
@@ -354,7 +368,7 @@ def zero_controllers(scope="selected"):
         if not nodes:
             raise RuntimeError("Select controllers to reset.")
     else:
-        nodes = list_all_controllers()
+        nodes = character_controllers()
         if not nodes:
             raise RuntimeError("No controllers found in the scene.")
 
@@ -391,7 +405,7 @@ def zero_controllers(scope="selected"):
 
 @undoable
 def set_controls_visibility(visible):
-    ctrls = list_all_controllers()
+    ctrls = character_controllers()
     flag = bool(visible)
     count = 0
     for c in ctrls:

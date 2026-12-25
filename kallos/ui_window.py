@@ -2,9 +2,9 @@
 """BONE2CTRL window (Maya 2022-2027 / PySide2 & PySide6) - formerly MMD Control Rig Toolbox.
 
 Layout
-  left  : step-by-step menu (Start · 1 Prepare · 2 Rig · 3 Finish · 4 Animate)
+  left  : step-by-step menu (AI · 1 Prepare · 2 Rig · 3 Finish · 4 Animate)
   right : one page per tool; rarely used options sit in collapsible "Advanced" boxes
-  top   : Settings (language, help text, safety options, naming) and Quick Start
+  top   : character, character light, Quick Start and Settings (language, help text, safety options, naming)
   bottom: status line
 
 UI rules
@@ -16,6 +16,8 @@ UI rules
 - Mouse wheel never edits values; it scrolls the page.
 """
 
+import contextlib
+import functools
 import json
 import os
 
@@ -26,6 +28,7 @@ from .qt_compat import (
     QtCore,
     QtGui,
     QtWidgets,
+    amp,
     enum_int,
     exec_qt,
     maya_version_str,
@@ -35,12 +38,15 @@ from .qt_compat import (
 )
 
 from . import (
+    arm_follow,
     as_support,
     bone_renamer,
     ctrl_library,
     facial_ai,
     facial_rig,
     finger_roll,
+    character,
+    foot_guide,
     limb_rig,
     mirror_ctrl,
     orient_fk,
@@ -52,7 +58,9 @@ from . import (
     styler,
 )
 from .i18n import T, language
-from . import ui_undo
+from . import char_light, layers, ui_undo
+from .ui_ai import AiPanel
+from .ui_character import CharacterBox
 from .ui_state import InputTracker
 from .math_utils import SHAPES, short_name
 from .ui_style import (
@@ -71,30 +79,31 @@ from .ui_style import (
 
 WIN_NAME = "kallosWindow"
 PRODUCT = "BONE2CTRL"
-VERSION = "0.0.1"
-VERSION_LABEL = "Beta v0.0.1"
+VERSION = "0.0.2"
+VERSION_LABEL = "Beta v0.0.2"
 _WINDOW = {"ref": None}
 
 
 # Menu: (section title, [(page key, title, description)])
 NAV = (
-    ("Start", (
-        ("home", "Quick Start", "New here? Follow the steps below from top to bottom."),
+    ("AI", (
+        ("ai", "AI Assistance", "The AI does every step from the model file to the finished rig. You can watch what it does."),
     )),
     ("1  Prepare", (
-        ("import", "Import Model", "Bring a PMX / PMD / VRM / FBX model into Maya and fix missing textures."),
+        ("import", "Import Model", "Bring a PMX / PMD / VRM / UEModel / FBX model into Maya and fix missing textures."),
         ("bones", "Bone Names", "Rename Japanese MMD bones to standard names so every tool can find them."),
-        ("fk", "FK Controls", "Clean up joint axes, then put a control curve on every joint."),
     )),
     ("2  Rig", (
         ("quick", "Quick Menu", "Auto-detect and build Spine, Neck, Head, Clavicles, Arms, Legs and Fingers in one click."),
+        ("fk", "FK Controls", "Clean up joint axes, then put a control curve on every joint."),
         ("limbs", "Arms & Legs", "IK/FK switching arms and legs with foot roll and finger grip."),
         ("spine", "Spine · Neck & Head", "Waist-to-chest rig plus Neck (circle) and Head (cube) controls."),
+        ("mirror", "Mirror", "Copy left-side controls to the right side."),
+        ("stretch", "Squash & Stretch", "Pull any part of the body like rubber: it gets longer and thinner, or shorter and thicker."),
         ("face", "Face", "Face board and blendshape (morph) sliders."),
         ("library", "Control Library", "Save your own curve shapes and apply them from a visual preset grid."),
     )),
     ("3  Finish", (
-        ("mirror", "Mirror", "Copy left-side controls to the right side."),
         ("style", "Control Style", "Color, line width and shape of control curves."),
         ("organize", "Organize", "Tidy the Outliner and lock or reset controls."),
     )),
@@ -102,6 +111,11 @@ NAV = (
         ("picker", "Picker", "Animation picker: click buttons to select controls. AI can lay the buttons out for you."),
         ("overlap", "Apex Overlap", "Overlap, spring physics and surface jiggle for tails, hair, cloth and more."),
     )),
+)
+
+# Pages without a line in the menu (opened with a button at the top)
+TOP_PAGES = (
+    ("home", "Quick Start", "New here? Follow the steps below from top to bottom."),
 )
 
 # Pages marked as experimental (badge next to the menu item and on the page)
@@ -113,7 +127,7 @@ FULL_PAGES = {"picker", "overlap"}
 # Quick Start: the usual order for an MMD model
 QUICK_STEPS = (
     ("import", "Import the model", "Drop a .pmx file on the Import page and press Import to Maya."),
-    ("bones", "Standardize bone names", "Press Auto-suggest names, check the table, then Apply."),
+    ("bones", "Standardize bone names", "Press Auto-suggest names. For names it does not know, use Copy AI prompt. Check the table, then Apply."),
     ("fk", "Create FK controls", "Select the root joint and press Create FK Controls."),
     ("limbs", "Rig arms and legs", "Click Left Leg, Build, and repeat for the other limbs."),
     ("spine", "Rig spine, neck & head", "Press Detect waist, spine & head, then Build (Neck = circle, Head = cube)."),
@@ -236,7 +250,7 @@ class Collapsible(QtWidgets.QFrame):
         lay.setSpacing(6)
         self.toggle = QtWidgets.QToolButton()
         self.toggle.setObjectName("AdvToggle")
-        self.toggle.setText(title)
+        self.toggle.setText(amp(title))
         self.toggle.setCheckable(True)
         self.toggle.setChecked(expanded)
         self.toggle.setToolButtonStyle(qt_enum(QtCore.Qt, "ToolButtonStyle", "ToolButtonTextBesideIcon"))
@@ -349,6 +363,27 @@ MIN_WIDTH, MIN_HEIGHT = 760, 600
 NAV_WIDTH = 188
 
 
+def _one_character(fn):
+    """The tool works on the character at the top of the window, and asks for one when that is unclear."""
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        if character.active():
+            return fn(self, *args, **kwargs)
+        with character.scope(character.choose(guess=False, people=self.character_box.people())):
+            return fn(self, *args, **kwargs)
+    return wrapper
+
+
+def _my_character(fn):
+    """The same, but without a chosen character the tool works on the whole scene."""
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        who = None if character.active() else character.meant(self.character_box.people())
+        with character.scope(who) if who else contextlib.nullcontext():
+            return fn(self, *args, **kwargs)
+    return wrapper
+
+
 class RiggingToolboxWindow(QtWidgets.QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -378,12 +413,18 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         }
         self._bone_records = []
         self._bones_scanned = False
+        self._bone_paths = ()   # the bones that were scanned
+        self._bone_owner = ""   # id of their top joint: renaming does not change it
+        self._bone_drafts = {}  # new names typed for a character that is not shown right now
+        self._bone_renamed = {}  # {name now: name before} of the last rename
+        self._names_preset = None  # naming standard of the new names in the bone table
         self._quick_detection = None
         self._facial_sliders = {}
         self._loading_popup = None
         self._loading_depth = 0
 
         self._embedded = {}
+        self._ai_waits = ()  # disabled while the AI works
         self._picker_help = None
         self._inputs = InputTracker(self)
         self._restored_names = None
@@ -403,12 +444,43 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         QtCore.QTimer.singleShot(0, self._initial_refresh)
 
     def _initial_refresh(self):
-        start = self.S.get("last_page") if self.S.get("remember_page") else "home"
-        self.go(start if start in self._page_index else "home")
+        self._run(self.character_box.sync)
+        start = self.S.get("last_page") if self.S.get("remember_page") else None
+        self.go(start if start in self._nav_row else "ai")
+        char_light.listener = self._sync_light
+        self._sync_light()
+        self._fit_width()
+
+    def _fit_width(self):
+        """Open wide enough for the widest page (depends on the language and the font scale)."""
+        need = 0
+        for i in range(self.stack.count()):
+            area = self.stack.widget(i)
+            if isinstance(area, QtWidgets.QScrollArea) and area.widget() is not None:
+                need = max(need, area.widget().minimumSizeHint().width()
+                           + area.verticalScrollBar().sizeHint().width())
+        extra = need - self.stack.width()
+        if extra <= 0:
+            return
+        room = self.screen().availableGeometry() if hasattr(self, "screen") else None
+        width = self.width() + extra + 4
+        if room is not None:
+            width = min(width, int(room.width() * 0.95))
+            if self.x() + width > room.right():
+                self.move(max(room.left(), room.right() - width), self.y())
+        self.resize(width, self.height())
 
     def closeEvent(self, event):
+        self.ai.close_down()
+        if char_light.listener == self._sync_light:
+            char_light.listener = None
+        foot_guide.restore_view()
+        watcher = getattr(self, '_ue_scene_repair', None)
+        if watcher is not None:
+            watcher.close()
         resume_undo()
         self._undo_watcher.stop()
+        self.character_box.stop()
         if getattr(self,"studio",None):
             self.studio.close()
         for key, widget in list(self._embedded.items()):
@@ -429,7 +501,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
     # Layout helpers
     # =========================================================================
     def _btn(self, text, slot, tip="", primary=False, danger=False):
-        b = QtWidgets.QPushButton(text)
+        b = QtWidgets.QPushButton(amp(text))
         b.setMinimumHeight(BUTTON_HEIGHT)
         b.setSizePolicy(
             qt_enum(QtWidgets.QSizePolicy, "Policy", "Expanding"),
@@ -471,7 +543,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         return g
 
     def _group(self, title, help_text=""):
-        box = QtWidgets.QGroupBox(title)
+        box = QtWidgets.QGroupBox(amp(title))
         lay = QtWidgets.QVBoxLayout(box)
         lay.setSpacing(6)
         if help_text:
@@ -511,7 +583,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
 
     @staticmethod
     def _check(text, checked=False, tip=""):
-        c = QtWidgets.QCheckBox(text)
+        c = QtWidgets.QCheckBox(amp(text))
         c.setChecked(checked)
         if tip:
             c.setToolTip(tip)
@@ -579,7 +651,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         th.addWidget(t, 1)
         if key in EXPERIMENTAL:
             th.addWidget(self._experimental_tag(), 0, qt_enum(QtCore.Qt, "AlignmentFlag", "AlignVCenter"))
-        if key != "home":
+        if key not in ("home", "ai"):
             b = QtWidgets.QPushButton("↺  " + T("Reset to defaults"))
             b.setObjectName("ResetPage")
             if key == "picker":
@@ -607,6 +679,8 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
 
     def _track_page(self, key, page):
         """Undo / redo and defaults for the inputs of a page."""
+        if key in ("home", "ai"):
+            return  # the fields of the AI are no options of the rig, and an API key is never recorded
         # These show the scene (a rig, a pose, a morph): they are not options of the tool.
         scene = [getattr(self, n, None) for n in (
             "fkik_combo", "br_combo", "finger_combo", "spine_combo", "bs_combo", "fkik_slider", "spine_slider")]
@@ -624,14 +698,17 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
 
     def _after_scene_undo(self):
         """Maya's undo / redo changed the scene: show what it looks like now."""
+        self.character_box.sync_soon()
         if QtWidgets.QApplication.mouseButtons() != qt_enum(QtCore.Qt, "MouseButton", "NoButton"):
             return
         overlap = self._embedded.get("overlap")
         if overlap is not None:
             self._run(overlap.after_scene_undo)
-        key = self._row_key.get(self.nav.currentRow())
+        self._sync_light()
+        key = self._page_key()
         fn = {"limbs": self._refresh_fkik_lists, "spine": self._refresh_spine_list,
-              "organize": self._refresh_organizer_scan, "face": self._sync_face_after_undo}.get(key)
+              "organize": self._refresh_organizer_scan, "face": self._sync_face_after_undo,
+              "quick": self._fg_refresh, "stretch": self._fs_refresh}.get(key)
         with self._inputs.quiet():
             if fn:
                 self._run(fn)
@@ -649,7 +726,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
 
     def _sync_bones_after_undo(self):
         names, self._restored_names = self._restored_names, None
-        if self._bones_scanned and any(not cmds.objExists(r["maya_name"]) for r in self._bone_records):
+        if self._bones_scanned and any(not cmds.objExists(r["long"]) for r in self._bone_records):
             self._scan_bones_step1(silent=True)
             self._populate_bone_table(names or {})
 
@@ -662,9 +739,15 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
                 out[old.text()] = new.text()
         return out
 
-    def _restore_table_names(self, names):
-        self._restored_names = names
-        self._populate_bone_table(names)
+    def _tracked_names(self):
+        """The new names of the table and whose they are, for undo."""
+        return {"owner": self._bone_owner, "names": self._table_names()}
+
+    def _restore_table_names(self, tracked):
+        if tracked["owner"] != self._bone_owner:
+            return  # the table shows another character by now
+        self._restored_names = tracked["names"]
+        self._populate_bone_table(tracked["names"])
 
     @staticmethod
     def _experimental_tag():
@@ -773,16 +856,30 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         v_lbl.setToolTip(T("Beta version: please report problems."))
         head.addWidget(t_lbl)
         head.addWidget(v_lbl)
+        head.addSpacing(10)
+        head.addWidget(QtWidgets.QLabel(T("Character")))
+        self.character_box = CharacterBox(lambda: self._loading_depth > 0)
+        head.addWidget(self.character_box, 1)
         head.addStretch(1)
+        self.light_btn = QtWidgets.QPushButton()
+        self.light_btn.setCheckable(True)
+        self.light_btn.setToolTip(T(
+            "Character light: the face and the side in shadow stay bright, as in MMD. It works inside the materials, so "
+            "no light is added to the scene. Click to switch it on or off for this scene and for the next imports."))
+        self.light_btn.clicked.connect(lambda _=False: self._run(self._toggle_light))
+        self._ai_waits += (self.light_btn,)
+        self.light_btn.setMinimumHeight(BUTTON_HEIGHT)
+        head.addWidget(self.light_btn)
         for text, slot, tip in (
-            (T("Quick Start"), lambda: self.go("home"), T("Step-by-step guide for new users")),
-            (T("Settings"), self._open_settings, T("Language, help text, safety options and naming")),
+            ("?  " + T("Quick Start"), lambda: self.go("home"), T("Step-by-step guide for new users")),
+            ("⚙  " + T("Settings"), self._open_settings, T("Language, help text, safety options and naming")),
         ):
-            b = QtWidgets.QPushButton(("⚙  " if slot == self._open_settings else "?  ") + text)
+            b = QtWidgets.QPushButton(text)
             b.setToolTip(tip)
             b.setMinimumHeight(BUTTON_HEIGHT)
             b.clicked.connect(lambda _=False, _s=slot: self._run(_s))
             head.addWidget(b)
+            self._ai_waits += (b,)
         root.addLayout(head)
 
         # status label must exist before any page refresh runs
@@ -805,13 +902,15 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         root.addWidget(self.status_lbl)
 
         builders = {
+            "ai": (self._build_ai_page, None),
             "home": (self._build_home_page, None),
             "import": (self._build_mmd_studio_page, None),
             "bones": (self._build_rename_page, self._refresh_rename_tab),
             "fk": (self._build_joint_page, None),
-            "quick": (self._build_quick_page, None),
+            "quick": (self._build_quick_page, self._fg_refresh),
             "limbs": (self._build_limb_page, self._refresh_fkik_lists),
             "spine": (self._build_spine_page, self._refresh_spine_list),
+            "stretch": (self._build_stretch_page, self._fs_refresh),
             "face": (self._build_facial_page, self._refresh_facial_ui),
             "library": (self._build_library_page, None),
             "mirror": (self._build_mirror_page, None),
@@ -821,7 +920,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             "overlap": (self._build_overlap_page, self._open_overlap),
         }
         self._page_meta = {}
-        for _sec, pages in NAV:
+        for _sec, pages in NAV + (("", TOP_PAGES),):
             for key, title, desc in pages:
                 self._page_meta[key] = (title, desc)
 
@@ -829,6 +928,16 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self._nav_row = {}      # key -> nav row
         self._row_key = {}      # nav row -> key
         self._page_refresh = {}
+        self._shown = None      # key of the page on screen
+
+        def add_page(key):
+            build, refresh = builders[key]
+            page = build()
+            self._track_page(key, page)
+            self._page_index[key] = self.stack.addWidget(page)
+            if refresh:
+                self._page_refresh[key] = refresh
+
         for sec, pages in NAV:
             label = T(sec)
             hdr = QtWidgets.QListWidgetItem(label.upper() if label.isascii() else label)
@@ -837,13 +946,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             hdr.setData(_ROLE_KIND, "section")
             self.nav.addItem(hdr)
             for key, title, _desc in pages:
-                build, refresh = builders[key]
-                page = build()
-                self._track_page(key, page)
-                idx = self.stack.addWidget(page)
-                self._page_index[key] = idx
-                if refresh:
-                    self._page_refresh[key] = refresh
+                add_page(key)
                 item = QtWidgets.QListWidgetItem("   " + T(title))
                 item.setToolTip(T(_desc))
                 if key in EXPERIMENTAL:
@@ -853,12 +956,77 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
                 row = self.nav.count() - 1
                 self._nav_row[key] = row
                 self._row_key[row] = key
+        for key, _title, _desc in TOP_PAGES:
+            add_page(key)
         self.nav.currentRowChanged.connect(self._on_nav_changed)
+        self.character_box.changed.connect(lambda: self._run(self._character_changed))
+        self.character_box.chosen.connect(lambda: self._run(self._character_chosen))
+
+    def _page_key(self):
+        return self._shown
+
+    def _character_changed(self):
+        """Another character is meant: nothing on screen may still show the old one."""
+        self.status_lbl.setText(T("Character: {}").format(self.character_box.currentText()))
+        self._qr_sync()
+        if self._bones_scanned:
+            names = self._table_names()
+            if names and self._bone_records:
+                self._bone_drafts[self._bone_paths] = names
+            self._bone_renamed = {}
+            self._clear_bone_table()
+        fn = self._page_refresh.get(self._page_key())
+        if fn:
+            self._run(fn)
+
+    def _character_chosen(self):
+        if self._page_key() == "bones" and not self._bone_records:
+            self._scan_bones_step1(silent=True)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == qt_enum(QtCore.QEvent, "Type", "ActivationChange") and hasattr(self, "character_box"):
+            self.character_box.sync_soon()
+            self._sync_light()
 
     def go(self, key):
         row = self._nav_row.get(key)
         if row is not None:
             self.nav.setCurrentRow(row)
+        elif key in self._page_index:
+            # Not in the menu: rest on the first section title, which is never highlighted.
+            self.nav.blockSignals(True)
+            self.nav.setCurrentRow(0)
+            self.nav.blockSignals(False)
+            self._show_page(key)
+
+    def _sync_light(self):
+        """The button shows what the scene has (after undo, opening a scene, an import ...)."""
+        try:
+            on = char_light.state()
+            self.light_btn.setChecked(on)
+            self.light_btn.setText("☀  " + (T("Light on") if on else T("Light off")))
+        except RuntimeError:
+            pass  # the window is closing, or a scene is being loaded
+
+    def _toggle_light(self):
+        on = not char_light.state()
+        settings.set_value("character_light", on)
+        try:
+            count = char_light.turn_on() if on else char_light.turn_off()
+        finally:
+            self._sync_light()
+        if count:
+            text = T("Character light on · {} materials") if on else T("Character light off · {} materials")
+            self.status_lbl.setText(text.format(count))
+        elif char_light.is_locked():
+            settings.set_value("character_light", not on)
+            self._sync_light()
+            self.status_lbl.setText(T("{} is locked by a referenced file. Change it in the rig file itself.").format(
+                T("Character light")))
+        else:
+            self.status_lbl.setText(T("New characters come in with the light. Nothing to change in this scene.") if on
+                                    else T("New characters come in without the light. Nothing to change in this scene."))
 
     def toggle_sidebar(self):
         """Tab: hide / show the menu on the left, on every page."""
@@ -885,9 +1053,14 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             if nxt < self.nav.count() and nxt in self._row_key:
                 self.nav.setCurrentRow(nxt)
             return
+        self._show_page(key)
+
+    def _show_page(self, key):
+        self._shown = key
         self.stack.setCurrentIndex(self._page_index[key])
-        if self.S.get("remember_page"):
+        if self.S.get("remember_page") and key in self._nav_row:
             settings.set_value("last_page", key)
+        self._run(self.character_box.sync)
         fn = self._page_refresh.get(key)
         if fn:
             self._run(fn)
@@ -902,6 +1075,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
     def _open_settings(self):
         from .ui_settings import SettingsDialog
 
+        before = self.S["light_shade"], self.S["light_strength"]
         dlg = SettingsDialog(VERSION_LABEL, self)
         if exec_qt(dlg) != qt_enum(QtWidgets.QDialog, "DialogCode", "Accepted"):
             return
@@ -911,6 +1085,9 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         else:
             self.apply_theme()
             self._toast(T("Settings saved"))
+        light = self.S["light_shade"], self.S["light_strength"]
+        if light != before:
+            char_light.set_values(*light)
 
     def apply_theme(self, theme=None):
         """Re-style the open window (no rebuild needed)."""
@@ -922,6 +1099,38 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
     # =========================================================================
     # Page: Quick Start
     # =========================================================================
+    def _face_options(self):
+        """The options of the Face page for build_facial_gui_board()."""
+        return dict(
+            max_sliders=self.fac_max_spin.value(),
+            placement=self.fac_place_cb.currentData(),
+            board_scale=self.fac_scale_sp.value(),
+            sync_other_blendshapes=self.fac_sync_bs_chk.isChecked(),
+        )
+
+    def _ai_options(self):
+        """What the AI builds with: the options set on the other pages."""
+        load = dict(scale=1.0, vrm_scale=1.0, split=False, joints=True, morphs=True, material=1, roots=[],
+                    cache_dir=None, ascii_cache=True, encoding="cp932", vrm_options=None)
+        if self.mmd_studio is not None:
+            load.update(self.mmd_studio.import_options())
+        return {"import": load, "build": self._qr_options(), "face": self._face_options(),
+                "organize": self._org_options()}
+
+    def _ai_busy(self, on):
+        """While the AI works, the rest of the window waits. Afterwards every page shows the new scene."""
+        for w in (self.nav, self.character_box) + self._ai_waits:
+            w.setEnabled(not on)
+        if not on:
+            self._run(self.character_box.sync)
+            self._run(self._qr_sync)
+            self._run(self._sync_bones_after_undo)
+
+    def _build_ai_page(self):
+        self.ai = AiPanel(self)
+        self.ai.busy.connect(self._ai_busy)
+        return self._page("ai", self.ai)
+
     def _build_home_page(self):
         intro = self._note(T("BONE2CTRL turns an MMD / VRM model into an animation-ready Maya rig. "
                              "Do the steps in order; each one has its own page in the menu on the left. "
@@ -951,6 +1160,9 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             gl.addWidget(card)
 
         g2, gl2 = self._group(T("Other ways to start"))
+        gl2.addLayout(self._row(
+            self._note(T("The AI does every step from the model file to the finished rig. You can watch what it does.")),
+            self._btn(T("AI Assistance") + "  →", lambda: self.go("ai")), stretches=(3, 1)))
         gl2.addLayout(self._row(
             self._note(T("Already have a skeleton? Auto-detect & build Spine, Neck, Head, Arms, Legs & Fingers in one click.")),
             self._btn(T("Quick Menu") + "  →", lambda: self.go("quick"), primary=True), stretches=(3, 1)))
@@ -1102,7 +1314,13 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             self._btn(T("Scan bones"), self._scan_bones_step1),
             self._btn(T("Auto-suggest names"), self._auto_suggest_bone_names,
                       T("Suggests a name for every bone using the naming standard above."), primary=True),
-            stretches=(1, 2)))
+            self._btn(T("Copy AI prompt"), self._copy_ai_bone_prompt,
+                      T("An AI can name every bone, also those the dictionary does not know. Copies the request and the "
+                        "bone list for the naming standard above: paste it into ChatGPT, Claude, Gemini or any other AI chat."),
+                      primary=True),
+            self._btn(T("Paste AI answer"), self._paste_ai_bone_answer,
+                      T("Copy the whole answer of the AI, then press this. The names go into the table."), primary=True),
+            stretches=(2, 3, 3, 3)))
 
         self.bone_table = QtWidgets.QTableWidget(0, 4)
         self.bone_table.setHorizontalHeaderLabels(
@@ -1134,13 +1352,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             stretches=(3, 1)))
 
         adv_g, al = self._adv(T("Advanced: AI mapping (JSON) and rename options"))
-        al.addWidget(self._note(T("Copy a prompt for an AI chat, paste its JSON answer below, then load it into the table.")))
-        al.addLayout(self._grid([
-            self._btn(T("Copy AI prompt (standard)"), self._copy_ai_bone_prompt,
-                      T("Copies the prompt and the full bone list for the standard naming.")),
-            self._btn(T("Copy AI prompt (Advanced Skeleton)"), self._copy_as_ai_bone_prompt,
-                      T("Copies the prompt and bone list for Advanced Skeleton naming.")),
-        ], 2))
+        al.addWidget(self._note(T("The name list as text. Edit it, or open one from a file, then load it into the table.")))
         self.ai_json_edit = QtWidgets.QPlainTextEdit()
         self.ai_json_edit.setMaximumHeight(90)
         self.ai_json_edit.setPlaceholderText(T('Paste the mapping JSON here, e.g. {"hidariude": "UpperArm_L"}'))
@@ -1235,7 +1447,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self.as_report_edit.setPlaceholderText(T("Advanced Skeleton prep & check report appears here."))
         asl.addWidget(self.as_report_edit)
 
-        self._inputs.add("bones", "bones:table", self._table_names, self._restore_table_names, reset=False, signal=True)
+        self._inputs.add("bones", "bones:table", self._tracked_names, self._restore_table_names, reset=False, signal=True)
         self.bone_table.itemChanged.connect(lambda *_: self._inputs.changed())
         for idx_box, box in enumerate((self.ai_json_edit, self.cleanup_json_edit, self.as_ai_json_edit)):
             self._inputs.add("bones", "bones:json{}".format(idx_box), box.toPlainText,
@@ -1346,7 +1558,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             T("Auto-detects Root, Spine, Neck, Head, Clavicles, Arms, Legs and Left/Right Fingers in one pass."),
             primary=True))
 
-        dl.addWidget(self._studio_button("Quick","진단 · 발 가이드","Diagnostics & foot guides"))
+        dl.addWidget(self._studio_button("Quick","진단 (고급)","Diagnostics (advanced)"))
         parts_grid = QtWidgets.QGridLayout()
         parts_grid.setHorizontalSpacing(8)
         parts_grid.setVerticalSpacing(4)
@@ -1360,7 +1572,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             parts_grid.addWidget(lbl, row_idx, 1)
 
         _part_row(0, "qr_chk_main", "qr_lbl_main", T("Main root control"))
-        _part_row(1, "qr_chk_spine", "qr_lbl_spine", T("Spine (IK/FK + Hips)"))
+        _part_row(1, "qr_chk_spine", "qr_lbl_spine", T("Spine (IK/FK + Hips + Pelvis)"))
         _part_row(2, "qr_chk_nh", "qr_lbl_nh", T("Neck (circle) & Head (cube)"))
         _part_row(3, "qr_chk_clav", "qr_lbl_clav", T("Clavicles (L / R)"))
         _part_row(4, "qr_chk_arm_l", "qr_lbl_arm_l", T("Left Arm (IK/FK)"))
@@ -1379,6 +1591,34 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self.qr_report_edit.setPlaceholderText(T("Whole-character detection report appears here."))
         dl.addWidget(self.qr_report_edit)
 
+        fg_g, fl = self._group(
+            T("Optional: foot guides"),
+            T("You can skip this. The heel, toe tip and shoe edges are found automatically. Use it only when a foot rolls "
+              "around the wrong spot. The height of the sole is always measured from the mesh."))
+        self.fg_status = self._note("")
+        fl.addWidget(self.fg_status)
+        self.fg_show = self._btn(T("Show foot guides"), self._fg_show,
+            T("Shows both shoes from below with an outline and five coloured points. The points only slide along the floor."), primary=True)
+        self.fg_view = self._btn(T("Look at the soles"), self._fg_view,
+            T("Turns the viewport to look at both soles from below, toes at the top. Press again to go back."))
+        fl.addLayout(self._row(self.fg_show, self.fg_view))
+        self.fg_steps = self._note(T("Drag a point that does not match the shoe:\n"
+            "• Red: toe tip   • Blue: heel, where the sole ends on the floor\n• Purple: inner edge   • Yellow: outer edge\n"
+            "• White: where the toes bend   • The selected point turns green"))
+        fl.addWidget(self.fg_steps)
+        self.fg_l2r = self._btn(T("Copy left foot to right"), lambda: self._fg_edit(foot_guide.copy_side, "L"),
+            T("Correct one foot, then copy it to the other one."))
+        self.fg_r2l = self._btn(T("Copy right foot to left"), lambda: self._fg_edit(foot_guide.copy_side, "R"),
+            T("Correct one foot, then copy it to the other one."))
+        fl.addLayout(self._row(self.fg_l2r, self.fg_r2l))
+        self.fg_apply = self._btn(T("Apply to the rig"), self._fg_apply,
+            T("Only needed when the rig is already built. Before that, 1-Click Build uses the guides by itself."), primary=True)
+        self.fg_reset = self._btn(T("Back to automatic"), lambda: self._fg_edit(foot_guide.reset),
+            T("Puts every guide back where it was found."))
+        self.fg_remove = self._btn(T("Remove guides"), lambda: self._fg_edit(foot_guide.remove),
+            T("Deletes the guides without using them."), danger=True)
+        fl.addLayout(self._row(self.fg_apply, self.fg_reset, self.fg_remove))
+
         bld_g, bl = self._group(
             T("2. 1-Click Full Rig Build"),
             T("Builds every checked body part at once in a single Ctrl+Z step, just like Advanced Skeleton."))
@@ -1396,6 +1636,13 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self.qr_foot_hips = self._check(T("Foot IK follows the hips"), False,
             T("Adds a FollowHips switch (0..1) to the IK control. You can change or key it at any time."))
         bl.addLayout(self._row(self.qr_hand_hips, self.qr_foot_hips))
+        self.qr_arm_global = self._check(T("FK arms keep their direction (Global)"), False,
+            T("The arms do not turn when the body or the shoulder turns. Change or key it any time with "
+              "Global (0..1) on the upper arm FK control."))
+        self.qr_auto_shoulder = self._check(T("Shoulders move with the arms"), False,
+            T("The shoulder rises and swings with the arm, in FK and IK. Change or key it any time with "
+              "AutoShoulder on the clavicle control: 0 = off, 1 = normal, 2 = strong."))
+        bl.addLayout(self._row(self.qr_arm_global, self.qr_auto_shoulder))
 
         self.qr_fing_fk = self._check(
             T("Individual finger FK rings"), True,
@@ -1429,7 +1676,259 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             self._btn(T("Select Main"), self._qr_select_main),
             self._btn(T("Remove Quick Rig"), self._qr_remove, danger=True),
             stretches=(2, 1, 1)))
-        return self._page("quick", det_g, bld_g)
+        sg, sl = self._group(T("3. Skirt Follow"),
+            T("Use skinned skirt joints to follow the thighs. Add to an existing rig, even in a pose. This does not simulate cloth."))
+        self.qr_skirt = self._check(T("Include Skirt Follow in 1-Click Build"), False)
+        sl.addWidget(self.qr_skirt)
+        sl.addLayout(self._row(
+            self._btn(T("Add / Select Skirt Follow"), self._skirt_add, primary=True),
+            self._btn(T("Remove Skirt Follow"), self._skirt_remove, danger=True),
+            stretches=(2,1)))
+        sl.addWidget(self._note(T("Channel Box · Follow 0–1 · Front / Back / Side · CrossFollow · Adjust per panel (degrees).")))
+        self._fg_refresh()
+        return self._page("quick", det_g, fg_g, bld_g, sg)
+
+    # =========================================================================
+    # Page: Squash & Stretch (free stretch on every part)
+    # =========================================================================
+    _FS_PARTS = (
+        (("spine", "C"), "Spine"), (("neck", "C"), "Neck & head"),
+        (("shoulder", "L"), "Left shoulder"), (("shoulder", "R"), "Right shoulder"),
+        (("arm", "L"), "Left Arm"), (("arm", "R"), "Right Arm"),
+        (("finger", "L"), "Left fingers"), (("finger", "R"), "Right fingers"),
+        (("leg", "L"), "Left Leg"), (("leg", "R"), "Right Leg"),
+    )
+
+    def _build_stretch_page(self):
+        g1, l1 = self._group(
+            T("1. Choose what stretches"),
+            T("Build the rig first (Quick Menu). Then small coloured balls appear on the parts you choose. "
+              "Nothing changes until you pull something."))
+        self.fs_status = QtWidgets.QLabel("-")
+        self.fs_status.setObjectName("BadgeWarn")
+        l1.addWidget(self.fs_status)
+        self.fs_chk = {}
+        for key, title in self._FS_PARTS:
+            self.fs_chk[key] = self._check(T(title), True)
+        l1.addLayout(self._grid(list(self.fs_chk.values()), 2))
+        l1.addWidget(self._btn(
+            T("Add to the checked parts"), lambda: self._fs_add(False),
+            T("Parts that already stretch are left as they are."), primary=True))
+        l1.addWidget(self._btn(
+            T("Add to what I selected"), lambda: self._fs_add(True),
+            T("Select any control or bone of a part. Tails, hair and ears work too: select their first bone or control ring.")))
+
+        g2, l2 = self._group(
+            T("2. Pull and pose"),
+            T("Move a ball, or move the chest, head, hand, foot or finger controls away from the body. "
+              "Turn a ball (Y) to twist the part, scale it (X / Z) to make it thicker. All of it can be keyed."))
+        self.fs_show = self._btn(T("Hide the balls"), self._fs_toggle)
+        l2.addLayout(self._row(
+            self.fs_show,
+            self._btn(T("Select the balls"), self._fs_select, T("Selects every ball, for example to set a key on all of them."))))
+        l2.addWidget(self._btn(
+            T("Put the balls back"), self._fs_reset,
+            T("The selected balls, or all of them when none is selected. The other controls stay where they are.")))
+        adv, al = self._adv(T("Advanced: thickness and ball size"))
+        al.addWidget(self._note(T("For the selected balls, or for all of them when none is selected.")))
+        form = self._form()
+        self.fs_volume = self._dspin(0.0, 2.0, 1.0, 0.1)
+        self.fs_volume.setToolTip(T("0 = the width stays the same, 1 = keeps its volume (natural), 2 = exaggerated"))
+        form.addRow(T("Volume keep"), self._row(
+            self.fs_volume, self._btn(T("Apply"), self._fs_volume_set), stretches=(1, 1)))
+        al.addLayout(form)
+        al.addLayout(self._row(
+            self._btn(T("Smaller balls"), lambda: self._fs_size(0.8)),
+            self._btn(T("Bigger balls"), lambda: self._fs_size(1.25))))
+        l2.addWidget(adv)
+
+        g3, l3 = self._group(
+            T("3. Remove"),
+            T("Removes the balls and their keys. The rig, its keys and the skin go back to how they were before."))
+        l3.addLayout(self._row(
+            self._btn(T("Remove from the checked parts"), lambda: self._fs_remove(False), danger=True),
+            self._btn(T("Remove from what I selected"), lambda: self._fs_remove(True), danger=True)))
+        l3.addWidget(self._btn(T("Remove all"), lambda: self._fs_remove(None), danger=True))
+        return self._page("stretch", g1, g2, g3)
+
+    def _fs_refresh(self):
+        """Show which parts of the character can stretch and which already do."""
+        from . import stretch_layer
+
+        found, balls = [], False
+        try:
+            joints = character.choose()
+            balls = bool(stretch_layer.handles(joints=joints))
+            found = stretch_layer.parts(joints)
+            where = character.label(joints) if joints else ""
+        except RuntimeError as exc:
+            self._set_badge(self.fs_status, str(exc), balls)
+        else:
+            on = [u for u, active in found if active]
+            if not found:
+                self._set_badge(self.fs_status, T("No rig found. Build one with the Quick Menu first."), False)
+            elif on:
+                self._set_badge(self.fs_status, T("{}: {} of {} parts stretch").format(where, len(on), len(found)), True)
+            else:
+                self._set_badge(self.fs_status, T("{}: nothing stretches yet").format(where), False)
+        for key, title in self._FS_PARTS:
+            mine = [active for u, active in found if (u.kind, u.side) == key]
+            box = self.fs_chk[key]
+            box.setEnabled(bool(mine))
+            box.setText(amp(T(title) + ("   ● " + T("on") if mine and all(mine) else "")))
+        hidden = balls and not stretch_layer.handles_shown(joints)
+        self.fs_show.setText(amp(T("Show the balls") if hidden else T("Hide the balls")))
+
+    def _fs_units(self, chosen):
+        """Parts for the buttons: True = the selection, False = the check boxes."""
+        from . import stretch_layer
+
+        joints = character.choose()
+        if chosen:
+            units = stretch_layer.picked(joints=joints)
+            if not units:
+                raise RuntimeError(T("Select a control or a bone of the part first."))
+        else:
+            found = [u for u, _a in stretch_layer.parts(joints)]
+            if not found:
+                raise RuntimeError(T("No rig found. Build one with the Quick Menu first."))
+            units = [u for u in found if (u.kind, u.side) in self.fs_chk and self.fs_chk[u.kind, u.side].isChecked()]
+            if not units:
+                raise RuntimeError(T("Check at least one part first."))
+        return units, joints
+
+    def _fs_add(self, chosen):
+        from . import stretch_layer
+
+        units, joints = self._fs_units(chosen)
+        have = {u.key for u, active in stretch_layer.parts(joints) if active}
+        new = [u for u in units if u.key not in have]
+        if not new:
+            self._toast(T("These parts already stretch"))
+            return
+        self._with_loading(
+            T("Adding Squash & Stretch"),
+            lambda _prog: stretch_layer.apply(new, joints),
+            T("Making the parts stretchable…"))
+        self._fs_refresh()
+        self._toast(T("{} parts stretch now · pull a coloured ball").format(len(new)))
+
+    def _fs_remove(self, chosen):
+        from . import stretch_layer
+
+        if chosen is None:
+            joints, units = character.choose(), None
+        else:
+            units, joints = self._fs_units(chosen)
+        n = self._with_loading(
+            T("Removing Squash & Stretch"),
+            lambda _prog: stretch_layer.remove(units, joints=joints),
+            T("Putting the rig back…"))
+        self._fs_refresh()
+        self._toast(T("Squash & Stretch removed from {} parts").format(n) if n else T("Nothing to remove here"))
+
+    def _fs_balls(self):
+        from . import stretch_layer
+
+        joints = character.choose()
+        nodes = stretch_layer.handles(True, joints) or stretch_layer.handles(False, joints)
+        if not nodes:
+            raise RuntimeError(T("Nothing stretches yet. Add it to a part first."))
+        return nodes
+
+    def _fs_toggle(self):
+        from . import stretch_layer
+
+        self._fs_balls()
+        stretch_layer.show_handles(not stretch_layer.handles_shown())
+        self._fs_refresh()
+
+    def _fs_select(self):
+        from . import stretch_layer
+
+        self._fs_balls()
+        cmds.select(stretch_layer.handles(joints=character.choose()), replace=True)
+
+    def _fs_reset(self):
+        from . import stretch_layer
+
+        self._toast(T("{} balls are back in place").format(stretch_layer.reset_handles(self._fs_balls())))
+
+    def _fs_size(self, factor):
+        from . import stretch_layer
+
+        stretch_layer.size_handles(self._fs_balls(), factor)
+
+    def _fs_volume_set(self):
+        from . import stretch_layer
+
+        self._toast(T("Volume keep set on {} balls").format(
+            stretch_layer.set_volume(self._fs_balls(), self.fs_volume.value())))
+
+    # -- optional foot guides --
+    def _fg_refresh(self):
+        foot_guide.refresh_view(self._quick_detection)
+        kind = foot_guide.state(self._quick_detection)
+        self.fg_status.setText({
+            "none": T("Status: press 'Show foot guides' to find the feet."),
+            "ready": T("Status: automatic. Nothing to do here."),
+            "build": T("Status: guides are on. They are used when you press 1-Click Build."),
+            "apply": T("Status: guides are on. Press 'Apply to the rig' when they match the shoes."),
+        }[kind])
+        on = kind in ("build", "apply")
+        self.fg_show.setVisible(not on)
+        self.fg_steps.setVisible(on)
+        for b in (self.fg_view, self.fg_l2r, self.fg_r2l, self.fg_reset, self.fg_remove):
+            b.setVisible(on)
+        self.fg_apply.setVisible(kind == "apply")
+        self.fg_view.setText(amp(T("Back to my view") if foot_guide.viewing_soles() else T("Look at the soles")))
+
+    def _fg_show(self):
+        self._qr_sync()
+        det = self._quick_detection
+        if det is None or not foot_guide.feet(det):
+            self._qr_detect()
+            det = self._quick_detection
+        foot_guide.create(det)
+        try:
+            if not foot_guide.viewing_soles():
+                foot_guide.view_soles(det)
+        except ValueError:
+            pass  # no 3D view open: the guides are there anyway
+        self._fg_refresh()
+        self._toast(T("Both shoes seen from below · drag a coloured point to correct it"))
+
+    def _fg_view(self):
+        foot_guide.view_soles(self._quick_detection)
+        self._fg_refresh()
+
+    def _fg_edit(self, fn, *args):
+        fn(*(args + (self._quick_detection,)))
+        self._fg_done()
+
+    def _fg_apply(self):
+        foot_guide.apply(self._quick_detection)
+        self._fg_done()
+        self._toast(T("The feet now roll around the guides"))
+
+    def _fg_done(self):
+        self._fg_refresh()
+
+    @_my_character
+    def _skirt_add(self):
+        from . import skirt_follow
+        node = skirt_follow.build()
+        count = len(cmds.listAttr(node, string='Adjust_*', userDefined=True) or [])
+        self._toast(T("Skirt Follow · {} panels · edit in Channel Box").format(count))
+
+    def _skirt_remove(self):
+        from . import skirt_follow
+        if cmds.confirmDialog(title=T("Remove Skirt Follow"),
+                message=T("Remove the skirt drivers and their adjustment keys?"),
+                button=[T("Remove"),T("Cancel")], defaultButton=T("Cancel"),
+                cancelButton=T("Cancel"), dismissString=T("Cancel")) == T("Remove"):
+            skirt_follow.remove()
+            self._toast(T("Skirt Follow removed"))
 
     # =========================================================================
     # Page: Arms & legs
@@ -1467,12 +1966,12 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self.limb_pvf_chk = self._check(T("Knee/elbow follows the foot/hand"), True,
                                         T("Adds a Follow attribute on the pole vector control (legs 1, arms 0)."))
         dl.addLayout(self._row(self.limb_ball_chk, self.limb_ss_chk, self.limb_pvf_chk))
-        dl.addWidget(self._btn(T("Build IK/FK rig"), self._build_fkik_limb, primary=True))
+        dl.addWidget(self._btn(T("Build IK/FK rig"), lambda: self._with_kept_keys(self._build_fkik_limb), primary=True))
         badv_g, bal = self._adv(T("Advanced: more build tools"))
         self.limb_ss_auto_chk = self._check(T("Squash & stretch: auto stretch on by default"), True)
         bal.addWidget(self.limb_ss_auto_chk)
         bal.addLayout(self._row(
-            self._btn(T("Foot roll only"), self._build_ball_roll_only,
+            self._btn(T("Foot roll only"), lambda: self._with_kept_keys(self._build_ball_roll_only),
                       T("Adds a reverse foot to the End/Ball joints without an IK/FK rig.")),
             self._btn(T("Apply 'IK follows' to all rigs"), self._repair_ik_root_follow,
                       T("Switches every existing limb rig to the IK space chosen above. Poses are kept."))))
@@ -1482,6 +1981,10 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             self.limb_hand_hips, self.limb_foot_hips,
             self._btn(T("Apply to existing rigs"), self._apply_hips_follow,
                       T("Adds a FollowHips switch (0..1) to the IK control. You can change or key it at any time."))))
+        bal.addWidget(self._btn(
+            T("Add arm Global and AutoShoulder to existing rigs"), self._add_arm_switches,
+            T("Adds Global to the upper arm FK controls and AutoShoulder to the clavicle controls. Both start "
+              "at 0, so poses and keys stay as they are.")))
         bal.addWidget(self._note(T("Reuse / take over existing FK controls and disconnect old drivers: "
                                    "Settings → Rig building.")))
         dl.addWidget(badv_g)
@@ -1637,6 +2140,8 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         spl.addWidget(self.spine_report)
         self.spine_hips_chk = self._check(T("Hips control"), True,
                                           T("Reuses an existing control on the waist, or makes a new one."))
+        self.spine_pelvis_chk = self._check(T("Pelvis control"), True,
+                                            T("Turns the buttocks and legs only. The upper body stays."))
         self.spine_ik_chk = self._check(T("Start in IK mode"), True)
         self.spine_nh_chk = self._check(
             T("Neck (circle) & Head (cube)"), True,
@@ -1645,10 +2150,11 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             T("Chest also follows hips rotation"), False,
             T("Off (recommended): moving the hips carries the chest, rotating the hips leaves it in place. "
               "Change later with Chest_IK_ctrl.FollowHips."))
-        spl.addLayout(self._grid([self.spine_hips_chk, self.spine_ik_chk, self.spine_nh_chk, self.spine_follow_chk], 2))
+        spl.addLayout(self._grid([self.spine_hips_chk, self.spine_pelvis_chk, self.spine_ik_chk, self.spine_nh_chk,
+                                  self.spine_follow_chk], 2))
         spl.addLayout(self._row(
-            self._btn(T("Build spine, neck & head"), self._build_spine, primary=True),
-            self._btn(T("Neck & head only"), self._build_neck_head_only,
+            self._btn(T("Build spine, neck & head"), lambda: self._with_kept_keys(self._build_spine), primary=True),
+            self._btn(T("Neck & head only"), lambda: self._with_kept_keys(self._build_neck_head_only),
                       T("Builds only the Neck (circle) and Head (cube) controls without rebuilding the spine.")),
             stretches=(2, 1)))
 
@@ -1662,6 +2168,9 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         swl.addLayout(self._row(T("FK 0 ↔ 1 IK"), self.spine_slider, stretches=(0, 1)))
         swl.addLayout(self._row(self._btn(T("Switch to FK (keep pose)"), self._spine_snap_fk_to_ik),
                                 self._btn(T("Switch to IK (keep pose)"), self._spine_snap_ik_to_fk)))
+        swl.addWidget(self._btn(
+            T("Add a Pelvis control to finished rigs"), self._spine_add_pelvis,
+            T("For rigs built before this version. Pose and keys stay as they are.")))
         mt_g, mtl = self._adv(T("Advanced: maintenance"))
         mtl.addWidget(self._btn(
             T("Upgrade older spine rigs (chest follows hips movement)"), self._spine_upgrade_all,
@@ -2054,6 +2563,11 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         al.addLayout(self._grid([self.org_sep_cons, self.org_hide_cons, self.org_del_empty, self.org_color_out], 2))
         al.addWidget(self._btn(T("Organize all"), self._org_group_all, primary=True))
 
+        y_g, yl = self._group(T("Layers"), T("Splits each character into Body, FK, Facial, Bones and Mesh layers. "
+                                              "Building does this by itself."))
+        yl.addLayout(self._row(self._btn(T("Split into layers"), self._org_layers, primary=True),
+                               self._btn(T("Remove these layers"), self._org_layers_off)))
+
         g_g, gl = self._group(T("2. Group selected controls"))
         self.org_custom_grp = QtWidgets.QLineEdit("Custom_Controls_grp")
         f = self._form()
@@ -2080,7 +2594,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             self._btn(T("Unlock all channels"), lambda: self._org_lock("unlock_all")),
         ], 3))
         ul.addWidget(lk_g)
-        return self._page("organize", s_g, a_g, g_g, u_g)
+        return self._page("organize", s_g, y_g, a_g, g_g, u_g)
 
     # =========================================================================
     # Shared widget helpers
@@ -2152,9 +2666,25 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
     # Tab 1 actions
     # =========================================================================
     def _refresh_rename_tab(self):
-        # Manual scan only: never auto-scan or freeze Maya when opening the Bone Names page.
-        pass
+        # The first scan is manual: opening the page never makes Maya wait. A list that was
+        # shown once follows the character and the scene.
+        if not self._bones_scanned:
+            return
+        if len(self.character_box.people()) > 1 and not character.meant(self.character_box.people()):
+            self._clear_bone_table()
+        else:
+            self._ensure_bones()
 
+    @_one_character
+    def _bones_are_old(self):
+        return not self._bone_records or self._bone_paths != tuple(character.scan_joints())
+
+    def _clear_bone_table(self):
+        self._bone_records, self._bone_paths, self._bone_owner = [], (), ""
+        self._populate_bone_table({})
+        self._set_badge(self.bone_status_badge, T("Choose a character at the top, then press 'Scan bones'"), False)
+
+    @_one_character
     def _scan_bones_step1(self, silent=False):
         self._bone_records = self._with_loading(
             T("Scanning scene bones"),
@@ -2162,17 +2692,24 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             T("Inspecting joints and skin weights…"),
         )
         self._bones_scanned = True
+        self._bone_paths = tuple(character.scan_joints())
+        self._bone_owner = (cmds.ls(character.top_of(self._bone_paths), uuid=True) or [""])[0] if self._bone_paths else ""
         skinned = sum(1 for r in self._bone_records if r["skinned"])
-        self._set_badge(self.bone_status_badge,
-                        T("{} bones · {} with skin weights").format(len(self._bone_records), skinned),
-                        bool(self._bone_records))
-        self._populate_bone_table({})
+        text = T("{} bones · {} with skin weights").format(len(self._bone_records), skinned)
+        if len(self.character_box.people()) > 1:
+            text = "{} · {}".format(character.label(character.scan_joints()), text)
+        self._set_badge(self.bone_status_badge, text, bool(self._bone_records))
+        self._populate_bone_table(self._bone_drafts.pop(self._bone_paths, {}))
         if not silent:
             self._toast(T("Scanned {} joints ({} skinned)").format(len(self._bone_records), skinned))
 
+    @_one_character
     def _ensure_bones(self):
-        if not self._bone_records:
+        if self._bones_are_old():
+            names = self._table_names()  # bones were added or removed: names already typed stay
             self._scan_bones_step1(silent=True)
+            if names:
+                self._populate_bone_table(names)
 
     def _populate_bone_table(self, mapping):
         with self._inputs.quiet():  # filled by the tool, not typed by the user
@@ -2180,6 +2717,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
 
     def _fill_bone_table(self, mapping):
         tbl = self.bone_table
+        mapping = bone_renamer.mapping_for(self._bone_records, mapping) if mapping else {}
         tbl.setUpdatesEnabled(False)
         try:
             tbl.setRowCount(len(self._bone_records))
@@ -2189,6 +2727,10 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
                 new_name = mapping.get(r["maya_name"], "")
                 it0 = QtWidgets.QTableWidgetItem(r["maya_name"])
                 it0.setFlags(it0.flags() & ro)
+                before = self._bone_renamed.get(r["maya_name"])
+                if before:  # just renamed: easy to find in a long list
+                    it0.setForeground(green)
+                    it0.setToolTip(T("Was: {}").format(before))
                 it1 = QtWidgets.QTableWidgetItem(r["namae"])
                 it1.setFlags(it1.flags() & ro)
                 it2 = QtWidgets.QTableWidgetItem(new_name)
@@ -2216,7 +2758,10 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             self.rename_preset_combo.setCurrentIndex(idx)
         self._on_rename_preset_changed()
 
+    @_one_character
     def _auto_suggest_bone_names(self):
+        from .autorig import tools as ai_tools
+
         preset = self._current_rename_preset()
         is_as = (preset == bone_renamer.PRESET_ADV_SKEL)
         use_ns = is_as and self.as_use_namespace.isChecked()
@@ -2231,49 +2776,67 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             )
 
         mapping = self._with_loading(T("Suggesting bone names"), _job, T("Preparing name suggestions…"))
+        self._names_preset = preset
         self._populate_bone_table(mapping)
         self.ai_json_edit.setPlainText(json.dumps(mapping, ensure_ascii=False, indent=2))
         label = "Advanced Skeleton" if is_as else T("Standard")
-        self._toast(T("[{}] Suggested names for {} bones. Check the table, then apply.").format(label, len(mapping)))
+        text = T("[{}] Suggested names for {} bones. Check the table, then apply.").format(label, len(mapping))
+        asked = bone_renamer.prompt_records(self._bone_records, preset, is_as and self.as_include_secondary.isChecked())
+        left = sum(len(rows) for rows in ai_tools._foreign(asked, mapping).values())
+        if left:
+            text += "  " + T("{} names are not in the dictionary. Press Copy AI prompt to name them with an AI.").format(left)
+        self._toast(text)
 
+    @_one_character
     def _copy_ai_bone_prompt(self):
-        self._set_rename_preset(bone_renamer.PRESET_STANDARD)
+        """The request for the naming standard chosen above the table."""
+        preset = self._current_rename_preset()
+        is_as = preset == bone_renamer.PRESET_ADV_SKEL
 
         def _job(prog):
             self._ensure_bones()
             prog(80, T("Building AI prompt…"))
             return bone_renamer.build_ai_prompt_payload(
                 self._bone_records,
-                preset=bone_renamer.PRESET_STANDARD,
-            )
-
-        prompt, _ = self._with_loading(T("Building AI prompt"), _job, T("Collecting scene bones…"))
-        QtWidgets.QApplication.clipboard().setText(prompt)
-        self._toast(T("Copied the standard AI prompt with {} bones. Paste the AI's JSON answer in the box.").format(len(self._bone_records)))
-
-    def _copy_as_ai_bone_prompt(self):
-        self._set_rename_preset(bone_renamer.PRESET_ADV_SKEL)
-
-        def _job(prog):
-            self._ensure_bones()
-            prog(80, T("Building AI prompt…"))
-            return bone_renamer.build_ai_prompt_payload(
-                self._bone_records,
-                preset=bone_renamer.PRESET_ADV_SKEL,
-                include_namespace=self.as_use_namespace.isChecked(),
-                include_secondary=self.as_include_secondary.isChecked(),
+                preset=preset,
+                include_namespace=is_as and self.as_use_namespace.isChecked(),
+                include_secondary=is_as and self.as_include_secondary.isChecked(),
             )
 
         prompt, bone_list = self._with_loading(T("Building AI prompt"), _job, T("Collecting scene bones…"))
         QtWidgets.QApplication.clipboard().setText(prompt)
-        ns_tag = " · NameMatcher:" if self.as_use_namespace.isChecked() else ""
-        scope_tag = T("all") if self.as_include_secondary.isChecked() else T("core")
-        self._toast(
-            T("Copied the Advanced Skeleton AI prompt ({} · {} bones{}). Paste the AI's JSON answer in the box.").format(
-                scope_tag, len(bone_list), ns_tag
-            )
-        )
+        self._toast(T("Copied the AI prompt with {} bones. Paste it into any AI chat, copy the whole answer, "
+                      "then press Paste AI answer.").format(len(bone_list)))
 
+    @_one_character
+    def _paste_ai_bone_answer(self):
+        text = QtWidgets.QApplication.clipboard().text()
+        if "<input_data>" in text:
+            raise RuntimeError(T("The clipboard still holds the prompt. Paste it into an AI chat and copy the answer first."))
+        answer, complete = bone_renamer.read_ai_answer(text)
+        if not answer:
+            raise RuntimeError(T("There is no list of names in the clipboard. Copy the whole answer of the AI, then try again."))
+        self._ensure_bones()
+        found = bone_renamer.mapping_for(self._bone_records, answer)
+        if not found:
+            raise RuntimeError(T("None of these {} names belong to this character. Check the character at the top.").format(
+                len(answer)))
+        # Names already in the table stay (the first half of a long answer, or the dictionary's) unless the AI
+        # gave that name to another bone, or they follow the other naming standard.
+        preset = self._current_rename_preset()
+        names = self._collect_table_mapping() if self._names_preset in (None, preset) else {}
+        taken = set(found.values())
+        names = {old: new for old, new in names.items() if new not in taken}
+        names.update(found)
+        self._names_preset = preset
+        self._populate_bone_table(names)
+        self.ai_json_edit.setPlainText(json.dumps(names, ensure_ascii=False, indent=2))
+        message = T("{} of {} names are in the table").format(len(found), len(answer))
+        if not complete:
+            message += "  " + T("The answer was cut off. Ask the AI to continue, copy that part, then press Paste AI answer again.")
+        self._toast(message)
+
+    @_one_character
     def _export_bone_json(self):
         self._ensure_bones()
         path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save Bone List JSON", "", "JSON (*.json)")
@@ -2291,11 +2854,16 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             json.dump({"preset": preset, "bones": bone_list, "prompt": prompt}, f, ensure_ascii=False, indent=2)
         self._toast(T("Exported {} bones ({}) to {}").format(len(bone_list), preset, os.path.basename(path)))
 
+    @_one_character
     def _load_json_into_table(self):
         self._ensure_bones()
         mapping = bone_renamer.parse_mapping_json(self.ai_json_edit.toPlainText())
-        self._populate_bone_table(mapping)
-        self._toast(T("Loaded {} rename entries").format(len(mapping)))
+        found = bone_renamer.mapping_for(self._bone_records, mapping)
+        if mapping and not found:
+            raise RuntimeError(T("None of these {} names belong to this character. Check the character at the top.").format(
+                len(mapping)))
+        self._populate_bone_table(found)
+        self._toast(T("{} of {} names are in the table").format(len(found), len(mapping)))
 
     def _import_bone_json_file(self):
         path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Open Mapping JSON", "", "JSON (*.json)")
@@ -2309,7 +2877,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         row = self.bone_table.currentRow()
         if row < 0 or row >= len(self._bone_records):
             raise RuntimeError(T("Select a row in the bone table first."))
-        name = self.bone_table.item(row, 0).text()
+        name = self._bone_records[row]["long"]
         if cmds.objExists(name):
             cmds.select(name, replace=True)
 
@@ -2324,10 +2892,13 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
                 mapping[old] = new
         return mapping
 
+    @_one_character
     def _apply_bone_renames(self):
+        self._ensure_bones()
         mapping = self._collect_table_mapping()
         if not mapping and self.ai_json_edit.toPlainText().strip():
-            mapping = bone_renamer.parse_mapping_json(self.ai_json_edit.toPlainText())
+            self._load_json_into_table()  # what gets applied is what the table shows
+            mapping = self._collect_table_mapping()
         if not mapping:
             raise RuntimeError(T("Press Auto-suggest names or load an AI JSON first."))
         is_as = (self._current_rename_preset() == bone_renamer.PRESET_ADV_SKEL)
@@ -2345,6 +2916,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             if any(v.endswith("_L") for v in r["pairs"].values()):
                 self._set_mirror_tokens("_L", "_R")
             prog(75, T("Refreshing bone list…"))
+            self._bone_renamed = {new: old for old, new in r["pairs"].items() if new != old}
             self._scan_bones_step1(silent=True)
             return r
 
@@ -2354,10 +2926,12 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self._toast(T("Renamed {} joints ({} expressions, {} controls){}{}").format(
             res["renamed_joints"], res["updated_expressions"], res["renamed_controls"], ns_note, blocked))
 
+    @_one_character
     def _restore_bone_names(self):
         def _job(prog):
             prog(35, T("Restoring original bone names…"))
             r = bone_renamer.restore_original_bone_names()
+            self._bone_renamed = {new: old for old, new in r["pairs"].items() if new != old}
             prog(80, T("Refreshing bone list…"))
             self._scan_bones_step1(silent=True)
             return r
@@ -2365,6 +2939,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         res = self._with_loading(T("Restoring original bone names"), _job, T("Restoring saved joint names…"))
         self._toast(T("Restored {} original MMD bone names").format(res["renamed_joints"]))
 
+    @_my_character
     def _install_as_namematcher_preset(self):
         saved_custom = settings.get("as_namematcher_dir") or ""
         res = bone_renamer.install_as_namematcher_preset(custom_dir=saved_custom or None)
@@ -2397,6 +2972,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
                 )
             )
 
+    @_my_character
     def _choose_as_namematcher_folder(self):
         cur = settings.get("as_namematcher_dir") or ""
         if not cur or not os.path.isdir(cur):
@@ -2445,6 +3021,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             msg += " · " + plan["notes"]
         self.cleanup_status_badge.setText(msg)
 
+    @_one_character
     def _auto_plan_dbone_cleanup(self):
         mode = self._current_cleanup_mode()
 
@@ -2478,6 +3055,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             res["renamed_joints"], cln["deleted_bones"], cln["deleted_expressions"],
             res["dq_skins"], res["elbow_twists"], warn))
 
+    @_one_character
     def _as_one_click_prepare(self):
         saved_custom = settings.get("as_namematcher_dir") or ""
         table_map = (
@@ -2508,13 +3086,10 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         )
         self._finish_as_prepare(res)
 
+    @_one_character
     def _as_copy_ai_prompt(self):
-        just_scanned = not self._bones_scanned
-
         def _job(prog):
-            if just_scanned:
-                self._bone_records = bone_renamer.extract_scene_bones(progress=prog)
-                self._bones_scanned = True
+            self._ensure_bones()
             return as_support.build_as_prep_ai_prompt(
                 records=self._bone_records,
                 namespace=(bone_renamer.DEFAULT_AS_NAMESPACE if self.as_use_namespace.isChecked() else None),
@@ -2527,14 +3102,6 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             _job,
             T("Collecting bones, skin weights and expressions…"),
         )
-        if just_scanned:
-            skinned = sum(1 for r in self._bone_records if r["skinned"])
-            self._set_badge(
-                self.bone_status_badge,
-                T("{} bones · {} with skin weights").format(len(self._bone_records), skinned),
-                bool(self._bone_records),
-            )
-            self._populate_bone_table({})
         QtWidgets.QApplication.clipboard().setText(prompt)
         self._toast(
             T("Copied AI AS prep prompt ({} bones · {} expressions). Paste the AI's JSON answer below.").format(
@@ -2542,6 +3109,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             )
         )
 
+    @_one_character
     def _as_apply_ai_prepare(self):
         raw_json = self.as_ai_json_edit.toPlainText().strip()
         if not raw_json:
@@ -2599,6 +3167,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             res["deleted_expressions"], res["quat_upgraded"], len(res["connected_twists"]),
             len(res["fixed_double_trans"]), res["dq_skins"]))
 
+    @_one_character
     def _copy_dbone_cleanup_prompt(self):
         mode = self._current_cleanup_mode()
 
@@ -2619,6 +3188,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             )
         )
 
+    @_one_character
     def _preview_dbone_cleanup(self):
         self._ensure_bones()
         plan = bone_renamer.parse_cleanup_plan_json(self.cleanup_json_edit.toPlainText())
@@ -2626,6 +3196,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self._toast(T("Plan checked: {} bones · {} expressions to delete").format(
             len(plan["delete_bones"]), len(plan["delete_expressions"])))
 
+    @_one_character
     def _apply_dbone_cleanup(self):
         plan = bone_renamer.parse_cleanup_plan_json(self.cleanup_json_edit.toPlainText())
 
@@ -2764,6 +3335,8 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             ),
             T("Creating IK/FK chains, foot roll & constraints…"),
         )
+        if self.limb_kind_cb.currentData() == "arm":
+            arm_follow.add(res["switch_ctrl"])
         self._refresh_fkik_lists()
         ss = res.get("squash_stretch")
         ss_txt = T("S&S on") if ss else T("S&S off")
@@ -2794,6 +3367,17 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self._toast(T("FollowHips applied to {} limb(s)").format(done))
         if skipped:
             cmds.warning("FollowHips skipped: {}".format(skipped))
+
+    @_my_character
+    def _add_arm_switches(self):
+        arms, skipped = arm_follow.add_all()
+        if not arms:
+            raise RuntimeError(T("No arm rigs found. Build the arms first."))
+        if skipped:
+            cmds.warning(" / ".join(skipped))
+            self._toast(T("Some arm switches could not be added: {}").format(" / ".join(skipped)))
+        else:
+            self._toast(T("{} arms now have Global and AutoShoulder").format(arms))
 
     def _build_ball_roll_only(self):
         res = self._with_loading(
@@ -2859,6 +3443,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
                 default_ik=self.spine_ik_chk.isChecked(),
                 reuse_existing_fk=bool(self.S["reuse_existing_fk"]),
                 make_hips_ctrl=self.spine_hips_chk.isChecked(),
+                make_pelvis_ctrl=self.spine_pelvis_chk.isChecked(),
                 disconnect_existing=bool(self.S["disconnect_existing"]),
                 chest_follow_hips=1.0 if self.spine_follow_chk.isChecked() else None,
                 build_neck_head=self.spine_nh_chk.isChecked(),
@@ -2879,8 +3464,12 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         if res.get("head_ctrl"):
             nh_parts.append(T("Head (cube)"))
         nh_txt = (" · " + " + ".join(nh_parts)) if nh_parts else ""
-        self._toast(T("Built '{}' · {} spine joints · {} · {}{}").format(
-            short_name(res["root_grp"]), len(res["spine"]), fk_txt, hips_txt, nh_txt))
+        built = T("Built '{}' · {} spine joints · {} · {}{}").format(
+            short_name(res["root_grp"]), len(res["spine"]), fk_txt, hips_txt, nh_txt)
+        if self.spine_pelvis_chk.isChecked() and res["hips_ctrl"] and not res["pelvis_ctrl"]:
+            cmds.warning(T(spine_rig.NO_PELVIS))
+            built = T(spine_rig.NO_PELVIS)
+        self._toast(built)
 
     def _build_neck_head_only(self):
         res = self._with_loading(
@@ -2911,11 +3500,20 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
                 cmds.warning("Spine upgrade skipped on {}: {}".format(sp["short"], exc))
         self._toast(T("Upgraded {} spine rig(s) · {} already up to date").format(done, total - done))
 
+    def _spine_add_pelvis(self):
+        rigs = self._mine(spine_rig.list_spine_rigs())
+        if not rigs:
+            raise RuntimeError(T("No spine rig found. Build one first."))
+        done = sum(int(spine_rig.add_pelvis_ctrl(sp["node"])) for sp in rigs
+                   if not spine_rig.has_pelvis_ctrl(sp["node"]))
+        self._toast(T("Pelvis control added to {} rig(s)").format(done) if done
+                    else T("This rig already has a Pelvis control."))
+
     def _refresh_spine_list(self):
         prev = self.spine_combo.currentData()
         self.spine_combo.blockSignals(True)
         self.spine_combo.clear()
-        for s in spine_rig.list_spine_rigs():
+        for s in self._mine(spine_rig.list_spine_rigs()):
             self.spine_combo.addItem("{} ({})".format(s["name"], s["short"]), s["node"])
         idx = self.spine_combo.findData(prev) if prev else -1
         if idx >= 0:
@@ -2953,10 +3551,16 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self._sync_spine_slider()
         self._toast(T("Spine: IK controls matched to the FK pose (IK mode)"))
 
+    @staticmethod
+    def _mine(rigs):
+        """The listed rigs without those of other characters."""
+        keep = set(character.only_mine([r["node"] for r in rigs]))
+        return [r for r in rigs if r["node"] in keep]
+
     def _refresh_fkik_lists(self):
         for combo, items in ((self.fkik_combo, [("{} ({})".format(s["limb_name"], s["short"]), s["node"])
-                                                for s in limb_rig.list_fkik_switches()]),
-                             (self.br_combo, [(b["short"], b["node"]) for b in limb_rig.list_ball_roll_controls()])):
+                                                for s in self._mine(limb_rig.list_fkik_switches())]),
+                             (self.br_combo, [(b["short"], b["node"]) for b in self._mine(limb_rig.list_ball_roll_controls())])):
             prev = combo.currentData()
             combo.blockSignals(True)
             combo.clear()
@@ -3106,7 +3710,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         prev = select or self.finger_combo.currentData()
         self.finger_combo.blockSignals(True)
         self.finger_combo.clear()
-        for n in finger_roll.list_finger_rolls():
+        for n in character.only_mine(finger_roll.list_finger_rolls()):
             self.finger_combo.addItem(short_name(n), n)
         idx = self.finger_combo.findData(prev) if prev else -1
         if idx < 0 and prev:
@@ -3174,7 +3778,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
 
     def _limb_ss_add_all(self):
         added = skipped = 0
-        for sw in limb_rig.list_fkik_switches():
+        for sw in self._mine(limb_rig.list_fkik_switches()):
             if squash_stretch.limb_squash_stretch_version(sw["node"]) >= 2:
                 skipped += 1
                 continue
@@ -3195,7 +3799,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
 
     def _pv_follow_add_all(self):
         added = 0
-        for sw in limb_rig.list_fkik_switches():
+        for sw in self._mine(limb_rig.list_fkik_switches()):
             try:
                 added += int(bool(limb_rig.add_pv_follow(sw["node"])))
             except Exception as exc:
@@ -3224,7 +3828,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
 
     def _restyle_all_foot_pivots(self):
         feet = done = 0
-        for b in limb_rig.list_ball_roll_controls():
+        for b in self._mine(limb_rig.list_ball_roll_controls()):
             if not limb_rig.foot_pivot_controls(b["node"]):
                 continue
             try:
@@ -3316,61 +3920,118 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         else:
             self._set_badge(self.qr_status_badge, T("No character skeleton detected."), False)
 
+    def _qr_explain(self, exc):
+        """Show why nothing was done where the user is looking, then let the status line repeat it."""
+        self.qr_report_edit.setPlainText("⚠ {}".format(exc))
+        raise exc
+
+    def _qr_sync(self):
+        """Forget the last detection when another character is meant by now."""
+        det = self._quick_detection
+        root = det and det.get("top_root")
+        if not root:
+            return
+        people = self.character_box.people()
+        if cmds.objExists(root) and (len(people) < 2 or root in (character.meant(people) or [])):
+            return
+        self._quick_detection = None
+        for name in ("main", "spine", "nh", "clav", "arm_l", "arm_r", "leg_l", "leg_r", "fingers"):
+            getattr(self, "qr_lbl_" + name).setText("-")
+        self.qr_report_edit.clear()
+        self._set_badge(self.qr_status_badge, T("Not detected yet · press 'Detect whole character'"), False)
+
+    def _with_kept_keys(self, build):
+        """Part-by-part builds set keys aside too: say so, and how to get them back."""
+        before = character.kept_keys()
+        build()
+        if character.kept_keys() > before:
+            self._toast(self.status_lbl.text() + " · " + T(
+                "The old keys are kept: delete this rig, then press 'Remove Quick Rig' to get them back."))
+
+    def _qr_keys_ok(self, det):
+        """Building sets existing keys aside: say so first."""
+        if not det.get("animated"):
+            return True
+        build = T("Build")
+        return cmds.confirmDialog(
+            title=T("This character is animated"), icon="warning",
+            message=T("{} bones are animated. The new rig does not play this animation.\n"
+                      "The animation is kept, and comes back when you press 'Remove Quick Rig'.").format(det["animated"]),
+            button=[build, T("Cancel")], defaultButton=build,
+            cancelButton=T("Cancel"), dismissString=T("Cancel")) == build
+
     def _qr_detect(self):
-        info = self._with_loading(
-            T("Detecting whole character"),
-            lambda prog: quick_rig.detect_quick_rig(progress=prog),
-            T("Scanning spine, neck, head, limbs & fingers…"),
-        )
+        try:
+            info = self._with_loading(
+                T("Detecting whole character"),
+                lambda prog: quick_rig.detect_quick_rig(progress=prog),
+                T("Scanning spine, neck, head, limbs & fingers…"),
+            )
+        except RuntimeError as exc:
+            self._qr_explain(exc)
         self._qr_update_detection_ui(info)
         if info["ok"]:
             self._toast(T("Whole character detected · press '1-Click Build Full Rig' to build."))
         else:
             self._toast(T("No character skeleton detected."))
 
+    def _qr_options(self):
+        """The options of the Quick Menu page for build_quick_rig()."""
+        return dict(
+            build_main=self.qr_chk_main.isChecked(),
+            build_skirt=self.qr_skirt.isChecked(),
+            build_spine=self.qr_chk_spine.isChecked(),
+            build_neck_head=self.qr_chk_nh.isChecked(),
+            build_clavicles=self.qr_chk_clav.isChecked(),
+            build_left_arm=self.qr_chk_arm_l.isChecked(),
+            build_right_arm=self.qr_chk_arm_r.isChecked(),
+            build_left_leg=self.qr_chk_leg_l.isChecked(),
+            build_right_leg=self.qr_chk_leg_r.isChecked(),
+            build_fingers=self.qr_chk_fingers.isChecked(),
+            include_finger_fk=self.qr_fing_fk.isChecked(),
+            include_finger_roll=self.qr_fing_roll.isChecked(),
+            ctrl_size=self.qr_size_sp.value(),
+            default_ik_legs=self.qr_leg_ik.isChecked(),
+            default_ik_arms=self.qr_arm_ik.isChecked(),
+            default_ik_spine=self.qr_spine_ik.isChecked(),
+            include_foot_roll=self.qr_foot_roll.isChecked(),
+            squash_stretch=self.qr_ss.isChecked(),
+            pv_follow=self.qr_pvf.isChecked(),
+            ik_space=self.qr_ik_space.currentData(),
+            hands_follow_hips=self.qr_hand_hips.isChecked(),
+            feet_follow_hips=self.qr_foot_hips.isChecked(),
+            arms_keep_world=self.qr_arm_global.isChecked(),
+            auto_shoulder=self.qr_auto_shoulder.isChecked(),
+            disconnect_existing=bool(self.S["disconnect_existing"]),
+            adopt_existing_fk=bool(self.S["adopt_existing_fk"]),
+            reuse_existing_fk=bool(self.S["reuse_existing_fk"]),
+        )
+
     def _qr_build_all(self):
+        self._qr_sync()
+        if self._quick_detection is None:
+            self._qr_detect()
+        det = self._quick_detection
+        det["animated"] = len(character.animated(character.bones_of(det.get("top_root"))))
+        foot_guide.check_all(det)
+        if not self._qr_keys_ok(det):
+            self._toast(T("Nothing was built."))
+            return
+
         def _job(prog):
-            det = self._quick_detection
-            # Re-verify cached joints still exist; auto-detect if never detected or stale
-            if det is None or (det.get("top_root") and not cmds.objExists(det["top_root"])):
-                det = quick_rig.detect_quick_rig(progress=lambda p, m: prog(int(p * 0.15), m))
-                self._quick_detection = det
             if not det.get("_diagnosed"):
                 self._qr_update_detection_ui(det)
-            return det, quick_rig.build_quick_rig(
-                detection=det,
-                build_main=self.qr_chk_main.isChecked(),
-                build_spine=self.qr_chk_spine.isChecked(),
-                build_neck_head=self.qr_chk_nh.isChecked(),
-                build_clavicles=self.qr_chk_clav.isChecked(),
-                build_left_arm=self.qr_chk_arm_l.isChecked(),
-                build_right_arm=self.qr_chk_arm_r.isChecked(),
-                build_left_leg=self.qr_chk_leg_l.isChecked(),
-                build_right_leg=self.qr_chk_leg_r.isChecked(),
-                build_fingers=self.qr_chk_fingers.isChecked(),
-                include_finger_fk=self.qr_fing_fk.isChecked(),
-                include_finger_roll=self.qr_fing_roll.isChecked(),
-                ctrl_size=self.qr_size_sp.value(),
-                default_ik_legs=self.qr_leg_ik.isChecked(),
-                default_ik_arms=self.qr_arm_ik.isChecked(),
-                default_ik_spine=self.qr_spine_ik.isChecked(),
-                include_foot_roll=self.qr_foot_roll.isChecked(),
-                squash_stretch=self.qr_ss.isChecked(),
-                pv_follow=self.qr_pvf.isChecked(),
-                ik_space=self.qr_ik_space.currentData(),
-                hands_follow_hips=self.qr_hand_hips.isChecked(),
-                feet_follow_hips=self.qr_foot_hips.isChecked(),
-                disconnect_existing=bool(self.S["disconnect_existing"]),
-                adopt_existing_fk=bool(self.S["adopt_existing_fk"]),
-                reuse_existing_fk=bool(self.S["reuse_existing_fk"]),
-                progress=lambda p, m: prog(15 + int(p * 0.85), m),
-            )
+            return quick_rig.build_quick_rig(
+                detection=det, progress=lambda p, m: prog(15 + int(p * 0.85), m), **self._qr_options())
 
-        det, res = self._with_loading(
-            T("Building full character rig"),
-            _job,
-            T("Building Main, Spine, Neck, Head, Arms, Legs & Fingers…"),
-        )
+        try:
+            res = self._with_loading(
+                T("Building full character rig"),
+                _job,
+                T("Building Main, Spine, Neck, Head, Arms, Legs & Fingers…"),
+            )
+        except RuntimeError as exc:
+            self._qr_explain(exc)
         self._qr_update_detection_ui(det)
         self._refresh_fkik_lists()
         lines = [T("Built: {}").format(" · ".join(res["built_parts"]))]
@@ -3378,9 +4039,11 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             lines.append("")
             lines += ["⚠ " + w for w in res["warnings"]]
         self.qr_report_edit.setPlainText("\n".join(lines))
+        self._fg_done()
         self._toast(T("Quick Rig built: {}").format(" · ".join(res["built_parts"])))
 
     def _qr_build_fingers_only(self):
+        self._qr_sync()
         det = self._quick_detection
         lh = det["fingers"]["L"]["hand"] if (det and det["fingers"]["L"] and cmds.objExists(det["fingers"]["L"]["hand"])) else None
         rh = det["fingers"]["R"]["hand"] if (det and det["fingers"]["R"] and cmds.objExists(det["fingers"]["R"]["hand"])) else None
@@ -3405,6 +4068,9 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         rigs = quick_rig.list_quick_rigs()
         if not rigs:
             raise RuntimeError(T("No Quick Rig found in the scene."))
+        rigs = character.only_mine(rigs)
+        if not rigs:
+            raise RuntimeError(T("{} has no Quick Rig.").format(character.label(character.meant())))
         mains = []
         for r in rigs:
             m = quick_rig._read(r, "rtQuickRigMain")
@@ -3412,6 +4078,11 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         cmds.select(mains, replace=True)
 
     def _qr_remove(self):
+        if not quick_rig.list_quick_rigs():
+            back = character.restore_drivers()  # the rig group was deleted by hand
+            if back:
+                self._toast(T("The keys of {} bones are back").format(back))
+                return
         n = self._with_loading(
             T("Removing Quick Rig"),
             lambda _prog: quick_rig.remove_quick_rig(),
@@ -3554,6 +4225,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             raise RuntimeError(T("Enter both source and target tokens."))
         return s, t
 
+    @_my_character
     def _mir_inspect(self):
         src, tgt = self._prefixes()
         diag = mirror_ctrl.inspect_selected_joints(src, tgt, self.mir_children.isChecked(),
@@ -3568,6 +4240,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             lines += ["   [WARN] " + x for x in info["warnings"]]
         self.mir_result.setPlainText("\n".join(lines))
 
+    @_my_character
     def _mir_scan(self):
         src, tgt = self._prefixes()
         records, gcount = mirror_ctrl.scan_mirror_pairs(src, tgt, match_mode=self.mir_match_mode.currentData(),
@@ -3582,6 +4255,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
                                                    short_name(r["source_control"])))
         self.mir_result.setPlainText("\n".join(lines))
 
+    @_my_character
     def _mir_create(self):
         src, tgt = self._prefixes()
         mode = self.mir_mode.currentData()
@@ -3607,6 +4281,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self.mir_result.setPlainText("\n".join(lines))
         self._toast(T("Mirrored {} controls ({})").format(len(summary["created"]), mode))
 
+    @_my_character
     def _mir_shapes_only(self):
         src, tgt = self._prefixes()
         res = self._with_loading(
@@ -3689,7 +4364,9 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
     # Tab 6 actions
     # =========================================================================
     def _refresh_facial_ui(self):
-        info = facial_rig.inspect_facial_rig()
+        mine = character.meant()
+        with character.scope(mine) if mine else contextlib.nullcontext():
+            info = facial_rig.inspect_facial_rig()
         fj = info["facial_joints"]
         if info["has_facial"]:
             text = T("Morphs {} · facial joints {} (eyes {}, brows {}, teeth {}, tongue {})").format(
@@ -3795,16 +4472,11 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self._toast(T("Created Eye Aim: {}").format(short_name(res["master_ctrl"])))
 
     def _build_facial_gui(self):
-        bs_target = "__ALL__" if self.fac_merge_all_chk.isChecked() else self.bs_combo.currentText()
+        self._fac_sync()
+        bs_target = self._fac_target()
         res = self._with_loading(
             T("Building face board"),
-            lambda _prog: facial_rig.build_facial_gui_board(
-                bs_target,
-                max_sliders=self.fac_max_spin.value(),
-                placement=self.fac_place_cb.currentData(),
-                board_scale=self.fac_scale_sp.value(),
-                sync_other_blendshapes=self.fac_sync_bs_chk.isChecked(),
-            ),
+            lambda _prog: facial_rig.build_facial_gui_board(bs_target, **self._face_options()),
             T("Creating 2D face board sliders & blendshape links…"),
         )
         self._rebuild_morph_sliders()
@@ -3819,9 +4491,30 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self._toast(msg)
 
     # ---- AI layout ----------------------------------------------------------------
-    def _fac_ai_target(self):
-        target = "__ALL__" if self.fac_merge_all_chk.isChecked() else self.bs_combo.currentText()
-        if target != "__ALL__" and (not target or not cmds.objExists(target)):
+    def _fac_sync(self):
+        """With several characters: show and use the face of the selected one."""
+        if len(character.find()) < 2:
+            return
+        mine = facial_rig.meant_character()
+        with character.scope(mine):
+            wanted = facial_rig.scene_blendshapes()
+        bs = self.bs_combo.currentText()
+        if (bs in wanted) if bs else not wanted:
+            return
+        if character.meant() or not bs or not cmds.objExists(bs):
+            self._refresh_facial_ui()
+
+    def _fac_target(self):
+        bs = self.bs_combo.currentText()
+        if not self.fac_merge_all_chk.isChecked():
+            return bs
+        return facial_rig.ALL_BS + (bs if len(character.find()) > 1 else "")
+
+    def _fac_ai_target(self, sync=True):
+        if sync:
+            self._fac_sync()
+        target = self._fac_target()
+        if not target.startswith(facial_rig.ALL_BS) and (not target or not cmds.objExists(target)):
             raise RuntimeError(T("No blendshape node."))
         return target
 
@@ -3829,7 +4522,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         if not hasattr(self, "fac_ai_badge"):
             return
         try:
-            target = self._fac_ai_target()
+            target = self._fac_ai_target(sync=False)
         except RuntimeError:
             target = None
         plan = facial_ai.load_plan(target) if target else {}
@@ -3899,7 +4592,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self._toast(T("Selected {} facial group(s)").format(facial_rig.select_facial_control_roots()))
 
     def _toggle_facial_layer(self):
-        state = facial_rig.toggle_facial_display_layer_visibility()
+        state = layers.toggle_face()
         self._toast(T("The facial layer does not exist yet") if state is None
                     else (T("Facial layer shown") if state else T("Facial layer hidden")))
 
@@ -3929,18 +4622,22 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
                 len(s["ctrl_groups"]), len(s["standalone_ctrls"]), len(s["cons_groups"]),
                 len(s["facial_groups"]), len(s["physics_groups"]), len(s["empty_groups"])))
 
+    def _org_options(self):
+        """The options of the Organize page for group_all_controllers()."""
+        return dict(
+            master_name=self.S["org_master"],
+            controls_grp_name=self.S["org_controls"],
+            constraints_grp_name=self.S["org_constraints"],
+            separate_constraints=self.org_sep_cons.isChecked(),
+            hide_constraints=self.org_hide_cons.isChecked(),
+            delete_empty=self.org_del_empty.isChecked(),
+            color_outliner=self.org_color_out.isChecked(),
+        )
+
     def _org_group_all(self):
         res = self._with_loading(
             T("Organizing rig hierarchy"),
-            lambda _prog: organizer.group_all_controllers(
-                master_name=self.S["org_master"],
-                controls_grp_name=self.S["org_controls"],
-                constraints_grp_name=self.S["org_constraints"],
-                separate_constraints=self.org_sep_cons.isChecked(),
-                hide_constraints=self.org_hide_cons.isChecked(),
-                delete_empty=self.org_del_empty.isChecked(),
-                color_outliner=self.org_color_out.isChecked(),
-            ),
+            lambda _prog: organizer.group_all_controllers(**self._org_options()),
             T("Grouping controllers, constraints & cleaning empty nodes…"),
         )
         self._refresh_organizer_scan()
@@ -3957,6 +4654,15 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         )
         self._refresh_organizer_scan()
         self._toast(T("Grouped {} item(s) into '{}'").format(res["moved"], short_name(res["group"])))
+
+    def _org_layers(self):
+        made = layers.organize()
+        if not made:
+            raise RuntimeError(T("No controls found. Build the rig first."))
+        self._toast(T("Layers: {}").format(" · ".join(made)))
+
+    def _org_layers_off(self):
+        self._toast(T("{} layers removed").format(layers.remove_all()))
 
     def _org_select_all(self):
         self._toast(T("Selected {} controllers").format(organizer.select_all_controllers()))
@@ -3992,4 +4698,7 @@ def show():
     win.show()
     win.raise_()
     win.activateWindow()
+    from .mmd_studio.ue_scene import SceneRepair
+    win._ue_scene_repair = SceneRepair()
+    win.destroyed.connect(win._ue_scene_repair.close)
     return win

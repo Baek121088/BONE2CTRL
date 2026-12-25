@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-BONE2CTRL.py - Maya 2022-2027 (Python 3 / PySide2 & PySide6)  Beta v0.0.1
+BONE2CTRL.py - Maya 2022-2027 (Python 3 / PySide2 & PySide6)  Beta v0.0.2
 
 MMD / VRM control rig toolbox with a built-in Picker and Apex Overlap.
 Supports:
@@ -16,8 +16,8 @@ import sys
 from maya import cmds, mel
 
 INSTALL_FOLDER_NAME = "BONE2CTRL"
-VERSION = "0.0.1"
-VERSION_LABEL = "Beta v0.0.1"
+VERSION = "0.0.2"
+VERSION_LABEL = "Beta v0.0.2"
 _LOADED_MTIMES = {}
 
 
@@ -108,10 +108,18 @@ def onMayaDroppedPythonFile(*_args):
         code = (cmds.about(uiLanguage=True) or "").lower()[:2]
         cmds.confirmDialog(title="BONE2CTRL", message=_DROP_HELP.get(code, _DROP_HELP["en"]), button=["OK"])
         return
+    first = sys.path[0] if sys.path else None
+    sys.modules.pop("install_drag_and_drop", None)
     sys.path.insert(0, folder)
-    import install_drag_and_drop
+    try:
+        import install_drag_and_drop
 
-    install_drag_and_drop.install_with_dialog(source_dir=folder)
+        install_drag_and_drop.install_with_dialog(source_dir=folder)
+    finally:
+        # Maya removes the first folder of sys.path after this: it must be the one Maya itself has put there.
+        if first in sys.path:
+            sys.path.remove(first)
+            sys.path.insert(0, first)
 
 
 if __name__ == "__main__":

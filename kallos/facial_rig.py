@@ -1,14 +1,17 @@
 # -*- coding: utf-8 -*-
 """Facial Rigging: Smart Mixer (works with or without GUI), Labeled Viewport GUI, Eye Aim, and Facial Joint Controls."""
 
+import functools
 import json
 import re
 
 from maya import cmds
 from maya.api import OpenMaya as om
 
+from . import character
 from .math_utils import (
     char_unit,
+    skeleton_bounds,
     top_joint_ancestor,
     get_str_attr,
     nodes_with_attr,
@@ -22,6 +25,7 @@ from .math_utils import (
     unique_name,
     world_pos,
 )
+from .layers import sort_after
 
 # Readable English display labels for MMD, ARKit 52, VRM/VRoid, VRChat, Korean & Chinese morphs
 _FRIENDLY_MORPH_NAMES = {
@@ -698,9 +702,192 @@ def _strip_ns(name):
     return short_name(name).split(":")[-1]
 
 
+# ---------------------------------------------------------------------------
+# Whose face: with several characters in the scene only one is built, read or replaced
+# ---------------------------------------------------------------------------
+ALL_BS = "__ALL__"  # every blendShape; "__ALL__<node>" = all of the character that wears <node>
+
+
+_ANSWERS = {}  # telling characters apart takes a while; sliders ask with every move
+
+
+def _remember(question, find_out):
+    """Answer kept until bones, skins, blendShapes or rigs are added, removed or renamed."""
+    scene = tuple(tuple(cmds.ls(type=t, long=True) or []) for t in ("joint", "skinCluster", "blendShape"))
+    scene += (tuple(character._rig_groups()),)
+    if _ANSWERS.get("scene") != scene:
+        _ANSWERS.clear()
+        _ANSWERS["scene"] = scene
+    if question not in _ANSWERS:
+        _ANSWERS[question] = find_out()
+    return list(_ANSWERS[question])
+
+
+def _id(node):
+    return (cmds.ls(node, uuid=True) or [node])[0]
+
+
+def _other_joints():
+    """Bones of everybody but the active character."""
+    from . import limb_rig
+
+    mine = set(character.scan_joints())
+    return {j for j in cmds.ls(type="joint", long=True) or []
+            if j not in mine and not limb_rig._is_rig_internal_joint(j)}
+
+
+def _wearer(node, mine, others):
+    """True: `node` belongs to the active character. False: to another one. None: cannot tell."""
+    node = cmds.ls(node, long=True)[0]
+    known = mine | others
+    meant = set(character._joints_meant(node)) & known
+    if not meant:
+        meant = {j for j in known if node.startswith(j + "|")}
+    if not meant:
+        top = "|" + node.split("|")[1] + "|"
+        meant = {j for j in known if j.startswith(top)}
+    return bool(meant & mine) if meant else None
+
+
+def _bs_wearer(bs, mine, others):
+    found = [_wearer(g, mine, others) for g in cmds.blendShape(bs, q=True, geometry=True) or []]
+    return True if True in found else False if False in found else None
+
+
+def scene_blendshapes():
+    """blendShape nodes, without those of other characters while one character is active."""
+    nodes = cmds.ls(type="blendShape") or []
+    others = _other_joints()
+    if not others:
+        return nodes
+    mine = set(character.scan_joints())
+    return [b for b in nodes if _bs_wearer(b, mine, others) is not False]
+
+
+def _is_my_root(root):
+    """Was this generated face group built for the active character?"""
+    others = _other_joints()
+    if not others:
+        return True
+    root = cmds.ls(root, long=True)[0]
+    below = [root] + (cmds.listRelatives(root, allDescendents=True, fullPath=True) or [])
+    linked = set(cmds.ls(cmds.listConnections(below, type="joint") or [], long=True) or [])
+    mine = set(character.scan_joints())
+    if linked & (mine | others):
+        return bool(linked & mine)
+    shapes = scene_blendshapes()
+    past = cmds.ls(cmds.listHistory(shapes) or [], long=True, dagObjects=False) if shapes else []
+    return any(n.startswith(root + "|") for n in past)
+
+
+def _face_roots():
+    return [cmds.ls(n, long=True)[0] for n in nodes_with_attr("rtFacialControlRoot")]
+
+
+def selected_character(people=None, limit=None):
+    """Bones of the character whose body, bone, rig or face control is selected, or None."""
+    people = people if people is not None else character.find()
+    if len(people) < 2:
+        return None
+    mine = character.selected(people, limit)
+    if mine:
+        return mine
+    chosen = character.thinned(cmds.ls(selection=True, long=True, objectsOnly=True) or [], limit)
+    roots = [r for r in _face_roots() if any(n == r or n.startswith(r + "|") for n in chosen)]
+
+    def owners(root):
+        out = []
+        for p in people:
+            with character.unlimited(), character.scope(p):
+                if _is_my_root(root):
+                    out.append(character.top_of(p))
+        return out
+
+    # By id: a board that is built after another one was deleted gets the same name.
+    tops = {t for r in roots for t in _remember(("root", _id(r)), lambda: owners(r))}
+    found = [p for p in people if tops & set(p)]
+    return found[0] if len(found) == 1 else None
+
+
+def meant_character():
+    """Bones of the character to work on. Asks when that is unclear."""
+    people = character.find()
+    if len(people) < 2:
+        return people[0]
+    return selected_character(people) or character.choose(guess=False)
+
+
+def character_of(target):
+    """Bones of the character that wears a blendShape node ("" or "__ALL__": the selected one)."""
+    people = character.find()
+    if len(people) < 2:
+        return people[0]
+    bs = target[len(ALL_BS):] if (target or "").startswith(ALL_BS) else target
+    if bs and cmds.objExists(bs):
+        for p in people:
+            with character.unlimited(), character.scope(p):
+                if _bs_wearer(bs, set(p), _other_joints()):
+                    return p
+    return meant_character()
+
+
+def blendshapes_of(target):
+    """The nodes a target of the face page stands for, largest first."""
+    if not (target or "").startswith(ALL_BS):
+        return [target] if target and cmds.objExists(target) else []
+    def of_wearer():
+        with character.unlimited(), character.scope(character_of(target)):
+            return scene_blendshapes()
+
+    nodes = scene_blendshapes() if target == ALL_BS else _remember(target, of_wearer)
+    return sorted(nodes, key=lambda b: len(get_blendshape_targets(b)), reverse=True)
+
+
+def board_masters(target):
+    """Master controls of the face boards that belong to the character of `target`."""
+    return owned_by(target, cmds.ls("*.rtRoles", objectsOnly=True, long=True) or [])
+
+
+def owned_by(target, controls):
+    """Those of the generated face `controls` that belong to the character of `target`."""
+    if not controls:
+        return []
+
+    def find_out():
+        if len(character.find()) < 2:
+            return controls
+        with character.unlimited(), character.scope(character_of(target)):
+            return _my_masters(controls)
+
+    bs = target[len(ALL_BS):] if (target or "").startswith(ALL_BS) else target
+    if not bs or not cmds.objExists(bs):
+        return find_out()  # depends on the selection
+    ids = tuple(cmds.ls(controls, uuid=True) or [])
+    return _remember((target, tuple(controls), ids), find_out)
+
+
+def _my_masters(masters):
+    roots = {m: next((r for r in _face_roots() if m.startswith(r + "|")), None) for m in masters}
+    return [m for m in masters if roots[m] is None or _is_my_root(roots[m])]
+
+
+def _one_face(fn):
+    """Build on one character: the one that wears the given blendShape, else the selected one."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        target = kwargs.get("bs_node", args[0] if args else None)
+        if isinstance(target, str):
+            person = character_of(target)
+        else:
+            person = meant_character()
+        with character.scope(person):
+            return fn(*args, **kwargs)
+    return wrapper
+
+
 def find_head_joint(bs_node=None):
     """Locate the head joint robustly across MMD, VRoid, Mixamo, Unreal, and translated rigs."""
-    all_joints = cmds.ls(type="joint", long=True) or []
+    all_joints = character.scan_joints()
 
     # 1) Exact match (ignoring namespace)
     exact_names = {
@@ -808,10 +995,10 @@ def _is_eye_joint(sn, namae):
 
 
 def inspect_facial_rig():
-    """Inspect current scene for BlendShapes and Facial Joints (Standard, MMD, VRoid, Translated)."""
+    """BlendShapes and facial joints of the active character, else of the whole scene."""
     from . import facial_ai
 
-    bs_nodes = cmds.ls(type="blendShape") or []
+    bs_nodes = scene_blendshapes() if character.active() else cmds.ls(type="blendShape") or []
     blendshapes = []
     total_morphs = 0
     for bs in bs_nodes:
@@ -831,7 +1018,7 @@ def inspect_facial_rig():
     primary_bs = blendshapes[0]["node"] if blendshapes else None
     head = find_head_joint(primary_bs)
     facial_joints = {"eyes": [], "brows": [], "teeth_jaw": [], "tongue": []}
-    all_joints = cmds.ls(type="joint", long=True) or []
+    all_joints = character.scan_joints()
 
     for j in all_joints:
         sn = _strip_ns(j).lower()
@@ -1134,6 +1321,8 @@ def _disconnect_rotate(node):
 
 
 @undoable
+@_one_face
+@sort_after
 def build_eye_aim_rig(aim_distance=30.0, ctrl_size=1.0):
     """Create Eye Aim controls driving Left & Right eye joints with Head/World space blend."""
     info = inspect_facial_rig()
@@ -1181,7 +1370,10 @@ def build_eye_aim_rig(aim_distance=30.0, ctrl_size=1.0):
     # Rebuild instead of stacking: running this twice used to leave the first aim
     # constraints alive (disconnected) and create a second, overlapping eye rig.
     old_roots = _tagged_facial_roots("eye_aim")
+    rest = [(0.0,) * 3, (0.0,) * 3]
     for old in old_roots:
+        if cmds.attributeQuery("rtEyeRest", node=old, exists=True):
+            rest = json.loads(cmds.getAttr(old + ".rtEyeRest"))
         try:
             cmds.delete(old)
         except Exception as exc:
@@ -1189,16 +1381,17 @@ def build_eye_aim_rig(aim_distance=30.0, ctrl_size=1.0):
     if old_roots:
         # The deleted constraints leave the eyes at their last aimed rotation; return
         # them to rest so the new maintain-offset aim does not bake that rotation in.
-        for eye in (left_eye, right_eye):
-            for ax in "XYZ":
+        for eye, turn in zip((left_eye, right_eye), rest):
+            for ax, value in zip("XYZ", turn):
                 plug = "{}.rotate{}".format(eye, ax)
                 try:
                     if not cmds.getAttr(plug, lock=True) and not cmds.listConnections(
                         plug, source=True, destination=False
                     ):
-                        cmds.setAttr(plug, 0.0)
+                        cmds.setAttr(plug, value)
                 except Exception:
                     pass
+    rest = [cmds.getAttr(eye + ".rotate")[0] for eye in (left_eye, right_eye)]
 
     p_l = world_pos(left_eye)
     p_r = world_pos(right_eye)
@@ -1209,6 +1402,8 @@ def build_eye_aim_rig(aim_distance=30.0, ctrl_size=1.0):
 
     root_grp = cmds.group(empty=True, name=unique_name("Facial_EyeAim_grp"))
     _mark_facial_control_root(root_grp, "eye_aim")
+    cmds.addAttr(root_grp, longName="rtEyeRest", dataType="string")
+    cmds.setAttr(root_grp + ".rtEyeRest", json.dumps(rest), type="string")
     cons_grp = cmds.group(empty=True, name=unique_name("Facial_EyeAim_constraints_grp"), parent=root_grp)
     cmds.setAttr(cons_grp + ".visibility", 0)
     set_outliner_color(root_grp, (0.4, 0.9, 1.0))
@@ -1279,7 +1474,6 @@ def build_eye_aim_rig(aim_distance=30.0, ctrl_size=1.0):
 
     from .expressions import gaze_controls
     gaze_controls(master_ctrl,l_ctrl,r_ctrl)
-    _add_to_facial_display_layer(root_grp)
     cmds.select(master_ctrl, replace=True)
     return {
         "root_grp": root_grp,
@@ -1292,93 +1486,6 @@ def build_eye_aim_rig(aim_distance=30.0, ctrl_size=1.0):
 # ---------------------------------------------------------------------------
 # Facial controller display-layer management
 # ---------------------------------------------------------------------------
-_FACIAL_LAYER_NAME = "Facial_Controls_LYR"
-
-
-def _ensure_facial_display_layer():
-    """Return the dedicated facial-control display layer, creating it if needed."""
-    existing = cmds.ls(_FACIAL_LAYER_NAME, type="displayLayer") or []
-    if existing:
-        layer = existing[0]
-    else:
-        layer = cmds.createDisplayLayer(name=_FACIAL_LAYER_NAME, empty=True, makeCurrent=False)
-    try:
-        if not cmds.attributeQuery("rtManagedFacialControls", node=layer, exists=True):
-            cmds.addAttr(layer, longName="rtManagedFacialControls", attributeType="bool")
-        cmds.setAttr(layer + ".rtManagedFacialControls", True)
-        cmds.setAttr(layer + ".visibility", True)
-    except Exception:
-        pass
-    return layer
-
-
-def _add_to_facial_display_layer(*nodes):
-    """Add each generated facial rig ROOT to the shared layer (root only).
-
-    v3.5 added every descendant recursively. A display layer drives the drawOverride
-    of each member, so every curve lost its own override colour (everything drawn in
-    the layer colour) and mesh shading overrides were replaced. Only the root is a
-    member now; layer visibility still hides the whole hierarchy.
-    """
-    valid = [n for n in nodes if n and cmds.objExists(n)]
-    if not valid:
-        return None
-    layer = _ensure_facial_display_layer()
-    _release_legacy_layer_members(layer)
-    try:
-        cmds.editDisplayLayerMembers(layer, *valid, noRecurse=True)
-    except Exception as exc:
-        cmds.warning("Facial controls were created, but display-layer assignment failed: {}".format(exc))
-    return layer
-
-
-def _release_legacy_layer_members(layer):
-    """Move non-root members added by v3.5's recursive assignment back to defaultLayer."""
-    try:
-        members = cmds.editDisplayLayerMembers(layer, q=True, fullNames=True) or []
-    except Exception:
-        return
-    stale = []
-    for m in members:
-        if not cmds.objExists(m):
-            continue
-        try:
-            is_root = cmds.attributeQuery("rtFacialControlRoot", node=m, exists=True)
-        except Exception:
-            is_root = False
-        if not is_root:
-            stale.append(m)
-    if stale:
-        try:
-            cmds.editDisplayLayerMembers("defaultLayer", *stale, noRecurse=True)
-        except Exception:
-            pass
-
-
-def get_facial_display_layer():
-    """Return the facial display layer if it exists, without creating it."""
-    found = cmds.ls(_FACIAL_LAYER_NAME, type="displayLayer") or []
-    if found:
-        return found[0]
-    for layer in cmds.ls(type="displayLayer") or []:
-        try:
-            if cmds.attributeQuery("rtManagedFacialControls", node=layer, exists=True):
-                return layer
-        except Exception:
-            pass
-    return None
-
-
-def toggle_facial_display_layer_visibility():
-    """Toggle visibility of all generated facial viewport controls."""
-    layer = get_facial_display_layer()
-    if not layer:
-        return None
-    visible = not bool(cmds.getAttr(layer + ".visibility"))
-    cmds.setAttr(layer + ".visibility", visible)
-    return visible
-
-
 def select_facial_control_roots():
     """Select generated facial controller root groups."""
     roots = []
@@ -1396,6 +1503,7 @@ def select_facial_control_roots():
 
 
 def _tagged_facial_roots(role):
+    """Generated face groups of this kind that belong to the active character."""
     out = []
     for node in nodes_with_attr("rtFacialControlRoot"):
         try:
@@ -1405,7 +1513,7 @@ def _tagged_facial_roots(role):
                 out.append(node)
         except Exception:
             pass
-    return out
+    return [n for n in out if _is_my_root(n)]
 
 
 def _mark_facial_control_root(root, role):
@@ -1524,6 +1632,9 @@ def _estimate_head_frame(bs_nodes, head_joint):
         all_joints = [top] + (cmds.listRelatives(top, allDescendents=True, type="joint", fullPath=True) or [])
     j_ys = [world_pos(j)[1] for j in all_joints]
     joint_h = (max(j_ys) - min(j_ys)) if len(j_ys) >= 2 else None
+    bounds = skeleton_bounds(head_joint) if head_joint and cmds.objExists(head_joint) else None
+    if bounds and joint_h is not None:
+        joint_h = bounds[1][1] - bounds[1][0]  # without weapon / vine bones
     # Legs tell a full body from a head bust. The mesh outline cannot: a body with its
     # arms out is as wide as it is tall, and a separate face mesh looks like a bust.
     has_body = any(k in _strip_ns(j).lower() for j in all_joints
@@ -2024,6 +2135,8 @@ def _build_joint_brow_channels(specs, face_board_mod):
 
 
 @undoable
+@_one_face
+@sort_after
 def build_facial_gui_board(
     bs_node,
     max_sliders=64,
@@ -2051,8 +2164,8 @@ def build_facial_gui_board(
     from . import face_board
     from . import facial_ai
 
-    all_bs = cmds.ls(type="blendShape") or []
-    merge_all = (bs_node == "__ALL__")
+    all_bs = scene_blendshapes()
+    merge_all = (bs_node or "").startswith(ALL_BS)
     scene_info = inspect_facial_rig()
     brow_joints_scene = scene_info["facial_joints"]["brows"]
     eye_joints_scene = scene_info["facial_joints"]["eyes"]
@@ -2159,7 +2272,7 @@ def build_facial_gui_board(
     board_offset=None
     joint_brow_snapshot = {}
     saved_joint_anim = {}
-    old_master=cmds.ls("*.rtRoles",objectsOnly=True,long=True) or []
+    old_master=_my_masters(cmds.ls("*.rtRoles",objectsOnly=True,long=True) or [])
     if rebuild_existing and len(old_master)==1:
         board_offset=[cmds.getAttr(old_master[0]+"."+channel)[0] for channel in ("translate","rotate")]
         for k in ("LipNormalize","BothBlink","JawInput","JawGain","FaceSymmetry","BrowJointRange"):
@@ -2239,14 +2352,14 @@ def build_facial_gui_board(
         face_board.close_face_board_view()
         old_roots = _tagged_facial_roots(face_board.BOARD_ROLE)
         legacy = cmds.ls("Facial_GUI_grp", long=True, type="transform") or []
-        old_roots.extend(n for n in legacy if n not in old_roots)
+        old_roots.extend(n for n in legacy if n not in old_roots and _is_my_root(n))
         for old in old_roots:
             if cmds.objExists(old):
                 try:
                     cmds.delete(old)
                 except Exception as exc:
                     cmds.warning("Could not replace previous Facial GUI '{}': {}".format(old, exc))
-        face_board.cleanup_joint_brow_drivers()
+        face_board.cleanup_joint_brow_drivers(keep=_other_joints())
         face_board.cleanup_unused_board_shaders()
         face_board.cleanup_unused_board_utils()
 
@@ -2430,7 +2543,6 @@ def build_facial_gui_board(
         cmds.warning("Facial: animation curve '{}' for '{}' left unconnected.".format(curve, target))
 
     face_board.cleanup_unused_board_utils()
-    layer = _add_to_facial_display_layer(root)
     cmds.select(master, replace=True)
     return {
         "root_grp": root,
@@ -2441,7 +2553,6 @@ def build_facial_gui_board(
         "joint_brows": len(jb_specs),
         "restored_animation": restored,
         "board_size": size,
-        "display_layer": layer,
         "ai_plan": len(plan),
     }
 
@@ -2450,6 +2561,8 @@ def build_facial_gui_board(
 # Builder 3: Facial Joint FK Controls (Eyebrows, Teeth, Tongue)
 # ---------------------------------------------------------------------------
 @undoable
+@_one_face
+@sort_after
 def build_facial_joint_controls(ctrl_size=1.0):
     """Create compact color-coded FK controls for detected Eyebrow, Teeth, and Tongue joints."""
     info = inspect_facial_rig()
@@ -2517,6 +2630,5 @@ def build_facial_joint_controls(ctrl_size=1.0):
         cmds.parent(pc, cons_grp)
         made.append(ctrl_long)
 
-    _add_to_facial_display_layer(root_grp)
     cmds.select(made, replace=True)
     return {"root_grp": root_grp, "controls": made, "skipped_existing": len(already)}

@@ -30,6 +30,7 @@ import re
 
 from maya import cmds
 
+from . import character
 from . import bone_renamer
 from .i18n import T
 from .math_utils import (
@@ -116,6 +117,8 @@ def _switch_skins_dual_quaternion():
     """Upgrade Classic Linear (0) skinClusters to Dual Quaternion (1) to preserve wrist volume."""
     changed = 0
     for sc in cmds.ls(type="skinCluster") or []:
+        if not any(character.owns(j) for j in character._influences(sc)):
+            continue
         try:
             plug = sc + ".skinningMethod"
             if cmds.getAttr(plug, lock=True):

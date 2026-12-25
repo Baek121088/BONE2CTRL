@@ -8,6 +8,8 @@ import shutil
 import tempfile
 import unicodedata
 
+from .. import plain_paths
+
 SUPPORTED = {'.png', '.jpg', '.jpeg', '.bmp', '.tga', '.tif', '.tiff', '.dds', '.exr', '.iff'}
 
 def key(value):
@@ -108,7 +110,7 @@ class Resolver:
 
 def cache_texture(source, cache_dir=None):
     """Content-addressed ASCII copy, full hash verification, atomic replacement."""
-    root = Path(cache_dir or Path(tempfile.gettempdir()) / 'bone2ctrl_textures')
+    root = Path(cache_dir or plain_paths.folder('textures') or Path(tempfile.gettempdir()) / 'bone2ctrl_textures')
     if not str(root.resolve()).isascii():
         raise ValueError('Choose an ASCII-only cache folder, including parent folders')
     root.mkdir(parents=True, exist_ok=True)

@@ -19,6 +19,7 @@ Improvements over legacy mirror:
 
 from maya import cmds
 
+from . import character
 from .math_utils import (
     behavior_mirror_matrix,
     flat,
@@ -34,6 +35,8 @@ from .math_utils import (
     unique_name,
     world_matrix,
 )
+from .layers import sort_after
+from .stretch_layer import paused
 
 GROUP_SUFFIX = "_FK_controls_grp"
 CTRL_SUFFIX = "_ctrl"
@@ -195,6 +198,34 @@ class _SceneRigIndex:
 # ---------------------------------------------------------------------------
 # Naming Helpers (Prefix + Suffix/Token support)
 # ---------------------------------------------------------------------------
+def _side_token_at(base, token, match_mode):
+    """Where the side mark sits in a bone name, or -1.
+
+    Every place is looked at: in "Finger_Little_L_01" the first "_L" belongs to "Little".
+    """
+    spots = [i for i in range(len(base) - len(token) + 1) if base.startswith(token, i)]
+    if match_mode == "prefix":
+        spots = [i for i in spots if i == 0]
+    last = len(base) - len(token)
+
+    def joined(x, y):  # both letters belong to one word; "handLeft" and "LeftHand" are two
+        return x.isalpha() and y.isalpha() and not (x.islower() and y.isupper())
+
+    def free(i):
+        return not (i and joined(base[i - 1], token[0])) and not (i < last and joined(token[-1], base[i + len(token)]))
+
+    clean = [i for i in spots if free(i)]
+    if len(token) > 2:  # a whole word such as hidari may sit inside another word
+        clean = clean or spots
+    else:
+        clean = clean or [i for i in spots if i in (0, last) or not (
+            joined(base[i - 1], token[0]) or (token[-1].isalpha() and base[i + len(token)].islower()))]
+    for i in (0, last):  # start of the name first, then the end, then the middle
+        if i in clean:
+            return i
+    return clean[0] if clean else -1
+
+
 def replace_side_token(node, source_token, target_token, match_mode="auto"):
     """Replace side identifier in leaf name while preserving namespace.
 
@@ -212,29 +243,8 @@ def replace_side_token(node, source_token, target_token, match_mode="auto"):
 
     if not source_token:
         return None
-
-    # 1. Leading prefix
-    if base.startswith(source_token):
-        return ns + target_token + base[len(source_token) :]
-
-    if match_mode == "prefix":
-        return None
-
-    # 2. Trailing suffix (e.g. arm_L -> arm_R, or arm_L_ctrl before _ctrl)
-    if base.endswith(source_token):
-        return ns + base[: -len(source_token)] + target_token
-
-    # 3. Embedded boundary token (e.g. koshikyanseruhidari -> koshikyanserumigi,
-    #    or arm_L_01 -> arm_R_01)
-    idx = base.find(source_token)
-    if idx >= 0:
-        end = idx + len(source_token)
-        nxt = base[end] if end < len(base) else ""
-        # Avoid false match like '_L' inside '_Lower'
-        if not (source_token[-1].isalpha() and nxt.islower() and len(source_token) <= 2):
-            return ns + base[:idx] + target_token + base[end:]
-
-    return None
+    i = _side_token_at(base, source_token, match_mode)
+    return None if i < 0 else ns + base[:i] + target_token + base[i + len(source_token):]
 
 
 def _joint_depth(joint):
@@ -322,6 +332,8 @@ def mirror_curve_shapes_world(source_control, target_control, mirror_axis="X"):
 _STALE_COPY_ATTRS = (
     # FK/IK membership belongs to the source limb rig, not to the mirrored copy.
     "rtFkIkMember", "rtFkIkSwitch",
+    # so do the arm switches
+    "Global", "AutoShoulder", "rtAutoShoulder",
 )
 
 
@@ -438,6 +450,11 @@ def _create_mirrored_controller(
 # Public API: Scan / Inspect / Mirror / Shape-Only Mirror
 # ---------------------------------------------------------------------------
 def _find_source_controls(source_prefix, idx, match_mode="auto", selected_only=False):
+    found, groups = _all_source_controls(source_prefix, idx, match_mode, selected_only)
+    return {j: ctrl for j, ctrl in found.items() if character.owns(j)}, groups
+
+
+def _all_source_controls(source_prefix, idx, match_mode="auto", selected_only=False):
     """Find source joint -> source control pairs using O(N) index."""
     groups = cmds.ls("*" + GROUP_SUFFIX, type="transform", long=True, recursive=True) or []
     found = {}
@@ -674,6 +691,9 @@ def scan_mirror_pairs(
     return records, group_count
 
 
+@undoable
+@sort_after
+@paused()
 def create_mirrored_controls(
     source_prefix="hidari",
     target_prefix="migi",

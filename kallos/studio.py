@@ -9,11 +9,13 @@ from .qt_compat import (
     QtCore as Q,
     QtGui as G,
     QtWidgets as W,
+    amp,
     event_global_pos,
     qt_enum,
     wrapInstance,
 )
 
+from . import character
 from . import expressions as e
 from . import facial_ai as ai
 from . import finger_roll, quick_rig, squash_stretch
@@ -98,7 +100,7 @@ class Panel(W.QDialog):
         form = W.QVBoxLayout(widget)
         form.setAlignment(qt_enum(Q.Qt, "AlignmentFlag", "AlignTop"))
         form.setSpacing(9)
-        self.tabs.addTab(area, title)
+        self.tabs.addTab(area, amp(title))
         return form
 
     def run(self, fn):
@@ -111,7 +113,7 @@ class Panel(W.QDialog):
             c.warning(str(exc))
 
     def btn(self, text, fn):
-        w = W.QPushButton(text)
+        w = W.QPushButton(amp(text))
         w.setAutoDefault(False)
         w.setMinimumHeight(29)
         w.clicked.connect(lambda *_: self.run(fn))
@@ -436,9 +438,8 @@ class Panel(W.QDialog):
                 other = [n for n in finger_roll.list_finger_rolls() if m.long(n) != m.long(node)]
                 if len(other) != 1:
                     raise ValueError("Need one opposite hand.")
-                for k, v in e.fingers(node).items():
-                    if c.objExists(other[0] + "." + k):
-                        c.setAttr(other[0] + "." + k, v)
+                finger_roll.copy_grip(node, other[0])
+                self.owner._sync_finger_sliders()
 
             f.addWidget(self.btn(tr("반대 손에 복사", "Mirror current grip"), mirror))
         name = W.QLineEdit()
@@ -470,7 +471,7 @@ class Panel(W.QDialog):
         if not ai.plan_host(target):
             raise ValueError(tr("블렌드셰이프가 없습니다.", "No blendShape found."))
         self.setWindowTitle(
-            "BONE2CTRL   /   " + (tr("모든 블렌드셰이프", "All blendShapes") if bs == "__ALL__" else bs)
+            "BONE2CTRL   /   " + (tr("모든 블렌드셰이프", "All blendShapes") if bs.startswith("__ALL__") else bs)
         )
         rows = e.mapping(target)
         f = self.page(tr("매핑", "Map"))
@@ -599,7 +600,8 @@ class Panel(W.QDialog):
         f.addWidget(table, 1)
         has_brow_morph = any(r.startswith("Brow") and r != "skip" for _, _, r, _ in rows)
         if not has_brow_morph:
-            brow_jnts = e.face.inspect_facial_rig()["facial_joints"]["brows"]
+            with character.scope(e.face.character_of(bs)):
+                brow_jnts = e.face.inspect_facial_rig()["facial_joints"]["brows"]
             if brow_jnts:
                 jb_note = W.QLabel(
                     tr(
@@ -680,7 +682,7 @@ class Panel(W.QDialog):
         f = self.page(tr("표정", "Edit"))
         baseline = e.values(bs)
         roles = {t: r for t, j, r, g in e.mapping(bs)}
-        masters_edit = c.ls("*.rtRoles", o=True, l=True) or []
+        masters_edit = e.face.board_masters(bs)
         if len(masters_edit) == 1:
             try:
                 roles.update(json.loads(m.meta(masters_edit[0], "rtRoles", "{}") or "{}"))
@@ -732,7 +734,7 @@ class Panel(W.QDialog):
                 self.btn("Swap", lambda: copy("")),
             )
         )
-        masters = c.ls("*.rtRoles", o=True, l=True) or []
+        masters = e.face.board_masters(bs)
         if len(masters) == 1:
             self.fields(
                 f,
@@ -741,7 +743,7 @@ class Panel(W.QDialog):
             )
         self.poses(bs, False)
         f = self.page(tr("시선", "Gaze"))
-        eyes = c.ls("*.rtEyeSpan", o=True, l=True) or []
+        eyes = e.face.owned_by(bs, c.ls("*.rtEyeSpan", o=True, l=True) or [])
         if len(eyes) == 1:
             n = eyes[0]
             self.fields(f, n, ["FollowHead", "EyeSpacing", "Convergence", "LidFollow"])

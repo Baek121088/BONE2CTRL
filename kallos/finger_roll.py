@@ -20,7 +20,11 @@ import math
 import maya.api.OpenMaya as om
 from maya import cmds
 
+from . import character
+from .character import bone_name
 from .i18n import T
+from .layers import sort_after
+from .stretch_layer import paused
 from .math_utils import (
     get_str_attr,
     joint_children,
@@ -78,12 +82,12 @@ def _clean_children(j):
 
 
 def _labels(j):
-    return (short_name(j) + " " + get_str_attr(j, "namae", "")).lower()
+    return (bone_name(j) + " " + get_str_attr(j, "namae", "")).lower()
 
 
 def _is_tip_like(j):
     low = _labels(j)
-    return any(t in low for t in _TIP_TOKENS) or short_name(j).lower().rstrip("_lrc").endswith("4")
+    return any(t in low for t in _TIP_TOKENS) or bone_name(j).lower().rstrip("_lrc").endswith("4")
 
 
 def _chain(root):
@@ -119,8 +123,8 @@ def _match_name(chain):
 
 
 def _side_of(hand):
-    x = world_pos(hand)[0]
-    low = _labels(hand)
+    x = world_pos(hand)[0] - character.center_x()
+    low = _labels(hand).strip()
     if "左" in low or "hidari" in low or low.endswith("_l") or "left" in low:
         return "L"
     if "右" in low or "migi" in low or low.endswith("_r") or "right" in low:
@@ -179,9 +183,15 @@ def _driven_target(j):
     return j, "joint"
 
 
+def _real_fingers(fingers):
+    """The fingers that show the shape of the hand: no thumb, no weapon or dummy bones."""
+    return ([f for f in fingers if f in FINGERS and f != "Thumb"] or [f for f in fingers if f != "Thumb"]
+            or list(fingers))
+
+
 def _palm_frame(fingers, flip=False):
     """Average finger direction D, lateral axis A (index → pinky) and palm normal N."""
-    non_thumb = [f for f in fingers if f != "Thumb"] or list(fingers)
+    non_thumb = _real_fingers(fingers)
     bases = [_v(world_pos(fingers[f][0])) for f in non_thumb]
     dirs = [_unit(_v(world_pos(fingers[f][1])) - _v(world_pos(fingers[f][0]))) for f in non_thumb]
     D = _unit(sum(dirs, om.MVector()))
@@ -196,20 +206,22 @@ def _palm_frame(fingers, flip=False):
     # 1) the fingers' own rest bend points to the palm
     bend, total = 0.0, 0.0
     for f in non_thumb:
-        pts = [_v(world_pos(j)) for j in fingers[f]]
+        chain = fingers[f]  # an end bone may point anywhere, so it says nothing about the bend
+        pts = [_v(world_pos(j)) for j in (chain[:-1] if len(chain) > 3 else chain)]
         if len(pts) < 3:
             continue
         seg = _unit(pts[1] - pts[0])
         for p in pts[2:]:
             bend += _perp(p - pts[0], seg) * N
         total += (pts[-1] - pts[0]).length()
-    if total > 1e-6 and abs(bend) / total > 0.03:
+    down = N * om.MVector(0, -1, 0)
+    # nearly straight fingers are a weak hint: believe them only when the palm is not facing down
+    if total > 1e-6 and abs(bend) / total > (0.1 if abs(down) > 0.35 else 0.03):
         sign, method = (1.0 if bend > 0 else -1.0), "rest bend of the fingers"
     # 2) palms usually face down in a T / A pose
     if not sign:
-        s = N * om.MVector(0, -1, 0)
-        if abs(s) > 0.35:
-            sign, method = (1.0 if s > 0 else -1.0), "palm faces down (T / A pose)"
+        if abs(down) > 0.35:
+            sign, method = (1.0 if down > 0 else -1.0), "palm faces down (T / A pose)"
     # 3) the thumb sits on the palm side
     if not sign and "Thumb" in fingers:
         centre = sum(bases, om.MVector()) / float(len(bases))
@@ -225,6 +237,11 @@ def _palm_frame(fingers, flip=False):
 
 
 def detect_fingers(hand):
+    with character.scope_of(hand):
+        return _detect_fingers(hand)
+
+
+def _detect_fingers(hand):
     """Find the finger chains under `hand` and how each one will be driven."""
     res = {"ok": False, "hand": hand, "side": "C", "fingers": {}, "targets": [], "report": [],
            "warnings": [], "method": ""}
@@ -356,6 +373,8 @@ def _node(kind, name, created):
 
 
 @undoable
+@sort_after
+@paused()
 def build_finger_roll(hand, size=1.0, flip=False, values=None):
     """Create the hand controller and wire every finger. Returns a result dict."""
     info = detect_fingers(hand)
@@ -370,7 +389,7 @@ def build_finger_roll(hand, size=1.0, flip=False, values=None):
 
     fingers, side = info["fingers"], info["side"]
     D, A, N, method = _palm_frame(fingers, flip)
-    non_thumb = [f for f in fingers if f != "Thumb"] or list(fingers)
+    non_thumb = _real_fingers(fingers)
     bases = [_v(world_pos(fingers[f][0])) for f in non_thumb]
     knuckles = sum(bases, om.MVector()) / float(len(bases))
     flen = sum((_v(world_pos(fingers[f][-1])) - _v(world_pos(fingers[f][0]))).length()
@@ -519,6 +538,7 @@ def keyable_values(ctrl):
 
 
 @undoable
+@paused()
 def remove_finger_roll(ctrl):
     """Delete the controller and its nodes; fingers return to their own controls."""
     data = _data(ctrl)
@@ -544,15 +564,95 @@ def remove_finger_roll(ctrl):
     return True
 
 
+def _bends_as_detected(ctrl, hand):
+    """Does this roll bend the way a new one would? Rolls of earlier versions could be reversed."""
+    fingers = detect_fingers(hand)["fingers"]
+    _D, _A, N, _how = _palm_frame(fingers)
+    for f in _real_fingers(fingers):
+        chain = fingers[f]
+        node = _driven_target(chain[0])[0] or chain[0]
+        mm = cmds.listConnections(node + ".offsetParentMatrix", source=True, destination=False, type="multMatrix")
+        up = cmds.listRelatives(node, parent=True, fullPath=True)
+        if mm and up:
+            hinge = om.MVector(*cmds.getAttr(mm[0] + ".matrixIn[2]")[:3])  # bend axis next to the control
+            hinge = hinge * om.MMatrix(cmds.getAttr(up[0] + ".worldMatrix[0]"))
+            along = _unit(_v(world_pos(chain[1])) - _v(world_pos(chain[0])))
+            return hinge * (along ^ N) > 0.0
+    return get_str_attr(ctrl, "rtFingerFlip") != "1"
+
+
 @undoable
+@paused()
 def flip_finger_roll(ctrl):
     """Rebuild with the palm side reversed (use when Fist bends the fingers backward)."""
     hand = get_str_attr(ctrl, "rtFingerHand")
-    flip = get_str_attr(ctrl, "rtFingerFlip") != "1"
+    flip = _bends_as_detected(ctrl, hand)
     size = float(get_str_attr(ctrl, "rtFingerSize", "1") or 1)
     vals = keyable_values(ctrl)
     remove_finger_roll(ctrl)
     return build_finger_roll(hand, size=size, flip=flip, values=vals)
+
+
+def _rest_axes(rest, ctrl, joint):
+    """Axes of a finger control in the bind pose, whatever the pose is now."""
+    now = om.MMatrix(cmds.getAttr(joint + ".worldMatrix[0]"))
+    bind = rest.bind(joint)
+    rel = om.MMatrix(cmds.getAttr(ctrl + ".worldMatrix[0]")) * now.inverse()
+    m = rel * (bind if bind is not None else now)
+    return om.MTransformationMatrix(m).asRotateMatrix()
+
+
+def _turn(node):
+    order = cmds.getAttr(node + ".rotateOrder")
+    e = om.MEulerRotation([math.radians(v) for v in cmds.getAttr(node + ".rotate")[0]], order)
+    return e.asMatrix()
+
+
+@undoable
+def copy_grip(source, target):
+    """Give the other hand the same grip: the sliders and every finger ring.
+
+    Each pair of rings is mirrored through its own axes, so fingers whose left and right
+    bones do not point the same way come out right too. Returns the number of rings.
+    """
+    from .orient_fk import find_existing_control_for_joint
+    from .stretch_layer import _Rest
+
+    for k, v in keyable_values(source).items():
+        if (k in ("Fist", "Relax", "Spread") or k.endswith("Curl")) and cmds.attributeQuery(k, node=target, exists=True):
+            try:
+                cmds.setAttr("{}.{}".format(target, k), v)
+            except RuntimeError:
+                pass  # locked or keyed on another layer
+    hands = [get_str_attr(n, "rtFingerHand", "") for n in (source, target)]
+    if not all(h and cmds.objExists(h) for h in hands):
+        return 0
+    here, there = [detect_fingers(h)["fingers"] for h in hands]
+    rest = _Rest([j for side in (here, there) for ch in side.values() for j in ch])
+    pos = []
+    for h in hands:
+        b = rest.bind(cmds.ls(h, long=True)[0])
+        pos.append(om.MVector(b[12], b[13], b[14]) if b is not None else _v(world_pos(h)))
+    side = _unit(pos[0] - pos[1])
+    flip = om.MMatrix([[(1.0 if r == c else 0.0) - 2.0 * side[r] * side[c] if r < 3 and c < 3 else float(r == c)
+                        for c in range(4)] for r in range(4)])
+    done = 0
+    for f in here:
+        for a, b in zip(here[f], there.get(f) or []):
+            ca, cb = find_existing_control_for_joint(a), find_existing_control_for_joint(b)
+            if not ca or not cb or ca == cb:
+                continue
+            swap = _rest_axes(rest, cb, b) * (_rest_axes(rest, ca, a) * flip).inverse()
+            turn = om.MTransformationMatrix(swap * _turn(ca) * swap.inverse()).rotation()
+            turn.reorderIt(cmds.getAttr(cb + ".rotateOrder"))
+            now = om.MEulerRotation([math.radians(v) for v in cmds.getAttr(cb + ".rotate")[0]], turn.order)
+            turn = turn.closestSolution(now)
+            for ax, v in zip("XYZ", turn):
+                plug = "{}.rotate{}".format(cb, ax)
+                if cmds.getAttr(plug, settable=True):
+                    cmds.setAttr(plug, math.degrees(v))
+            done += 1
+    return done
 
 
 @undoable

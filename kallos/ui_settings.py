@@ -44,6 +44,18 @@ class SettingsDialog(QtWidgets.QDialog):
         self.page_chk.setChecked(bool(s["remember_page"]))
         for w in (self.help_chk, self.adv_chk, self.page_chk):
             gl.addRow(w)
+        self.light_sp = {}
+        for key, title, tip in (
+            ("light_shade", T("Character light: side in shadow"), T("Brightness where no light arrives. 1 = color of the texture.")),
+            ("light_strength", T("Character light: side in light"), T("What the light adds on the bright side.")),
+        ):
+            sp = QtWidgets.QDoubleSpinBox()
+            sp.setRange(0.0, 2.0)
+            sp.setSingleStep(0.05)
+            sp.setValue(float(s[key]))
+            sp.setToolTip(tip)
+            self.light_sp[key] = sp
+            gl.addRow(title, sp)
         tabs.addTab(gen, T("General"))
 
         # --- Rig building --------------------------------------------------------------
@@ -152,6 +164,7 @@ class SettingsDialog(QtWidgets.QDialog):
             "org_controls": self.ctrls_ed.text().strip() or settings.DEFAULTS["org_controls"],
             "org_constraints": self.cons_ed.text().strip() or settings.DEFAULTS["org_constraints"],
         }
+        values.update({key: round(sp.value(), 3) for key, sp in self.light_sp.items()})
         self.needs_rebuild = (
             new_lang != language()
             or values["show_help"] != old["show_help"]

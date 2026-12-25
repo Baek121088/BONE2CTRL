@@ -371,7 +371,7 @@ class AIAssignDialog(QtWidgets.QDialog):
         layout.addLayout(form)
         layout.addStretch()
 
-        self.run_api_btn = QtWidgets.QPushButton(t("Run AI Agent & Auto-Assign"))
+        self.run_api_btn = QtWidgets.QPushButton(t("Run AI Agent & Auto-Assign").replace("&", "&&"))
         self.run_api_btn.setProperty("accent", True)
         self.run_api_btn.clicked.connect(self._run_api_agent)
         layout.addWidget(self.run_api_btn)
@@ -414,7 +414,7 @@ class AIAssignDialog(QtWidgets.QDialog):
         layout.addWidget(info)
         layout.addStretch()
 
-        self.run_cli_btn = QtWidgets.QPushButton(t("Run Local CLI Agent & Auto-Assign"))
+        self.run_cli_btn = QtWidgets.QPushButton(t("Run Local CLI Agent & Auto-Assign").replace("&", "&&"))
         self.run_cli_btn.setProperty("accent", True)
         self.run_cli_btn.clicked.connect(self._run_cli_agent)
         layout.addWidget(self.run_cli_btn)
@@ -425,7 +425,7 @@ class AIAssignDialog(QtWidgets.QDialog):
         layout = QtWidgets.QVBoxLayout(tab)
 
         step1_row = QtWidgets.QHBoxLayout()
-        self.copy_prompt_btn = QtWidgets.QPushButton(t("1. Generate & Copy Prompt to Clipboard"))
+        self.copy_prompt_btn = QtWidgets.QPushButton(t("1. Generate & Copy Prompt to Clipboard").replace("&", "&&"))
         self.copy_prompt_btn.setProperty("accent", True)
         self.copy_prompt_btn.clicked.connect(self._generate_and_copy_chatbot_prompt)
         step1_row.addWidget(self.copy_prompt_btn)

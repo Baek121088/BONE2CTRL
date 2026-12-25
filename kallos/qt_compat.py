@@ -123,3 +123,9 @@ def maya_runtime_label():
     if ver:
         return "Autodesk Maya {} ({})".format(ver, QT_BINDING)
     return "Autodesk Maya ({})".format(QT_BINDING)
+
+
+def amp(text):
+    """Text for buttons, check boxes, group titles and tabs: show '&' instead of letting Qt
+    swallow it as a keyboard mnemonic."""
+    return text.replace("&", "&&") if text else text

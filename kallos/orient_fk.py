@@ -52,6 +52,8 @@ from .math_utils import (
     vlen,
     world_matrix,
 )
+from .layers import sort_after
+from .stretch_layer import paused
 
 
 # ---------------------------------------------------------------------------
@@ -279,6 +281,7 @@ def _aim_vector(j, snap):
 
 
 @undoable
+@paused()
 def orient_joints(primary, secondary, up, hierarchy=True, preserve_skin=True):
     """primary / secondary / up = ('X'|'Y'|'Z', +1|-1)."""
     ax = {"X": 0, "Y": 1, "Z": 2}
@@ -315,6 +318,7 @@ def orient_joints(primary, secondary, up, hierarchy=True, preserve_skin=True):
 
 
 @undoable
+@paused()
 def orient_to_world(hierarchy=True, preserve_skin=True):
     targets = collect_joints(selected_joints(), hierarchy)
     return _reorient(
@@ -325,6 +329,7 @@ def orient_to_world(hierarchy=True, preserve_skin=True):
 
 
 @undoable
+@paused()
 def tweak(rx_deg, ry_deg, rz_deg, sign=1, preserve_skin=True):
     """Rotate local axes of selected joints (children, world pose, and skinning preserved)."""
     if not (rx_deg or ry_deg or rz_deg):
@@ -350,14 +355,15 @@ def set_axis_display(state, hierarchy=True):
 # Rig-Aware Overlap Detection Helpers (shared with limb_rig.py)
 # ---------------------------------------------------------------------------
 def get_fkik_driven_joints():
-    """Return set of long joint paths currently driven by any RiggingToolbox FK/IK switch."""
+    """Return set of long joint paths currently driven by any RiggingToolbox FK/IK switch (limbs and spine)."""
     driven = set()
-    for n in nodes_with_attr("rtFkIkSwitch"):
-        for j in get_str_attr(n, "rtBindJoints").split(","):
-            j = j.strip()
-            if j and cmds.objExists(j):
-                for jl in cmds.ls(j, long=True) or []:
-                    driven.add(jl)
+    for mark, attr in (("rtFkIkSwitch", "rtBindJoints"), ("rtSpineSwitch", "rtSpineJoints")):
+        for n in nodes_with_attr(mark):
+            for j in get_str_attr(n, attr).split(","):
+                j = j.strip()
+                if j and cmds.objExists(j):
+                    for jl in cmds.ls(j, long=True) or []:
+                        driven.add(jl)
     return driven
 
 
@@ -388,6 +394,8 @@ def find_existing_control_for_joint(joint):
 
 
 @undoable
+@sort_after
+@paused()
 def create_controls(
     shape="Circle",
     normal="X",

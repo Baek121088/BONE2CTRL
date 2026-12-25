@@ -439,19 +439,72 @@ def bone_length(j):
     return char_unit(j)
 
 
+def _skin_mesh_bounds(joints):
+    """[(min, max)] * 3 of the meshes skinned to `joints` (hidden ones too), or None."""
+    import maya.api.OpenMaya as om
+    import maya.api.OpenMayaAnim as oma
+
+    wanted = set(joints)
+    box = None
+    for sc in cmds.ls(type="skinCluster") or []:
+        try:
+            fn = oma.MFnSkinCluster(om.MSelectionList().add(sc).getDependNode(0))
+            geos = fn.getOutputGeometry()
+            if not len(geos) or not geos[0].hasFn(om.MFn.kMesh):
+                continue
+            dag = om.MDagPath.getAPathTo(geos[0])
+            if not any(i.fullPathName() in wanted for i in fn.influenceObjects()):
+                continue
+            bb = om.MFnMesh(dag).boundingBox
+            bb.transformUsing(dag.inclusiveMatrix())
+        except Exception:
+            continue
+        if box is None:
+            box = om.MBoundingBox(bb)
+        else:
+            box.expand(bb)
+    if box is None:
+        return None
+    return [(box.min[k], box.max[k]) for k in range(3)]
+
+
+def skeleton_bounds(joint):
+    """World [(min, max)] * 3 of the character `joint` belongs to.
+
+    Weapon, vine and other prop bones can reach far below the floor or above the head
+    (common in .uemodel skeletons). Wherever the joints leave the skinned mesh by
+    more than 5 %, the mesh is used instead. Ordinary skeletons keep their joint bounds.
+    """
+    long = (cmds.ls(joint, long=True) or [None])[0] if joint else None
+    if not long:
+        return None
+    top = top_joint_ancestor(long) or long
+    joints = [top] + (cmds.listRelatives(top, allDescendents=True, type="joint", fullPath=True) or [])
+    pts = [world_pos(j) for j in joints]
+    bounds = [(min(p[k] for p in pts), max(p[k] for p in pts)) for k in range(3)]
+    mesh = _skin_mesh_bounds(joints)
+    if not mesh:
+        return bounds
+    slack = 0.05 * max(hi - lo for lo, hi in mesh)
+    out = []
+    for (lo, hi), (mlo, mhi) in zip(bounds, mesh):
+        out.append((mlo if lo < mlo - slack else lo, mhi if hi > mhi + slack else hi))
+    # A head-only mesh on a full skeleton says nothing about the body: keep the joints.
+    if out[1][1] - out[1][0] < 0.3 * (bounds[1][1] - bounds[1][0]):
+        return bounds
+    return out
+
+
 def char_unit(joint):
     """Size of 1 cm on a 175 cm character, for the skeleton `joint` belongs to.
 
     Models are imported at any scale (MMD 1x is ~20 units tall, 8x ~160). Multiply every
     absolute distance / minimum size by this so rigs keep the same proportions.
     """
-    long = (cmds.ls(joint, long=True) or [None])[0] if joint else None
-    if not long:
+    bounds = skeleton_bounds(joint)
+    if not bounds:
         return 1.0
-    top = top_joint_ancestor(long) or long
-    pts = [world_pos(j) for j in [top] + (
-        cmds.listRelatives(top, allDescendents=True, type="joint", fullPath=True) or [])]
-    span = [max(p[k] for p in pts) - min(p[k] for p in pts) for k in range(3)]
+    span = [hi - lo for lo, hi in bounds]
     height = max(span[1], 0.6 * span[0], 0.6 * span[2])
     return height / 175.0 if height > 1e-5 else 1.0
 

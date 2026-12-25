@@ -935,6 +935,8 @@ def import_mmd_to_maya(
         notify(75, "Building skeleton & skin weights")
         joint_paths = _build_joints(model, scale, root_group)
         skin_node = _bind_skin(model, mesh_xform, mesh_shape, vmap, joint_paths)
+        if skin_node:
+            cmds.setAttr(mesh_xform + ".inheritsTransform", False)  # the bones carry it already
 
     notify(100, "Import complete")
     return {

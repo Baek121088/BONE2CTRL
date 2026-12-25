@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-BONE2CTRL - Drag & Drop Installer (Maya 2022 - 2027)                   Beta v0.0.1
+BONE2CTRL - Drag & Drop Installer (Maya 2022 - 2027)                   Beta v0.0.2
 
   1. Unzip the whole archive anywhere.
   2. Drag this file (install_drag_and_drop.py) into the Maya viewport.
@@ -12,20 +12,22 @@ BONE2CTRL - Drag & Drop Installer (Maya 2022 - 2027)                   Beta v0.0
   3. scripts/BONE2CTRL 에 설치되고 현재 Shelf에 'BONE2CTRL' 버튼이 생기며 창이 열립니다.
 
 Works on any Windows / macOS / Linux computer with Maya 2022 - 2027 (Python 3): no admin
-rights, no pip packages, no environment variables. Nothing outside the user's own
-Maya scripts folder is touched.
+rights, no pip packages, no environment variables. Installing writes only to the user's own
+Maya scripts folder.
 """
 
 import importlib
 import json
 import os
 import shutil
+import stat
 import sys
+import time
 
 from maya import cmds, mel
 
-VERSION = "0.0.1"
-VERSION_LABEL = "Beta v0.0.1"
+VERSION = "0.0.2"
+VERSION_LABEL = "Beta v0.0.2"
 INSTALL_FOLDER_NAME = "BONE2CTRL"
 PACKAGE = "kallos"
 ENTRY = "BONE2CTRL.py"
@@ -35,9 +37,10 @@ SHELF_ANNOTATION = "BONE2CTRL " + VERSION_LABEL + " - MMD / VRM control rig tool
 ICON = os.path.join(PACKAGE, "resources", "bone2ctrl_icon.png")
 TOP_LEVEL_FILES = (
     ENTRY,
+    "__init__.py",
     "install_drag_and_drop.py",
     "README.txt",
-    "CHANGELOG_v0.0.1.txt",
+    "CHANGELOG_v0.0.2.txt",
 )
 
 MESSAGES = {
@@ -48,6 +51,12 @@ MESSAGES = {
                    "(it contains everything), or unzip the whole archive first and try again.",
         "failed": "BONE2CTRL could not be installed.\n\n{err}",
         "fail_title": "BONE2CTRL install failed",
+        "no_write": "These files could not be written:\n{path}\n\n{err}\n\n"
+                    "Please check:\n"
+                    "- The disk has free space and the folder is not read-only.\n"
+                    "- Windows Security > Ransomware protection > Controlled folder access, or an antivirus program, "
+                    "does not block Maya.\n"
+                    "- Close every other Maya, then try again.",
         "old_maya": "BONE2CTRL supports Maya 2022 - 2027 (Python 3 / PySide2 & PySide6). This Maya is {v}.",
         "py2_maya": "BONE2CTRL requires Python 3 mode (Maya 2022 - 2027).\n"
                     "Current Maya ({v}) is running in Python 2 mode.\n"
@@ -67,6 +76,11 @@ MESSAGES = {
                    "(모든 파일이 들어 있습니다). 또는 압축을 통째로 푼 뒤 다시 실행하세요.",
         "failed": "BONE2CTRL을 설치하지 못했습니다.\n\n{err}",
         "fail_title": "BONE2CTRL 설치 실패",
+        "no_write": "파일을 쓰지 못했습니다:\n{path}\n\n{err}\n\n"
+                    "확인해 주세요:\n"
+                    "- 디스크에 빈 공간이 있고 폴더가 읽기 전용이 아닌지\n"
+                    "- Windows 보안 > 랜섬웨어 방지 > 제어된 폴더 액세스나 백신이 Maya를 막고 있지 않은지\n"
+                    "- 다른 Maya를 모두 닫고 다시 시도해 주세요.",
         "old_maya": "BONE2CTRL은 Maya 2022 ~ 2027 (Python 3 / PySide2 · PySide6)을 지원합니다. 현재 Maya: {v}",
         "py2_maya": "BONE2CTRL은 Python 3 모드가 필요합니다 (Maya 2022 ~ 2027).\n"
                     "현재 Maya({v})가 Python 2 모드로 실행 중입니다.\n"
@@ -86,6 +100,12 @@ MESSAGES = {
                    "(すべてのファイルが入っています)。またはアーカイブ全体を展開してから再実行してください。",
         "failed": "BONE2CTRL をインストールできませんでした。\n\n{err}",
         "fail_title": "BONE2CTRL のインストール失敗",
+        "no_write": "ファイルを書き込めませんでした:\n{path}\n\n{err}\n\n"
+                    "次の点を確認してください:\n"
+                    "- ディスクに空きがあり、フォルダーが読み取り専用でないこと\n"
+                    "- Windows セキュリティ > ランサムウェアの防止 > コントロールされたフォルダー アクセスや"
+                    "ウイルス対策ソフトが Maya を止めていないこと\n"
+                    "- ほかの Maya をすべて閉じてから、もう一度実行してください。",
         "old_maya": "BONE2CTRL は Maya 2022 ～ 2027 (Python 3 / PySide2・PySide6) に対応しています。現在の Maya: {v}",
         "py2_maya": "BONE2CTRL には Python 3 モードが必要です (Maya 2022 ～ 2027)。\n"
                     "現在の Maya ({v}) は Python 2 モードで起動しています。\n"
@@ -105,6 +125,11 @@ MESSAGES = {
                    "（它包含全部文件），或者完整解压后重新运行。",
         "failed": "无法安装 BONE2CTRL。\n\n{err}",
         "fail_title": "BONE2CTRL 安装失败",
+        "no_write": "无法写入文件：\n{path}\n\n{err}\n\n"
+                    "请检查：\n"
+                    "- 磁盘有可用空间，且文件夹不是只读\n"
+                    "- Windows 安全中心 > 勒索软件防护 > 受控制文件夹的访问权限，或杀毒软件，没有阻止 Maya\n"
+                    "- 关闭其他所有 Maya 后再试一次。",
         "old_maya": "BONE2CTRL 支持 Maya 2022 - 2027 (Python 3 / PySide2 与 PySide6)。当前 Maya: {v}",
         "py2_maya": "BONE2CTRL 需要 Python 3 模式 (Maya 2022 - 2027)。\n"
                     "当前 Maya ({v}) 正在以 Python 2 模式运行。\n"
@@ -166,45 +191,125 @@ def _check_maya():
         raise RuntimeError(_msg("old_maya").format(v=ver_str or str(major)))
 
 
-def _copy_tree(src_root, dst_root):
-    """Python 3.7+ compatible recursive copy that merges into existing directories cleanly."""
-    skip_dirs = set(["__pycache__"])
-    skip_files = set([".DS_Store"])
-    for dirpath, dirnames, filenames in os.walk(src_root):
-        dirnames[:] = [d for d in dirnames if d not in skip_dirs]
-        rel = os.path.relpath(dirpath, src_root)
-        target_dir = dst_root if rel == "." else os.path.join(dst_root, rel)
-        if not os.path.isdir(target_dir):
-            os.makedirs(target_dir)
-        for fname in filenames:
-            if fname in skip_files or fname.endswith((".pyc", ".pyo")):
-                continue
-            shutil.copy2(os.path.join(dirpath, fname), os.path.join(target_dir, fname))
+_NEW, _OLD = ".b2c_new", ".b2c_old"  # endings of files that exist only while installing
+
+
+def _package_files(src_dir):
+    """Every file to install, as paths relative to `src_dir`."""
+    out = [f for f in TOP_LEVEL_FILES if os.path.isfile(os.path.join(src_dir, f))]
+    for dirpath, dirnames, filenames in os.walk(os.path.join(src_dir, PACKAGE)):
+        dirnames[:] = [d for d in dirnames if d != "__pycache__"]
+        rel = os.path.relpath(dirpath, src_dir)
+        out.extend(os.path.join(rel, f) for f in filenames
+                   if f != ".DS_Store" and not f.endswith((".pyc", ".pyo", _NEW, _OLD)))
+    return out
+
+
+def _same_file(a, b):
+    try:
+        with open(a, "rb") as one, open(b, "rb") as two:
+            return one.read() == two.read()
+    except (IOError, OSError):
+        return False
+
+
+def _remove(path):
+    """Delete a file if possible. A file in use stays; the next install tries again."""
+    try:
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def _rename(old, new, patience):
+    """Rename a file. Antivirus and OneDrive hold a new file for a moment: wait for them, `patience[0]` seconds in all."""
+    while True:
+        try:
+            return os.rename(old, new)
+        except OSError:
+            if patience[0] <= 0 or not os.path.exists(old):
+                raise
+            time.sleep(0.1)
+            patience[0] -= 0.1
+
+
+def _swap(changed):
+    """Put every `<name>.b2c_new` in its place, or none of them. Returns (the file in the way, error), or None.
+
+    Windows does not let anybody overwrite a library that Maya has loaded, but it can be renamed.
+    """
+    moved, patience = [], [3.0]
+    for path in changed:
+        old = None
+        try:
+            if os.path.isfile(path):
+                number = 0
+                while os.path.exists("{}.{}{}".format(path, number, _OLD)):
+                    number += 1
+                old = "{}.{}{}".format(path, number, _OLD)
+                _rename(path, old, patience)
+            moved.append((path, old))
+            _rename(path + _NEW, path, patience)
+        except OSError as exc:
+            patience = [3.0]
+            for back, before in reversed(moved):
+                try:
+                    if os.path.isfile(back):
+                        _rename(back, back + _NEW, patience)
+                    if before:
+                        _rename(before, back, patience)
+                except OSError:
+                    pass  # the other files still go back
+            return path, exc
+    for _path, old in moved:
+        if old:
+            _remove(old)
+    return None
 
 
 def _copy(src_dir, dst_dir):
+    """Install the files. All of them are written next to the old ones first, so when the disk is full or
+    something forbids writing, the version that was there stays as it was."""
     src_pkg = os.path.join(src_dir, PACKAGE)
     if not os.path.isdir(src_pkg) or not os.path.isfile(os.path.join(src_dir, ENTRY)):
         raise RuntimeError(_msg("missing"))
     if os.path.realpath(src_dir) == os.path.realpath(dst_dir):
         return dst_dir
 
-    if not os.path.isdir(dst_dir):
-        os.makedirs(dst_dir)
-    for fname in TOP_LEVEL_FILES:
-        sp = os.path.join(src_dir, fname)
-        if os.path.isfile(sp):
-            shutil.copy2(sp, os.path.join(dst_dir, fname))
+    files = _package_files(src_dir)
+    changed, path = [], dst_dir
+    try:
+        for rel in files:
+            source, path = os.path.join(src_dir, rel), os.path.join(dst_dir, rel)
+            if _same_file(source, path):
+                continue
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            changed.append(path)
+            shutil.copyfile(source, path + _NEW)
+        problem = _swap(changed)
+    except (IOError, OSError) as exc:
+        problem = path, exc
+    if problem:
+        for left in changed:
+            _remove(left + _NEW)
+        raise RuntimeError(_msg("no_write").format(path=problem[0], err=problem[1]))
 
-    # Replace the package cleanly so files removed in this version do not linger.
-    dst_pkg = os.path.join(dst_dir, PACKAGE)
-    if os.path.isdir(dst_pkg):
+    # Files that only an older version had
+    keep = set(os.path.normcase(os.path.join(dst_dir, rel)) for rel in files)
+    for fname in os.listdir(dst_dir):
+        if fname.endswith((_NEW, _OLD)) or (
+                fname.startswith("CHANGELOG_v") and fname.endswith(".txt") and fname not in TOP_LEVEL_FILES):
+            _remove(os.path.join(dst_dir, fname))
+    for dirpath, _dirnames, filenames in os.walk(os.path.join(dst_dir, PACKAGE), topdown=False):
+        for fname in filenames:
+            path = os.path.join(dirpath, fname)
+            if os.path.normcase(path) not in keep:
+                _remove(path)
         try:
-            shutil.rmtree(dst_pkg)
+            os.rmdir(dirpath)  # only works on an empty folder
         except OSError:
-            # A loaded plug-in file can be locked on Windows: overwrite in place instead.
             pass
-    _copy_tree(src_pkg, dst_pkg)
     return dst_dir
 
 
@@ -327,7 +432,16 @@ def install_with_dialog(source_dir=None):
 
 
 def onMayaDroppedPythonFile(*_args):
-    install_with_dialog()
+    first = sys.path[0] if sys.path else None
+    try:
+        install_with_dialog()
+    finally:
+        # Maya keeps a dropped file loaded and would run this copy again when a newer one is dropped.
+        sys.modules.pop(__name__, None)
+        # Maya removes the first folder of sys.path after this: it must be the one Maya itself has put there.
+        if first in sys.path:
+            sys.path.remove(first)
+            sys.path.insert(0, first)
 
 
 if __name__ == "__main__":

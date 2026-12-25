@@ -25,6 +25,7 @@ from maya import cmds
 import maya.api.OpenMaya as om
 import maya.api.OpenMayaAnim as oma
 
+from . import character
 from .i18n import T
 from .math_utils import (
     IDENT3,
@@ -45,6 +46,7 @@ from .math_utils import (
     world_matrix,
     world_pos,
 )
+from .stretch_layer import paused
 
 PRESET_STANDARD = "standard"
 PRESET_ADV_SKEL = "advanced_skeleton"
@@ -677,6 +679,8 @@ def _compute_skinned_weights(progress=None):
             sel.add(skin)
             fn_skin = oma.MFnSkinCluster(sel.getDependNode(0))
             infs = fn_skin.influenceObjects()
+            if not any(character.owns(i.fullPathName()) for i in infs):
+                continue
             geos = fn_skin.getOutputGeometry()
             if not geos:
                 continue
@@ -725,7 +729,7 @@ def extract_scene_bones(progress=None):
         except Exception:
             pass
     all_joints = [
-        j for j in (cmds.ls(type="joint", long=True) or [])
+        j for j in character.scan_joints()
         if not _is_internal_rig_joint(j)
     ]
     skin_sums = _compute_skinned_weights(progress=progress)
@@ -844,6 +848,24 @@ def _suggest_pattern_name(maya_name, namae_norm):
     return ""
 
 
+def model_name(rec):
+    """Bone name as the model file has it, without the number Maya adds when two characters share it."""
+    if rec.get("long") and not rec.get("namae") and character.active():  # .namae tells the bone by itself
+        return character.bone_name(rec["long"])
+    return rec.get("short_name") or short_name(rec["maya_name"])
+
+
+def mapping_for(records, mapping):
+    """{name in the scene: new name}. Accepts names with or without the namespace, as renaming does."""
+    out = {}
+    for r in records:
+        for name in (r["maya_name"], r.get("short_name"), model_name(r)):
+            if name in mapping:
+                out[r["maya_name"]] = mapping[name]
+                break
+    return out
+
+
 def generate_standard_mapping(
     records=None,
     preset=PRESET_STANDARD,
@@ -869,7 +891,7 @@ def generate_standard_mapping(
     ns_clean = _sanitize_namespace(namespace) if (is_as and include_namespace) else ""
 
     by_namae = {_normalize_jp_digits(r["namae"]): r for r in records if r["namae"]}
-    by_sn = {r.get("short_name") or short_name(r["maya_name"]): r for r in records}
+    by_sn = {model_name(r): r for r in records}
 
     # Decide whether D-bones are the skinned leg bones (works with or without `.namae`)
     d_leg_skinned = any(
@@ -1022,7 +1044,7 @@ def generate_standard_mapping(
 
     for r in records:
         old = r["maya_name"]
-        old_sn = r.get("short_name") or short_name(old)
+        old_sn = model_name(r)
         nn = _normalize_jp_digits(r["namae"])
         cand = ""
 
@@ -1053,7 +1075,7 @@ def generate_standard_mapping(
         used_targets.add(final)
 
         target = f"{ns_clean}:{final}" if ns_clean else final
-        if target == old:
+        if target == old or (not ns_clean and final == old_sn):
             continue
         mapping[old] = target
 
@@ -1123,6 +1145,24 @@ def _is_core_candidate_bone(rec):
     return depth <= 4
 
 
+def _one_per_line(rows):
+    """JSON with one bone per line: about half as long as indented JSON, so big characters fit into an AI chat."""
+    return "[\n" + ",\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n]"
+
+
+def prompt_records(records, preset=PRESET_STANDARD, include_secondary=False):
+    """The bones an AI is asked to name.
+
+    For Advanced Skeleton core-only mode, filter out 300+ hair/skirt/cloth joints so
+    the AI never hits output token limits or truncates critical _R / finger bones.
+    """
+    if preset == PRESET_ADV_SKEL and not include_secondary:
+        filtered = [r for r in records if _is_core_candidate_bone(r)]
+        if len(filtered) >= 12:
+            return filtered
+    return records
+
+
 def build_ai_prompt_payload(
     records=None,
     only_non_standard=False,
@@ -1135,15 +1175,8 @@ def build_ai_prompt_payload(
     if records is None:
         records = extract_scene_bones()
 
-    # For Advanced Skeleton core-only mode, filter out 300+ hair/skirt/cloth joints so
-    # the AI never hits output token limits or truncates critical _R / finger bones.
-    selected_records = records
-    skipped_secondary = 0
-    if preset == PRESET_ADV_SKEL and not include_secondary:
-        filtered = [r for r in records if _is_core_candidate_bone(r)]
-        if len(filtered) >= 12:
-            skipped_secondary = len(records) - len(filtered)
-            selected_records = filtered
+    selected_records = prompt_records(records, preset, include_secondary)
+    skipped_secondary = len(records) - len(selected_records)
 
     bone_list = []
     for r in selected_records:
@@ -1226,7 +1259,7 @@ def build_ai_prompt_payload(
             "- `_L` matches +X and `_R` matches -X across both arms, fingers, and legs.\n"
             "</verification>\n\n"
             "<input_data>\n"
-            + json.dumps(bone_list, ensure_ascii=False, indent=2)
+            + _one_per_line(bone_list)
             + "\n</input_data>"
         )
         return prompt, bone_list
@@ -1265,7 +1298,7 @@ def build_ai_prompt_payload(
         "Before emitting JSON, verify every target name is unique, ASCII-only, and `_L`/`_R` signs match `pos[0]`.\n"
         "</verification>\n\n"
         "<input_data>\n"
-        + json.dumps(bone_list, ensure_ascii=False, indent=2)
+        + _one_per_line(bone_list)
         + "\n</input_data>"
     )
     return prompt, bone_list
@@ -1295,6 +1328,10 @@ def parse_mapping_json(raw_text):
     if not isinstance(data, dict):
         raise RuntimeError("JSON must be an object mapping {\"old_name\": \"new_name\"}.")
 
+    return _clean_mapping(data)
+
+
+def _clean_mapping(data):
     cleaned = {}
     for k, v in data.items():
         if not isinstance(k, str) or not isinstance(v, str):
@@ -1305,6 +1342,27 @@ def parse_mapping_json(raw_text):
         if k and target and k != target:
             cleaned[k] = target
     return cleaned
+
+
+def read_ai_answer(raw_text):
+    """({old: new}, complete) from whatever was copied from an AI chat.
+
+    A chat cuts long answers off, or gives them in several blocks: every whole pair counts.
+    """
+    pairs = {}
+    for old, new in re.findall(r'"((?:[^"\\]|\\.)+)"\s*:\s*"((?:[^"\\]|\\.)*)"', raw_text or ""):
+        try:
+            pairs[json.loads('"' + old + '"')] = json.loads('"' + new + '"')
+        except ValueError:
+            pass
+    names = _clean_mapping(pairs)
+    text = (raw_text or "").strip()
+    try:
+        names.update(parse_mapping_json(text))
+        return names, True
+    except (RuntimeError, ValueError):
+        # Several whole blocks are fine as well; an answer that stops in the middle leaves one open.
+        return names, text.count("{") == text.count("}")
 
 
 def _update_expressions_for_renames(rename_pairs):
@@ -1329,13 +1387,23 @@ def _update_expressions_for_renames(rename_pairs):
     return updated
 
 
+def _controls(ctrl, joint):
+    if not cmds.objExists(ctrl):
+        return False
+    ties = cmds.listConnections(ctrl, source=False, type="constraint") or []
+    driven = cmds.ls(cmds.listConnections(ties, source=False, type="joint") or [], long=True) if ties else []
+    return cmds.ls(joint, long=True)[0] in driven
+
+
 @undoable
+@character.renaming()
 def apply_bone_mapping(
     mapping,
     update_expressions=True,
     rename_matching_controls=True,
     target_namespace=None,
     move_unmapped_to_namespace=False,
+    exact_names=False,
 ):
     """Safely rename joints bottom-up according to `{old_name: new_name}`.
 
@@ -1345,12 +1413,14 @@ def apply_bone_mapping(
     Preserves `.mmdOrigName` and `.mmdOrigNamespace` on every touched joint so
     original names and namespaces can be restored anytime.
     Never modifies skinCluster weights or joint orientations.
+    `exact_names`: the new names were Maya names before, so they are not tidied ("a__1" stays).
     """
     target_ns_clean = _sanitize_namespace(target_namespace) if target_namespace else None
     if not mapping and not (target_ns_clean and move_unmapped_to_namespace):
         raise RuntimeError("No bone renames to apply.")
 
-    all_joints = cmds.ls(type="joint", long=True) or []
+    all_joints = character.scan_joints()
+    shared = {leaf_name(j) for j in set(cmds.ls(type="joint", long=True) or []) - set(all_joints)}
     # Sort deepest DAG paths first so renaming children never invalidates parent paths
     all_joints.sort(key=lambda n: n.count("|"), reverse=True)
 
@@ -1373,6 +1443,8 @@ def apply_bone_mapping(
 
         if raw_target is not None:
             explicit_ns, new_leaf = _split_target_name(raw_target)
+            if exact_names:
+                new_leaf = raw_target.rsplit(":", 1)[-1]
             if explicit_ns is not None:
                 dst_ns = explicit_ns
             elif target_ns_clean is not None:
@@ -1449,6 +1521,8 @@ def apply_bone_mapping(
         if rename_matching_controls and old_sn != actual_sn:
             old_ctrl = old_sn + "_ctrl"
             old_off = old_sn + "_ctrl_offset"
+            if old_leaf in shared and not _controls(old_ctrl, actual):
+                continue  # the control of another character's bone with the same name
             if cmds.objExists(old_ctrl) and not cmds.objExists(actual_sn + "_ctrl"):
                 try:
                     cmds.rename(old_ctrl, actual_sn + "_ctrl")
@@ -1485,7 +1559,7 @@ def apply_bone_mapping(
 @undoable
 def restore_original_bone_names():
     """Restore all joints that have `.mmdOrigName` back to their original MMD names & namespaces."""
-    all_joints = cmds.ls(type="joint", long=True) or []
+    all_joints = character.scan_joints()
     mapping = {}
     touched_ns = set()
     for j in all_joints:
@@ -1504,7 +1578,7 @@ def restore_original_bone_names():
                     touched_ns.add(cur_ns)
     if not mapping:
         raise RuntimeError("No renamed joints with saved original names (.mmdOrigName) found.")
-    res = apply_bone_mapping(mapping, update_expressions=True, rename_matching_controls=True)
+    res = apply_bone_mapping(mapping, update_expressions=True, rename_matching_controls=True, exact_names=True)
 
     # Clean up now-empty namespaces (e.g. NameMatcher) if nothing else remains in them
     for ns in sorted(touched_ns, key=len, reverse=True):
@@ -1648,7 +1722,7 @@ _MMD_LEG_HELPER_ROMAJI = {
 }
 
 
-def _expression_driven_joints(expr):
+def _expression_driven_joints(expr, nodes=False):
     """Return list of joint leaf names whose transform channels are driven by `expr` (including via unitConversion)."""
     driven = []
     seen = set()
@@ -1668,14 +1742,14 @@ def _expression_driven_joints(expr):
             lf = leaf_name(node)
             if lf not in seen:
                 seen.add(lf)
-                driven.append(lf)
+                driven.append(cmds.ls(node, long=True)[0] if nodes else lf)
         elif ntype in ("unitConversion", "pairBlend", "multiplyDivide", "plusMinusAverage"):
             nxt = cmds.listConnections(node, s=False, d=True) or []
             queue.extend(nxt)
     return driven
 
 
-def _expression_source_joints(expr):
+def _expression_source_joints(expr, nodes=False):
     """Return list of joint leaf names whose channels feed into `expr`."""
     sources = []
     seen = set()
@@ -1695,11 +1769,20 @@ def _expression_source_joints(expr):
             lf = leaf_name(node)
             if lf not in seen:
                 seen.add(lf)
-                sources.append(lf)
+                sources.append(cmds.ls(node, long=True)[0] if nodes else lf)
         elif ntype in ("unitConversion", "pairBlend", "multiplyDivide", "plusMinusAverage"):
             prev = cmds.listConnections(node, s=True, d=False) or []
             queue.extend(prev)
     return sources
+
+
+def _my_expressions():
+    """Expression nodes, without those that only move the bones of another character."""
+    out = cmds.ls(type="expression") or []
+    if not character.active():
+        return out
+    ends = {e: _expression_driven_joints(e, nodes=True) or _expression_source_joints(e, nodes=True) for e in out}
+    return [e for e in out if not ends[e] or any(character.owns(j) for j in ends[e])]
 
 
 def _is_secondary_physics_rec(rec):
@@ -1755,7 +1838,7 @@ def extract_cleanup_scene_data(records=None, expressions_only=False, filter_seco
     by_name = {r["maya_name"]: r for r in records}
     expressions = []
     expr_involved_set = set()
-    for expr in cmds.ls(type="expression") or []:
+    for expr in _my_expressions():
         try:
             script = (cmds.expression(expr, q=True, s=True) or "").strip()
         except Exception:
@@ -2065,7 +2148,7 @@ def generate_auto_dbone_cleanup_plan(
     expr_tokens.update(_CONFLICTING_EXPR_TOKENS)
     expr_tokens_low = {tok.lower() for tok in expr_tokens if tok}
 
-    for expr in cmds.ls(type="expression") or []:
+    for expr in _my_expressions():
         try:
             script = cmds.expression(expr, q=True, s=True) or ""
         except Exception:
@@ -2160,6 +2243,7 @@ def _resolve_scene_joint(name):
     matches = cmds.ls(name, type="joint", long=True) or []
     if not matches and ":" not in name:
         matches = cmds.ls("*:" + name, type="joint", long=True) or []
+    matches = [m for m in matches if character.owns(m)]
     return matches[0] if matches else None
 
 
@@ -2342,6 +2426,8 @@ def _reset_joint_rotate_bind_safe(j_long):
 
 
 @undoable
+@paused()
+@character.renaming()
 def apply_dbone_cleanup_plan(plan, allow_delete_skinned=False):
     """Execute a cleanup plan safely with automatic child rescue & hard skin-weight guard."""
     if not isinstance(plan, dict):

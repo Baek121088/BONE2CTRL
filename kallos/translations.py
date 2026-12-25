@@ -638,10 +638,6 @@ TR = {
         '본 이름 표준화',
         'ボーン名を標準化',
         '标准化骨骼名称'),
-    'Press Auto-suggest names, check the table, then Apply.': (
-        "'이름 자동 제안'을 누르고 표를 확인한 뒤 적용하세요.",
-        '「名前を自動提案」を押し、表を確認してから「適用」します。',
-        '点击“自动建议名称”，检查表格后点“应用”。'),
     'Create FK controls': (
         'FK 컨트롤러 만들기',
         'FK コントローラーを作成',
@@ -1342,10 +1338,6 @@ TR = {
         '스킨',
         'スキン',
         '蒙皮'),
-    'Copy a prompt for an AI chat, paste its JSON answer below, then load it into the table.': (
-        'AI 채팅용 프롬프트를 복사하고, JSON 답변을 아래에 붙여 넣은 뒤 표로 불러오세요.',
-        'AI チャット用のプロンプトをコピーし、JSON の回答を下に貼り付けてから表に読み込みます。',
-        '复制给 AI 聊天的提示词，把 JSON 回答粘贴到下方，再载入表格。'),
     'Method': (
         '방식',
         '方式',
@@ -1934,22 +1926,10 @@ TR = {
         '[{}] 본 {}개의 이름을 제안했습니다. 표를 확인한 뒤 적용하세요.',
         '[{}] {} 本のボーン名を提案しました。表を確認してから適用してください。',
         '[{}] 已为 {} 根骨骼建议名称。请检查表格后应用。'),
-    "Copied the standard AI prompt with {} bones. Paste the AI's JSON answer in the box.": (
-        '본 {}개가 담긴 표준 AI 프롬프트를 복사했습니다. AI의 JSON 답변을 상자에 붙여 넣으세요.',
-        '{} 本のボーンを含む標準 AI プロンプトをコピーしました。AI の JSON 回答をボックスに貼り付けてください。',
-        '已复制包含 {} 根骨骼的标准 AI 提示词。请将 AI 的 JSON 回答粘贴到框中。'),
-    "Copied the Advanced Skeleton AI prompt ({} · {} bones{}). Paste the AI's JSON answer in the box.": (
-        'Advanced Skeleton AI 프롬프트를 복사했습니다 ({} · 본 {}개{}). AI의 JSON 답변을 상자에 붙여 넣으세요.',
-        'Advanced Skeleton 用 AI プロンプトをコピーしました ({} · ボーン {}{})。AI の JSON 回答をボックスに貼り付けてください。',
-        '已复制 Advanced Skeleton AI 提示词（{} · 骨骼 {} 根{}）。请将 AI 的 JSON 回答粘贴到框中。'),
     'Exported {} bones ({}) to {}': (
         '본 {}개 ({})를 {}에 내보냈습니다',
         'ボーン {} 本 ({}) を {} に書き出しました',
         '已将 {} 根骨骼（{}）导出到 {}'),
-    'Loaded {} rename entries': (
-        '이름 변경 항목 {}개를 불러왔습니다',
-        '名前変更エントリを {} 件読み込みました',
-        '已载入 {} 条重命名项'),
     ' · {} blocked (referenced/locked)': (
         ' · {}개 차단됨 (레퍼런스/잠김)',
         ' · {} 件ブロック (リファレンス / ロック)',
@@ -2186,22 +2166,6 @@ TR = {
         "채널 잠금 '{}' · 컨트롤러 {}개",
         'チャンネルロック「{}」· コントローラー {}',
         '通道锁定“{}” · {} 个控制器'),
-    'Copy AI prompt (standard)': (
-        'AI 프롬프트 복사 (표준)',
-        'AI プロンプトをコピー (標準)',
-        '复制 AI 提示词（标准）'),
-    'Copies the prompt and the full bone list for the standard naming.': (
-        '표준 이름 규칙용 프롬프트와 전체 본 목록을 복사합니다.',
-        '標準命名用のプロンプトとボーン一覧をすべてコピーします。',
-        '复制标准命名用的提示词和完整骨骼列表。'),
-    'Copy AI prompt (Advanced Skeleton)': (
-        'AI 프롬프트 복사 (Advanced Skeleton)',
-        'AI プロンプトをコピー (Advanced Skeleton)',
-        '复制 AI 提示词（Advanced Skeleton）'),
-    'Copies the prompt and bone list for Advanced Skeleton naming.': (
-        'Advanced Skeleton 이름 규칙용 프롬프트와 본 목록을 복사합니다.',
-        'Advanced Skeleton 命名用のプロンプトとボーン一覧をコピーします。',
-        '复制 Advanced Skeleton 命名用的提示词和骨骼列表。'),
     'JSON → table': (
         'JSON → 표',
         'JSON → 表',
@@ -2861,10 +2825,10 @@ TR.update({
         'BONE2CTRL은 MMD / VRM 모델을 애니메이션용 Maya 리그로 바꿔 줍니다. 단계를 순서대로 진행하세요. 각 단계는 왼쪽 메뉴에 자기 페이지가 있습니다. 버튼 위에 마우스를 올리면 설명이 나옵니다.',
         'BONE2CTRL は MMD / VRM モデルをアニメーション用の Maya リグに変換します。手順を順番に進めてください。各手順は左のメニューにページがあります。ボタンにマウスを乗せると説明が表示されます。',
         'BONE2CTRL 可将 MMD / VRM 模型变成可直接做动画的 Maya 绑定。请按顺序完成各步骤，每一步在左侧菜单都有对应页面。鼠标悬停在按钮上可查看说明。'),
-    'Bring a PMX / PMD / VRM / FBX model into Maya and fix missing textures.': (
-        'PMX / PMD / VRM / FBX 모델을 Maya로 가져오고 빠진 텍스처를 복구합니다.',
-        'PMX / PMD / VRM / FBX モデルを Maya に読み込み、見つからないテクスチャを修復します。',
-        '将 PMX / PMD / VRM / FBX 模型导入 Maya 并修复丢失的贴图。'),
+    'Bring a PMX / PMD / VRM / UEModel / FBX model into Maya and fix missing textures.': (
+        'PMX / PMD / VRM / UEModel / FBX 모델을 Maya로 가져오고 빠진 텍스처를 복구합니다.',
+        'PMX / PMD / VRM / UEModel / FBX モデルを Maya に読み込み、見つからないテクスチャを修復します。',
+        '将 PMX / PMD / VRM / UEModel / FBX 模型导入 Maya 并修复丢失的贴图。'),
     'Ready · the mouse wheel never changes values · one slider drag = one undo · Ctrl+Z / Ctrl+Y move sliders too': (
         '준비됨 · 마우스 휠로 값이 바뀌지 않음 · 슬라이더 한 번 드래그 = 실행 취소 한 번 · Ctrl+Z / Ctrl+Y로 슬라이더도 되돌아감',
         '準備完了 · マウスホイールで値は変わりません · スライダー 1 回のドラッグ = 取り消し 1 回 · Ctrl+Z / Ctrl+Y でスライダーも戻ります',
@@ -2886,10 +2850,10 @@ TR.update({
         'このツールを読み込めません: {}',
         '无法加载此工具：{}'),
     # --- VRM import -----------------------------------------------------------------
-    'Drop a PMX / PMD / VRM / FBX / OBJ / USD / ABC … file on this tab': (
-        'PMX / PMD / VRM / FBX / OBJ / USD / ABC … 파일을 이 탭에 놓으세요',
-        'PMX / PMD / VRM / FBX / OBJ / USD / ABC … ファイルをこのタブにドロップ',
-        '将 PMX / PMD / VRM / FBX / OBJ / USD / ABC … 文件拖到此页'),
+    'Drop a PMX / PMD / VRM / UEModel / FBX / OBJ / USD / ABC … file on this tab': (
+        'PMX / PMD / VRM / UEModel / FBX / OBJ / USD / ABC … 파일을 이 탭에 놓으세요',
+        'PMX / PMD / VRM / UEModel / FBX / OBJ / USD / ABC … ファイルをこのタブにドロップ',
+        '将 PMX / PMD / VRM / UEModel / FBX / OBJ / USD / ABC … 文件拖到此页'),
     'VRM import (VRM 0.x / 1.0 / glTF)': (
         'VRM 가져오기 (VRM 0.x / 1.0 / glTF)',
         'VRM 読み込み (VRM 0.x / 1.0 / glTF)',
@@ -3911,10 +3875,42 @@ TR.update({
         '메인 루트 컨트롤러',
         'メインルートコントローラー',
         '主根控制器'),
-    'Spine (IK/FK + Hips)': (
-        '척추 (IK/FK + Hips)',
-        '背骨（IK/FK＋Hips）',
-        '脊柱（IK/FK + Hips）'),
+    'Spine (IK/FK + Hips + Pelvis)': (
+        '척추 (IK/FK + 허리 + 골반)',
+        '背骨（IK/FK＋腰＋骨盤）',
+        '脊柱（IK/FK + 腰部 + 骨盆）'),
+    'Pelvis control': (
+        '골반 컨트롤러 (엉덩이)',
+        '骨盤コントローラー',
+        '骨盆控制器'),
+    'Turns the buttocks and legs only. The upper body stays.': (
+        '엉덩이와 다리만 돌립니다. 상체는 그대로 있습니다.',
+        'お尻と脚だけを回します。上半身は動きません。',
+        '只旋转臀部和腿，上半身保持不动。'),
+    'Add a Pelvis control to finished rigs': (
+        '이미 만든 리그에 골반 컨트롤러 추가',
+        '作成済みのリグに骨盤コントローラーを追加',
+        '为已完成的绑定添加骨盆控制器'),
+    'For rigs built before this version. Pose and keys stay as they are.': (
+        '이전에 만든 리그용입니다. 포즈와 키는 그대로 유지됩니다.',
+        '以前に作成したリグ用です。ポーズとキーはそのまま残ります。',
+        '用于以前创建的绑定。姿势和关键帧保持不变。'),
+    'No spine rig found. Build one first.': (
+        '척추 리그가 없습니다. 먼저 빌드하세요.',
+        '背骨リグがありません。先にビルドしてください。',
+        '没有脊柱绑定，请先创建。'),
+    'Pelvis control added to {} rig(s)': (
+        '리그 {}개에 골반 컨트롤러를 추가했습니다',
+        '{} 個のリグに骨盤コントローラーを追加しました',
+        '已为 {} 个绑定添加骨盆控制器'),
+    'This rig already has a Pelvis control.': (
+        '이미 골반 컨트롤러가 있습니다.',
+        '骨盤コントローラーはすでにあります。',
+        '该绑定已有骨盆控制器。'),
+    'No Pelvis control was made: the legs were not found, or the waist already has a control of its own (FK controls). Remove that control and build again.': (
+        '골반 컨트롤러를 만들지 못했습니다. 다리를 찾지 못했거나, 허리 본에 직접 만든 FK 컨트롤러가 있습니다. 그 컨트롤러를 지우고 다시 빌드하세요.',
+        '骨盤コントローラーを作れませんでした。脚が見つからないか、腰に自作の FK コントローラーがあります。それを削除して再ビルドしてください。',
+        '未能创建骨盆控制器：找不到腿，或腰部骨骼已有自建的 FK 控制器。请删除该控制器后重新创建。'),
     'Clavicles (L / R)': (
         '쇄골 / 어깨 (좌 / 우)',
         '鎖骨（左 / 右）',
@@ -4913,8 +4909,1200 @@ TR.update({
         '기존 리그에 적용',
         '既存のリグに適用',
         '应用到现有绑定'),
+    'FK arms keep their direction (Global)': (
+        'FK 팔 방향 고정 (Global)',
+        'FK の腕の向きを保つ (Global)',
+        'FK 手臂保持方向 (Global)'),
+    'The arms do not turn when the body or the shoulder turns. Change or key it any time with Global (0..1) on the upper arm FK control.': (
+        '몸통이나 어깨를 돌려도 팔 방향이 돌아가지 않습니다. 위팔 FK 컨트롤의 Global(0~1)에서 언제든 바꾸거나 키를 잡을 수 있습니다.',
+        '体や肩を回しても腕の向きが変わりません。上腕 FK コントロールの Global (0〜1) でいつでも変更・キー設定できます。',
+        '转动身体或肩膀时手臂方向不变。可随时在上臂 FK 控制器的 Global (0~1) 中修改或设置关键帧。'),
+    'Shoulders move with the arms': (
+        '어깨가 팔을 따라 움직임',
+        '肩が腕と一緒に動く',
+        '肩膀随手臂移动'),
+    'The shoulder rises and swings with the arm, in FK and IK. Change or key it any time with AutoShoulder on the clavicle control: 0 = off, 1 = normal, 2 = strong.': (
+        'FK와 IK 모두에서 팔을 들거나 앞뒤로 움직이면 어깨가 같이 움직입니다. 쇄골 컨트롤의 AutoShoulder에서 언제든 바꾸거나 키를 잡을 수 있습니다. 0 = 끔, 1 = 보통, 2 = 강하게.',
+        'FK でも IK でも、腕を上げたり前後に動かすと肩も動きます。鎖骨コントロールの AutoShoulder でいつでも変更・キー設定できます。0 = オフ、1 = 標準、2 = 強め。',
+        '在 FK 和 IK 中抬起或前后移动手臂时，肩膀会一起移动。可随时在锁骨控制器的 AutoShoulder 中修改或设置关键帧：0 = 关，1 = 标准，2 = 加强。'),
+    'Add arm Global and AutoShoulder to existing rigs': (
+        '기존 리그에 팔 Global · AutoShoulder 추가',
+        '既存のリグに腕の Global・AutoShoulder を追加',
+        '为现有绑定添加手臂 Global · AutoShoulder'),
+    'Adds Global to the upper arm FK controls and AutoShoulder to the clavicle controls. Both start at 0, so poses and keys stay as they are.': (
+        '위팔 FK 컨트롤에 Global, 쇄골 컨트롤에 AutoShoulder를 추가합니다. 둘 다 0으로 시작하므로 포즈와 키는 그대로입니다.',
+        '上腕 FK コントロールに Global、鎖骨コントロールに AutoShoulder を追加します。どちらも 0 から始まるので、ポーズとキーは変わりません。',
+        '为上臂 FK 控制器添加 Global，为锁骨控制器添加 AutoShoulder。两者都从 0 开始，姿势和关键帧保持不变。'),
+    'No arm rigs found. Build the arms first.': (
+        '팔 리그가 없습니다. 팔을 먼저 만드세요.',
+        '腕のリグがありません。先に腕を作成してください。',
+        '没有找到手臂绑定。请先创建手臂。'),
+    'Some arm switches could not be added: {}': (
+        '추가하지 못한 팔 기능이 있습니다: {}',
+        '追加できなかった腕の機能があります: {}',
+        '部分手臂功能无法添加：{}'),
+    '{} arms now have Global and AutoShoulder': (
+        '팔 {}개에 Global과 AutoShoulder를 추가했습니다',
+        '{} 本の腕に Global と AutoShoulder を追加しました',
+        '已为 {} 条手臂添加 Global 和 AutoShoulder'),
+    'rig information is incomplete': (
+        '리그 정보가 부족합니다',
+        'リグ情報が不足しています',
+        '绑定信息不完整'),
+    'the FK control has no group of its own': (
+        'FK 컨트롤에 전용 상위 그룹이 없어 Global을 넣을 수 없습니다',
+        'FK コントロールに専用の親グループがないため Global を追加できません',
+        'FK 控制器没有专用的父组，无法添加 Global'),
+    'the FK arm does not follow the shoulder': (
+        'FK 팔이 어깨를 따라가지 않아 AutoShoulder를 넣을 수 없습니다',
+        'FK の腕が肩に追従していないため AutoShoulder を追加できません',
+        'FK 手臂没有跟随肩膀，无法添加 AutoShoulder'),
+    'no clavicle control': (
+        '쇄골 컨트롤이 없어 AutoShoulder를 넣을 수 없습니다',
+        '鎖骨コントロールがないため AutoShoulder を追加できません',
+        '没有锁骨控制器，无法添加 AutoShoulder'),
+    'the clavicle control is already driven': (
+        '쇄골 컨트롤을 이미 다른 기능이 움직이고 있습니다',
+        '鎖骨コントロールはすでに別の機能で動いています',
+        '锁骨控制器已被其他功能驱动'),
+    "the IK hand follows the shoulder itself. Choose another 'IK follows' first": (
+        "IK 손이 어깨 자체를 따라가고 있습니다. 'IK가 따라갈 대상'을 다른 것으로 먼저 바꾸세요",
+        'IK の手が肩そのものに追従しています。先に「IK の追従先」を別のものに変えてください',
+        'IK 手部正在跟随肩膀本身。请先更改“IK 跟随”'),
     'FollowHips applied to {} limb(s)': (
         'FollowHips를 팔다리 {}개에 적용했습니다',
         'FollowHips を {} 本の手足に適用しました',
         '已将 FollowHips 应用到 {} 个肢体'),
+})
+
+TR.update({
+    'UEModel · Select parts together to share joints. Scale 1 = cm. Textures and Materials are detected automatically.': (
+        'UEModel · 파트를 함께 선택하면 본을 공유합니다. 배율 1은 cm 단위입니다. Textures와 Materials 폴더를 자동으로 찾습니다.',
+        'UEModel · パーツをまとめて選択するとジョイントを共有します。倍率 1 は cm です。Textures と Materials を自動検出します。',
+        'UEModel · 同时选择多个部件可共享骨骼。比例 1 为厘米。自动检测 Textures 和 Materials。'),
+    'Multiple selection requires UEModel files.': ('여러 파일은 UEModel 형식만 함께 선택할 수 있습니다.', '複数選択は UEModel のみです。', '多选仅支持 UEModel。'),
+    'UEModel · {} meshes · {} joints · {} textures · {} warnings': (
+        'UEModel · 메시 {}개 · 본 {}개 · 텍스처 {}개 · 경고 {}건',
+        'UEModel · メッシュ {} · ジョイント {} · テクスチャ {} · 警告 {}',
+        'UEModel · 网格 {} · 骨骼 {} · 纹理 {} · 警告 {}'),
+})
+
+TR.update({
+    '⚠ No picture for part of the character ({}). Add the folder with these files to Search folders and import again.': (
+        '⚠ 캐릭터 일부에 그림이 없습니다({}). 이 파일이 있는 폴더를 ‘검색 폴더’ 칸에 넣고 다시 불러오세요.',
+        '⚠ キャラクターの一部に画像がありません（{}）。このファイルがあるフォルダーを「検索フォルダー」に入れて、もう一度読み込んでください。',
+        '⚠ 角色的一部分没有贴图（{}）。请把包含这些文件的文件夹填入“搜索文件夹”，然后重新导入。'),
+    '{} textures were not next to the model and were taken from {}': (
+        '모델 옆에 없는 텍스처 {}개를 {} 에서 찾아 연결했습니다',
+        'モデルの隣にないテクスチャ {} 個を {} から見つけて接続しました',
+        '有 {} 个贴图不在模型旁边，已从 {} 找到并连接'),
+    '{} is hidden: it replaces {} when the hat is off. Select it and press Shift+H to show it.': (
+        '{} 은(는) 숨겼습니다. 모자를 벗을 때 {} 대신 쓰는 머리입니다. 보려면 아웃라이너에서 선택하고 Shift+H를 누르세요.',
+        '{} は非表示にしました。帽子を脱いだときに {} の代わりに使う髪です。表示するには選択して Shift+H を押します。',
+        '已隐藏 {}：这是摘下帽子时代替 {} 的头发。要显示它，请选中后按 Shift+H。'),
+    '{} is hidden: it is another version of {}.': (
+        '{} 은(는) 숨겼습니다. {} 의 다른 버전입니다.',
+        '{} は非表示にしました。{} の別バージョンです。',
+        '已隐藏 {}：它是 {} 的另一个版本。'),
+})
+
+TR.update({
+    '{} is hidden: it is only the shape of a shadow. The game never draws it.': (
+        '{} 은(는) 숨겼습니다. 그림자를 만드는 모양일 뿐이고, 게임에서도 화면에 나오지 않습니다.',
+        '{} は非表示にしました。影を作るための形だけで、ゲームでも画面には出ません。',
+        '已隐藏 {}：它只是用来产生阴影的形状，游戏中也不会显示。'),
+    '⚠ A part of this character is not in the files, probably a hat. {} is only the shape of its shadow, so it is hidden. '
+    'Export that part from the game too and import it together with these files.': (
+        '⚠ 고른 파일에 캐릭터의 일부가 없습니다. 아마 모자입니다. {} 은(는) 그 그림자 모양일 뿐이라 숨겼습니다. '
+        '게임에서 그 부분도 내보내서 이 파일들과 함께 불러오세요.',
+        '⚠ 選んだファイルにキャラクターの一部がありません。おそらく帽子です。{} はその影の形だけなので非表示にしました。'
+        'ゲームからその部分も書き出して、これらのファイルと一緒に読み込んでください。',
+        '⚠ 所选文件中缺少角色的一部分，可能是帽子。{} 只是它的阴影形状，因此已隐藏。'
+        '请从游戏中一并导出该部分，并与这些文件一起导入。'),
+    '⚠ {} is only the shape of a shadow, not a part of the character. Import it together with the body.': (
+        '⚠ {} 은(는) 그림자 모양일 뿐 캐릭터의 부위가 아닙니다. 몸 파일과 함께 불러오세요.',
+        '⚠ {} は影の形だけで、キャラクターの部位ではありません。体のファイルと一緒に読み込んでください。',
+        '⚠ {} 只是阴影形状，不是角色的部件。请与身体文件一起导入。'),
+})
+
+TR['Save first. UEModel import cannot be undone.'] = ('먼저 저장하세요. UEModel 가져오기는 실행 취소할 수 없습니다.', '事前に保存してください。UEModel の読み込みは取り消せません。', '请先保存。UEModel 导入无法撤销。')
+
+TR.update({'3. Skirt Follow': ('3. 치마 다리 따라가기', '3. スカート追従', '3. 裙摆跟随'), 'Skirt Follow': ('치마 다리 따라가기', 'スカート追従', '裙摆跟随'), 'Use skinned skirt joints to follow the thighs. Add to an existing rig, even in a pose. This does not simulate cloth.': ('스킨에 연결된 치마 본이 허벅지를 따라갑니다. 포즈를 잡은 리그에도 추가할 수 있습니다. 천 시뮬레이션은 지원하지 않습니다.', 'スカートのスキンジョイントを太ももに追従させます。ポーズ中でも追加できます。布シミュレーションは行いません。', '让已蒙皮的裙骨跟随大腿，可在摆姿势后添加。无需布料模拟。'), 'Include Skirt Follow in 1-Click Build': ('원클릭 빌드에 치마 따라가기 포함', '一括作成時にスカート追従を追加', '一键绑定时添加裙摆跟随'), 'Add / Select Skirt Follow': ('치마 따라가기 추가 / 선택', 'スカート追従を追加 / 選択', '添加 / 选择裙摆跟随'), 'Remove Skirt Follow': ('치마 따라가기 제거', 'スカート追従を削除', '移除裙摆跟随'), 'Channel Box · Follow 0–1 · Front / Back / Side · CrossFollow · Adjust per panel (degrees).': ('채널 박스 · Follow 강도 0~1 · Front / Back / Side 앞·뒤·옆 · CrossFollow 반대쪽 영향 · Adjust 본별 보정각', 'チャネルボックス · Follow 強さ 0～1 · Front / Back / Side · CrossFollow 反対側 · Adjust 補正角度', '通道盒 · Follow 强度 0–1 · Front / Back / Side · CrossFollow 对侧影响 · Adjust 单独调整角度'), 'Skirt Follow · {} panels · edit in Channel Box': ('치마 본 {}개 · 채널 박스에서 조절하세요', 'スカート {} 本 · チャネルボックスで調整', '裙骨 {} 根 · 在通道盒中调整'), 'Remove the skirt drivers and their adjustment keys?': ('치마 따라가기와 보정 키를 제거할까요?', 'スカート追従と補正キーを削除しますか？', '移除裙摆跟随及调整关键帧？'), 'Skirt Follow removed': ('치마 따라가기 제거 완료', 'スカート追従を削除しました', '已移除裙摆跟随'), 'No available skinned skirt chains under this pelvis.': ('골반 아래에 사용 가능한 스킨 치마 본이 없습니다.', '有効なスカートジョイントがありません。', '骨盆下没有可用的蒙皮裙骨。'), 'Select one skinned pelvis with left and right thigh and knee joints.': ('양쪽 허벅지와 무릎이 연결된 스킨 골반 본 하나를 선택하세요.', '両脚のある骨盤を1つ選択してください。', '请选择一个已蒙皮且连接双腿的骨盆。'), 'Select one SkirtFollow_ctrl.': ('SkirtFollow_ctrl 하나를 선택하세요.', 'SkirtFollow_ctrl を1つ選択してください。', '请选择一个 SkirtFollow_ctrl。')})
+TR.update({  # optional foot guides (v0.0.2)
+    'Optional: foot guides': (
+        '선택: 발 가이드 조정',
+        '任意: 足ガイドの調整',
+        '可选：调整脚部引导'),
+    'You can skip this. The heel, toe tip and shoe edges are found automatically. Use it only when a foot rolls around the wrong spot. The height of the sole is always measured from the mesh.': (
+        '건너뛰어도 됩니다. 뒤꿈치, 발끝, 신발 양옆은 자동으로 찾습니다. 발이 엉뚱한 곳을 축으로 구를 때만 쓰세요. 발바닥 높이는 항상 메시에서 자동으로 잽니다.',
+        '省略できます。かかと、つま先、靴の両端は自動で検出します。足がずれた位置を軸に回るときだけ使ってください。靴底の高さは常にメッシュから自動で測ります。',
+        '可以跳过。脚跟、脚尖和鞋子两侧会自动检测。只有当脚绕错误的位置滚动时才需要使用。鞋底高度始终根据网格自动测量。'),
+    'Show foot guides': (
+        '발 가이드 보이기',
+        '足ガイドを表示',
+        '显示脚部引导'),
+    'Shows both shoes from below with an outline and five coloured points. The points only slide along the floor.': (
+        '두 신발을 아래에서 보여 주고, 외곽선과 색깔 점 5개를 그립니다. 점은 바닥 위에서만 움직입니다.',
+        '両足を下から表示し、輪郭線と色付きの点を 5 個描きます。点は床の上だけを動きます。',
+        '从下方显示双脚，并绘制轮廓线和五个彩色点。点只能沿地面移动。'),
+    'Look at the soles': (
+        '발바닥 보기',
+        '靴底を見る',
+        '查看鞋底'),
+    'Back to my view': (
+        '원래 화면으로',
+        '元のビューに戻る',
+        '返回原视图'),
+    'Turns the viewport to look at both soles from below, toes at the top. Press again to go back.': (
+        '두 발바닥을 아래에서 올려다봅니다. 발끝이 화면 위쪽입니다. 다시 누르면 원래 화면으로 돌아갑니다.',
+        '両足の靴底を下から見上げます。つま先が画面の上側です。もう一度押すと元に戻ります。',
+        '从下方查看两只鞋底，脚尖朝上。再次按下可返回。'),
+    'Drag a point that does not match the shoe:\n• Red: toe tip   • Blue: heel, where the sole ends on the floor\n• Purple: inner edge   • Yellow: outer edge\n• White: where the toes bend   • The selected point turns green': (
+        '신발과 안 맞는 점만 끌어서 옮기세요.\n• 빨강: 발끝   • 파랑: 뒤꿈치(바닥에 닿는 끝)\n• 보라: 안쪽 끝   • 노랑: 바깥쪽 끝\n• 흰색: 발가락이 꺾이는 곳   • 선택한 점은 연두색',
+        '靴と合わない点だけをドラッグしてください。\n• 赤: つま先   • 青: かかと（床に触れる端）\n• 紫: 内側の端   • 黄: 外側の端\n• 白: 足指が曲がる位置   • 選択中の点は黄緑',
+        '只拖动与鞋子不符的点：\n• 红：脚尖   • 蓝：脚跟（接触地面的末端）\n• 紫：内侧边缘   • 黄：外侧边缘\n• 白：脚趾弯曲处   • 选中的点显示为亮绿色'),
+    'Copy left foot to right': (
+        '왼발을 오른발에 복사',
+        '左足を右足にコピー',
+        '左脚复制到右脚'),
+    'Copy right foot to left': (
+        '오른발을 왼발에 복사',
+        '右足を左足にコピー',
+        '右脚复制到左脚'),
+    'Correct one foot, then copy it to the other one.': (
+        '한쪽 발만 맞춘 뒤 반대쪽에 똑같이 복사합니다.',
+        '片足だけ合わせてから、反対側にコピーします。',
+        '先调好一只脚，再复制到另一只脚。'),
+    'Apply to the rig': (
+        '리그에 적용',
+        'リグに適用',
+        '应用到绑定'),
+    'Only needed when the rig is already built. Before that, 1-Click Build uses the guides by itself.': (
+        '리그가 이미 있을 때만 누르면 됩니다. 빌드 전이라면 원클릭 빌드가 가이드를 알아서 씁니다.',
+        'リグがすでにある場合だけ必要です。ビルド前なら、ワンクリックビルドがガイドを自動で使います。',
+        '仅在绑定已存在时需要。构建之前，一键构建会自动使用引导。'),
+    'Back to automatic': (
+        '자동 위치로',
+        '自動の位置に戻す',
+        '恢复自动位置'),
+    'Puts every guide back where it was found.': (
+        '모든 점을 자동으로 찾은 위치로 되돌립니다.',
+        'すべての点を自動検出の位置に戻します。',
+        '将所有点恢复到自动检测的位置。'),
+    'Remove guides': (
+        '가이드 지우기',
+        'ガイドを削除',
+        '删除引导'),
+    'Deletes the guides without using them.': (
+        '가이드를 쓰지 않고 지웁니다.',
+        'ガイドを使わずに削除します。',
+        '不使用引导并将其删除。'),
+    "Status: press 'Show foot guides' to find the feet.": (
+        "상태: '발 가이드 보이기'를 누르면 발을 찾습니다.",
+        '状態:「足ガイドを表示」を押すと足を検出します。',
+        '状态：按“显示脚部引导”以查找脚部。'),
+    'Status: automatic. Nothing to do here.': (
+        '상태: 자동. 여기서 할 일은 없습니다.',
+        '状態: 自動。ここで行うことはありません。',
+        '状态：自动。此处无需操作。'),
+    'Status: guides are on. They are used when you press 1-Click Build.': (
+        '상태: 가이드 켜짐. 원클릭 빌드를 누르면 이 위치로 만듭니다.',
+        '状態: ガイド表示中。ワンクリックビルドを押すとこの位置で作成します。',
+        '状态：引导已开启。按一键构建时将使用这些位置。'),
+    "Status: guides are on. Press 'Apply to the rig' when they match the shoes.": (
+        "상태: 가이드 켜짐. 신발과 맞으면 '리그에 적용'을 누르세요.",
+        '状態: ガイド表示中。靴に合ったら「リグに適用」を押してください。',
+        '状态：引导已开启。与鞋子对齐后按“应用到绑定”。'),
+    'Both shoes seen from below · drag a coloured point to correct it': (
+        '두 신발을 아래에서 본 화면입니다 · 색깔 점을 끌어서 맞추세요',
+        '両足を下から見た画面です · 色付きの点をドラッグして調整します',
+        '这是从下方看到的双脚 · 拖动彩色点进行修正'),
+    'The feet now roll around the guides': (
+        '이제 발이 가이드 위치를 축으로 구릅니다',
+        '足がガイドの位置を軸に回るようになりました',
+        '脚现在会绕引导位置滚动'),
+    'There are several rigs in the scene. Select any control of the character first.': (
+        '씬에 리그가 여러 개 있습니다. 먼저 원하는 캐릭터의 컨트롤러를 아무거나 하나 선택하세요.',
+        'シーンに複数のリグがあります。先に対象キャラクターのコントローラーを 1 つ選択してください。',
+        '场景中有多个绑定。请先选择目标角色的任意一个控制器。'),
+    'Unlock the foot first (Arms & Legs page), then try again.': (
+        '발 고정을 먼저 푼 뒤(팔 & 다리 페이지) 다시 눌러 주세요.',
+        '先に足の固定を解除してから（腕と脚のページ）、もう一度押してください。',
+        '请先解除脚部锁定（手臂与腿部页面），然后重试。'),
+    'Set the roll and bank sliders of both feet back to 0 first, then try again.': (
+        '두 발의 롤과 기울임 값을 0으로 되돌린 뒤 다시 눌러 주세요.',
+        '両足のロールとバンクの値を 0 に戻してから、もう一度押してください。',
+        '请先将双脚的滚动和倾斜值恢复为 0，然后重试。'),
+    'No legs found. Import a character first.': (
+        '다리를 찾지 못했습니다. 먼저 캐릭터를 불러오세요.',
+        '脚が見つかりません。先にキャラクターを読み込んでください。',
+        '未找到腿部。请先导入角色。'),
+    "Press 'Show foot guides' first.": (
+        "먼저 '발 가이드 보이기'를 누르세요.",
+        '先に「足ガイドを表示」を押してください。',
+        '请先按“显示脚部引导”。'),
+    'A foot guide was deleted. Remove the guides and show them again.': (
+        "가이드 점 일부가 지워졌습니다. '가이드 지우기' 후 다시 보이기를 눌러 주세요.",
+        'ガイドの点が削除されています。「ガイドを削除」してから、もう一度表示してください。',
+        '有引导点被删除。请删除引导后重新显示。'),
+    'left foot': (
+        '왼발',
+        '左足',
+        '左脚'),
+    'right foot': (
+        '오른발',
+        '右足',
+        '右脚'),
+    'The heel and toe guides of the {} are swapped or too close.': (
+        '{} 가이드의 뒤꿈치와 발끝이 뒤바뀌었거나 너무 가깝습니다.',
+        '{}ガイドのかかととつま先が逆になっているか、近すぎます。',
+        '{}引导的脚跟与脚尖颠倒或过于接近。'),
+    'The inner and outer guides of the {} are swapped or too close.': (
+        '{} 가이드의 안쪽과 바깥쪽이 뒤바뀌었거나 너무 가깝습니다.',
+        '{}ガイドの内側と外側が逆になっているか、近すぎます。',
+        '{}引导的内侧与外侧颠倒或过于接近。'),
+    'Click a 3D viewport first.': (
+        '먼저 3D 화면을 한 번 클릭하세요.',
+        '先に 3D ビューを一度クリックしてください。',
+        '请先点击一次 3D 视图。'),
+    'Toe tip': (
+        '발끝',
+        'つま先',
+        '脚尖'),
+    'Heel': (
+        '뒤꿈치',
+        'かかと',
+        '脚跟'),
+    'Inner edge': (
+        '안쪽',
+        '内側',
+        '内侧'),
+    'Outer edge': (
+        '바깥쪽',
+        '外側',
+        '外侧'),
+    'Toes': (
+        '발가락',
+        '足指',
+        '脚趾'),
+    'There are {} characters in the scene. Choose one at the top of the window, or click its body or any bone, then try again.': (
+        '씬에 캐릭터가 {}명 있습니다. 창 위쪽에서 캐릭터를 고르거나, 원하는 캐릭터의 몸이나 뼈를 클릭한 뒤 다시 누르세요.',
+        'シーンにキャラクターが {} 体います。ウィンドウ上部で選ぶか、使うキャラクターの体かボーンをクリックして、もう一度押してください。',
+        '场景中有 {} 个角色。请在窗口顶部选择角色，或点击它的身体或任意骨骼，然后重试。'),
+    'The character that builds, bone names, face and layers work on. Clicking a character in the viewport switches it as well.': (
+        '빌드, 본 이름, 얼굴, 레이어가 작업할 캐릭터입니다. 뷰포트에서 캐릭터를 클릭해도 바뀝니다.',
+        'ビルド、ボーン名、フェイス、レイヤーが作業するキャラクターです。ビューポートでキャラクターをクリックしても切り替わります。',
+        '构建、骨骼名称、面部和图层都作用于此角色。在视口中点击角色也会切换。'),
+    'Choose a character ({})': ('캐릭터를 선택하세요 ({}명)', 'キャラクターを選択（{} 体）', '请选择角色（{} 个）'),
+    'No character in the scene': ('씬에 캐릭터 없음', 'キャラクターなし', '场景中没有角色'),
+    'Character': ('캐릭터', 'キャラクター', '角色'),
+    'Character: {}': ('캐릭터: {}', 'キャラクター: {}', '角色：{}'),
+    "Choose a character at the top, then press 'Scan bones'": (
+        "위쪽에서 캐릭터를 고른 뒤 '본 스캔'을 누르세요",
+        '上部でキャラクターを選び、ボーンをスキャンしてください', '请在顶部选择角色，然后扫描骨骼'),
+    'Was: {}': ('이전 이름: {}', '以前の名前: {}', '原名称：{}'),
+    'None of these {} names belong to this character. Check the character at the top.': (
+        '이 이름 {}개 중 이 캐릭터의 본이 없습니다. 위쪽에서 고른 캐릭터를 확인하세요.',
+        'これらの {} 個の名前はこのキャラクターにありません。上部のキャラクターを確認してください。',
+        '这 {} 个名称都不属于此角色。请检查顶部选择的角色。'),
+    '{} of {} names are in the table': ('이름 {}개를 표에 넣었습니다 (전체 {}개)', '{} 個の名前を表に入れました（全 {} 個）', '已将 {} 个名称填入表格（共 {} 个）'),
+    '{} has no Quick Rig.': ('{}에는 퀵 리그가 없습니다.', '{} にクイックリグはありません。', '{} 没有快速绑定。'),
+    'Character: {} (1 of {} in the scene)': (
+        '캐릭터: {} (씬에 있는 {}명 중 하나)',
+        'キャラクター: {}（シーン内の {} 体のうち 1 体）',
+        '角色：{}（场景中 {} 个角色之一）'),
+    '{} bones are animated. The rig does not play this motion; it comes back when the rig is removed.': (
+        '뼈 {}개에 애니메이션이 있습니다. 리그는 이 움직임을 재생하지 않으며, 리그를 제거하면 돌아옵니다.',
+        '{} 本のボーンにアニメーションがあります。リグはこの動きを再生しません。リグを削除すると元に戻ります。',
+        '{} 根骨骼带有动画。绑定不会播放此动作；移除绑定后会恢复。'),
+    'This character already has a rig. Remove it first, then build again.': (
+        '이 캐릭터에는 이미 리그가 있습니다. 먼저 리그를 제거한 뒤 다시 빌드하세요.',
+        'このキャラクターには既にリグがあります。先にリグを削除してから、もう一度ビルドしてください。',
+        '该角色已有绑定。请先移除绑定，再重新构建。'),
+    'To rig another character, click its body or any of its bones first.': (
+        '다른 캐릭터에 만들려면 그 캐릭터의 몸이나 뼈를 먼저 클릭하세요.',
+        '別のキャラクターに作るには、先にその体かボーンをクリックしてください。',
+        '若要为其他角色创建绑定，请先点击该角色的身体或任意骨骼。'),
+    '{} meshes had moved twice as far as their bones. They are back on the bones.': (
+        '메시 {}개가 뼈보다 두 배로 이동해 있어서 뼈 위치로 되돌렸습니다.',
+        '{} 個のメッシュがボーンの 2 倍動いていたため、ボーンの位置に戻しました。',
+        '{} 个网格的移动距离是骨骼的两倍，已将其放回骨骼位置。'),
+    'This character is animated': (
+        '애니메이션이 있는 캐릭터입니다',
+        'アニメーション付きのキャラクターです',
+        '该角色带有动画'),
+    "{} bones are animated. The new rig does not play this animation.\nThe animation is kept, and comes back when you press 'Remove Quick Rig'.": (
+        "뼈 {}개에 애니메이션이 있습니다. 새 리그는 이 애니메이션을 재생하지 않습니다.\n애니메이션은 보관되며, '퀵 리그 제거'를 누르면 돌아옵니다.",
+        '{} 本のボーンにアニメーションがあります。新しいリグはこのアニメーションを再生しません。\nアニメーションは保管され、「クイックリグを削除」を押すと元に戻ります。',
+        '{} 根骨骼带有动画。新绑定不会播放此动画。\n动画会被保留，点击“移除快速绑定”后恢复。'),
+    'Nothing was built.': (
+        '빌드하지 않았습니다.',
+        'ビルドしませんでした。',
+        '未进行构建。'),
+    'The keys of {} bones are back': (
+        '뼈 {}개의 키를 되돌렸습니다',
+        '{} 本のボーンのキーを元に戻しました',
+        '已恢复 {} 根骨骼的关键帧'),
+    'Build': ('빌드', 'ビルド', '构建'),
+    "The old keys are kept: delete this rig, then press 'Remove Quick Rig' to get them back.": (
+        "기존 키는 보관했습니다. 이 리그를 지운 뒤 '퀵 리그 제거'를 누르면 돌아옵니다.",
+        "元のキーは保管しました。このリグを削除してから「クイックリグを削除」を押すと元に戻ります。",
+        "原关键帧已保留：删除此绑定后点击“移除快速绑定”即可恢复。"),
+})
+
+# Squash & Stretch page
+TR.update({
+    'Apply': ('적용', '適用', '应用'),
+    'Layers': ('레이어', 'レイヤー', '图层'),
+    'Splits each character into Body, FK, Facial, Bones and Mesh layers. Building does this by itself.': (
+        '캐릭터마다 몸통, FK, 페이셜, 본, 메쉬 레이어로 나눕니다. 빌드하면 자동으로 나뉩니다.',
+        'キャラクターごとに体、FK、フェイシャル、ボーン、メッシュのレイヤーに分けます。ビルド時は自動で分かれます。',
+        '将每个角色分为身体、FK、面部、骨骼和网格图层。构建时会自动分层。'),
+    'Split into layers': ('레이어로 나누기', 'レイヤーに分ける', '分到图层'),
+    'Remove these layers': ('이 레이어 지우기', 'このレイヤーを削除', '删除这些图层'),
+    'No controls found. Build the rig first.': (
+        '컨트롤러가 없습니다. 먼저 리그를 만드세요.', 'コントローラーがありません。先にリグを作成してください。', '没有控制器。请先构建绑定。'),
+    'Layers: {}': ('레이어: {}', 'レイヤー: {}', '图层：{}'),
+    '{} layers removed': ('레이어 {}개를 지웠습니다', 'レイヤーを{}個削除しました', '已删除 {} 个图层'),
+    'This rig comes from another file. You can pull its balls here. To add or remove parts, open the rig file itself.': (
+        '다른 파일에서 가져온 리그입니다. 공은 여기서 당길 수 있습니다. 부분을 추가하거나 제거하려면 원본 리그 파일을 여세요.',
+        '別のファイルから読み込んだリグです。ボールはここで引っ張れます。部分を追加・削除するには元のリグファイルを開いてください。',
+        '此绑定来自其他文件。可以在这里拉动小球。要添加或移除部位，请打开原始绑定文件。'),
+    "Maya's matrixNodes plug-in is switched off. Turn it on in Windows > Settings/Preferences > Plug-in Manager, then try again.": (
+        'Maya의 matrixNodes 플러그인이 꺼져 있습니다. 창 > 설정/환경설정 > 플러그인 관리자에서 켠 뒤 다시 누르세요.',
+        'Maya の matrixNodes プラグインがオフです。ウィンドウ > 設定/プリファレンス > プラグイン マネージャでオンにしてから、もう一度押してください。',
+        'Maya 的 matrixNodes 插件已关闭。请在 窗口 > 设置/首选项 > 插件管理器 中启用后重试。'),
+    'This rig was brought in from another file, so its parts cannot be found. Open the rig file itself and add Squash & Stretch there.': (
+        '다른 파일에서 가져온 리그라서 각 부분을 찾을 수 없습니다. 원본 리그 파일을 열어 거기서 적용하세요.',
+        '別のファイルから読み込んだリグのため、各部分が見つかりません。元のリグファイルを開いて適用してください。',
+        '此绑定来自其他文件，无法找到各部位。请打开原始绑定文件并在其中应用。'),
+    '{} is tied to other parts by constraints that would run in a circle. Nothing was changed.': (
+        '{}에 걸린 컨스트레인트가 다른 부분과 서로 물려 있어 적용할 수 없습니다. 아무것도 바꾸지 않았습니다.',
+        '{} のコンストレイントが他の部分と循環するため適用できません。何も変更していません。',
+        '{} 的约束会与其他部位形成循环，无法应用。未做任何更改。'),
+    'Squash & Stretch': (
+        '스쿼시 & 스트레치',
+        'スクワッシュ＆ストレッチ',
+        '挤压与拉伸'),
+    'Pull any part of the body like rubber: it gets longer and thinner, or shorter and thicker.': (
+        '몸의 어느 부분이든 고무처럼 당깁니다. 늘리면 길고 가늘어지고, 누르면 짧고 굵어집니다.',
+        '体のどの部分もゴムのように引っ張れます。伸ばすと細長く、縮めると短く太くなります。',
+        '像橡皮一样拉动身体的任何部位：拉长会变细，压短会变粗。'),
+    '1. Choose what stretches': (
+        '1. 늘어날 부분 고르기',
+        '1. 伸び縮みさせる部分を選ぶ',
+        '1. 选择要拉伸的部位'),
+    'Build the rig first (Quick Menu). Then small coloured balls appear on the parts you choose. Nothing changes until you pull something.': (
+        '먼저 퀵 메뉴에서 리그를 만드세요. 고른 부분에 작은 색깔 공이 생깁니다. 무언가를 당기기 전까지는 아무것도 바뀌지 않습니다.',
+        '先にクイックメニューでリグを作ってください。選んだ部分に小さな色付きのボールが出ます。引っ張るまでは何も変わりません。',
+        '请先在快速菜单中创建绑定。所选部位会出现彩色小球。在拉动之前不会有任何变化。'),
+    'Neck & head': (
+        '목과 머리',
+        '首と頭',
+        '颈部和头部'),
+    'Left shoulder': (
+        '왼쪽 어깨',
+        '左肩',
+        '左肩'),
+    'Right shoulder': (
+        '오른쪽 어깨',
+        '右肩',
+        '右肩'),
+    'Left fingers': (
+        '왼쪽 손가락',
+        '左手の指',
+        '左手手指'),
+    'Right fingers': (
+        '오른쪽 손가락',
+        '右手の指',
+        '右手手指'),
+    'Add to the checked parts': (
+        '체크한 부분에 적용',
+        'チェックした部分に適用',
+        '应用到勾选的部位'),
+    'Parts that already stretch are left as they are.': (
+        '이미 적용된 부분은 그대로 둡니다.',
+        'すでに適用済みの部分はそのままです。',
+        '已应用的部位保持不变。'),
+    'Add to what I selected': (
+        '선택한 것에 적용',
+        '選択したものに適用',
+        '应用到所选对象'),
+    'Select any control or bone of a part. Tails, hair and ears work too: select their first bone or control ring.': (
+        '원하는 부분의 컨트롤이나 뼈를 아무거나 선택하세요. 꼬리, 머리카락, 귀도 됩니다. 첫 번째 뼈나 컨트롤 링을 선택하세요.',
+        '部分のコントロールかボーンをどれか選んでください。しっぽ、髪、耳も使えます。最初のボーンかコントロールリングを選びます。',
+        '选择该部位的任意控制器或骨骼。尾巴、头发和耳朵也可以：选择其第一根骨骼或控制环。'),
+    '2. Pull and pose': (
+        '2. 당겨서 포즈 잡기',
+        '2. 引っ張ってポーズを付ける',
+        '2. 拉动并摆姿势'),
+    'Move a ball, or move the chest, head, hand, foot or finger controls away from the body. Turn a ball (Y) to twist the part, scale it (X / Z) to make it thicker. All of it can be keyed.': (
+        '공을 옮기거나 가슴, 머리, 손, 발, 손가락 컨트롤을 몸에서 멀리 옮기세요. 공을 Y로 돌리면 비틀리고, X / Z로 키우면 굵어집니다. 모두 키를 줄 수 있습니다.',
+        'ボールを動かすか、胸、頭、手、足、指のコントロールを体から離してください。ボールを Y で回すとねじれ、X / Z で拡大すると太くなります。すべてキーを打てます。',
+        '移动小球，或将胸部、头部、手、脚、手指控制器移离身体。绕 Y 旋转小球可扭转，缩放 X / Z 可变粗。所有操作都可以设置关键帧。'),
+    'Hide the balls': (
+        '공 숨기기',
+        'ボールを隠す',
+        '隐藏小球'),
+    'Show the balls': (
+        '공 보이기',
+        'ボールを表示',
+        '显示小球'),
+    'Select the balls': (
+        '공 모두 선택',
+        'ボールをすべて選択',
+        '选择所有小球'),
+    'Selects every ball, for example to set a key on all of them.': (
+        '모든 공을 선택합니다. 한꺼번에 키를 줄 때 편합니다.',
+        'すべてのボールを選択します。まとめてキーを打つときに便利です。',
+        '选择所有小球，便于一次性设置关键帧。'),
+    'Put the balls back': (
+        '공 제자리로',
+        'ボールを元の位置に戻す',
+        '小球归位'),
+    'The selected balls, or all of them when none is selected. The other controls stay where they are.': (
+        '선택한 공만, 선택이 없으면 모두 되돌립니다. 다른 컨트롤은 그대로 둡니다.',
+        '選択したボール、選択がなければすべてを戻します。他のコントロールはそのままです。',
+        '仅作用于所选小球；未选择时作用于全部。其他控制器保持不变。'),
+    'Advanced: thickness and ball size': (
+        '고급: 굵기와 공 크기',
+        '詳細：太さとボールの大きさ',
+        '高级：粗细和小球大小'),
+    'For the selected balls, or for all of them when none is selected.': (
+        '선택한 공에, 선택이 없으면 모든 공에 적용됩니다.',
+        '選択したボール、選択がなければすべてのボールに適用します。',
+        '应用于所选小球；未选择时应用于全部。'),
+    '0 = the width stays the same, 1 = keeps its volume (natural), 2 = exaggerated': (
+        '0 = 굵기 그대로, 1 = 부피 유지(자연스러움), 2 = 과장',
+        '0 = 太さはそのまま、1 = 体積を保つ（自然）、2 = 誇張',
+        '0 = 粗细不变，1 = 保持体积（自然），2 = 夸张'),
+    'Smaller balls': (
+        '공 작게',
+        'ボールを小さく',
+        '缩小小球'),
+    'Bigger balls': (
+        '공 크게',
+        'ボールを大きく',
+        '放大小球'),
+    '3. Remove': (
+        '3. 제거',
+        '3. 削除',
+        '3. 移除'),
+    'Removes the balls and their keys. The rig, its keys and the skin go back to how they were before.': (
+        '공과 공의 키를 지웁니다. 리그와 리그의 키, 스킨은 적용 전으로 돌아갑니다.',
+        'ボールとそのキーを削除します。リグとそのキー、スキンは適用前の状態に戻ります。',
+        '删除小球及其关键帧。绑定及其关键帧、蒙皮恢复到应用之前的状态。'),
+    'Remove from the checked parts': (
+        '체크한 부분에서 제거',
+        'チェックした部分から削除',
+        '从勾选的部位移除'),
+    'Remove from what I selected': (
+        '선택한 것에서 제거',
+        '選択したものから削除',
+        '从所选对象移除'),
+    'Remove all': (
+        '모두 제거',
+        'すべて削除',
+        '全部移除'),
+    'No rig found. Build one with the Quick Menu first.': (
+        '리그가 없습니다. 먼저 퀵 메뉴에서 만드세요.',
+        'リグがありません。先にクイックメニューで作ってください。',
+        '未找到绑定。请先用快速菜单创建。'),
+    '{}: {} of {} parts stretch': (
+        '{}: {} / {}개 부분에 적용됨',
+        '{}：{} / {} 個の部分に適用済み',
+        '{}：已应用 {} / {} 个部位'),
+    '{}: nothing stretches yet': (
+        '{}: 아직 적용된 부분이 없습니다',
+        '{}：まだ適用された部分はありません',
+        '{}：尚未应用到任何部位'),
+    'on': (
+        '적용됨',
+        '適用済み',
+        '已应用'),
+    'Select a control or a bone of the part first.': (
+        '먼저 원하는 부분의 컨트롤이나 뼈를 선택하세요.',
+        '先に部分のコントロールかボーンを選択してください。',
+        '请先选择该部位的控制器或骨骼。'),
+    'Check at least one part first.': (
+        '먼저 부분을 하나 이상 체크하세요.',
+        '先に部分を 1 つ以上チェックしてください。',
+        '请至少勾选一个部位。'),
+    'These parts already stretch': (
+        '이미 적용된 부분입니다',
+        'すでに適用済みです',
+        '这些部位已应用'),
+    'Adding Squash & Stretch': (
+        '스쿼시 & 스트레치 적용',
+        'スクワッシュ＆ストレッチを適用',
+        '应用挤压与拉伸'),
+    'Making the parts stretchable…': (
+        '늘어날 수 있게 만드는 중…',
+        '伸び縮みできるようにしています…',
+        '正在使部位可拉伸…'),
+    '{} parts stretch now · pull a coloured ball': (
+        '{}개 부분에 적용했습니다 · 색깔 공을 당겨 보세요',
+        '{} 個の部分に適用しました · 色付きのボールを引っ張ってください',
+        '已应用到 {} 个部位 · 拉动彩色小球试试'),
+    'Removing Squash & Stretch': (
+        '스쿼시 & 스트레치 제거',
+        'スクワッシュ＆ストレッチを削除',
+        '移除挤压与拉伸'),
+    'Putting the rig back…': (
+        '리그를 되돌리는 중…',
+        'リグを元に戻しています…',
+        '正在恢复绑定…'),
+    'Squash & Stretch removed from {} parts': (
+        '{}개 부분에서 제거했습니다',
+        '{} 個の部分から削除しました',
+        '已从 {} 个部位移除'),
+    'Nothing to remove here': (
+        '제거할 것이 없습니다',
+        '削除するものがありません',
+        '没有可移除的内容'),
+    'Nothing stretches yet. Add it to a part first.': (
+        '아직 적용된 부분이 없습니다. 먼저 부분에 적용하세요.',
+        'まだ適用された部分がありません。先に適用してください。',
+        '尚未应用。请先应用到某个部位。'),
+    '{} balls are back in place': (
+        '공 {}개를 제자리로 되돌렸습니다',
+        'ボール {} 個を元の位置に戻しました',
+        '{} 个小球已归位'),
+    'Volume keep set on {} balls': (
+        '공 {}개에 부피 유지를 적용했습니다',
+        'ボール {} 個に体積の維持を設定しました',
+        '已为 {} 个小球设置体积保持'),
+    '{} already has the Squash & stretch of the FK Controls page. Remove that first, then try again.': (
+        '{}에는 이미 FK 컨트롤용 스쿼시 & 스트레치가 있습니다. FK 컨트롤 페이지에서 먼저 제거한 뒤 다시 적용하세요.',
+        '{} には FK コントロール用のスクワッシュ＆ストレッチがすでにあります。FK コントロールのページで先に削除してから、もう一度適用してください。',
+        '{} 已有 FK 控制器的挤压与拉伸。请先在 FK 控制器页面移除，再重新应用。'),
+    '{} is locked by a referenced file. Change it in the rig file itself.': (
+        '{}은(는) 레퍼런스 파일이라 잠겨 있습니다. 원본 리그 파일에서 바꾸세요.',
+        '{} は参照ファイルのためロックされています。元のリグファイルで変更してください。',
+        '{} 被引用文件锁定。请在原始绑定文件中修改。'),
+})
+
+TR.update({  # AI page
+    'Off': (
+        '끔',
+        'オフ',
+        '关'),
+    'Minimal': (
+        '최소',
+        '最小',
+        '最小'),
+    'Low': (
+        '낮음',
+        '低い',
+        '低'),
+    'Medium': (
+        '보통',
+        '普通',
+        '中'),
+    'High': (
+        '높음',
+        '高い',
+        '高'),
+    'Very high': (
+        '아주 높음',
+        'とても高い',
+        '很高'),
+    'Maximum': (
+        '최대',
+        '最大',
+        '最高'),
+    'Ultra': (
+        '울트라',
+        'ウルトラ',
+        '超高'),
+    'Import the character': (
+        '캐릭터 불러오기',
+        'キャラクターの読み込み',
+        '导入角色'),
+    'Check the textures': (
+        '텍스처 검사',
+        'テクスチャの確認',
+        '检查贴图'),
+    'Translate bone names': (
+        '뼈 이름 번역',
+        'ボーン名の翻訳',
+        '翻译骨骼名称'),
+    'Build the rig': (
+        '리그 만들기',
+        'リグの作成',
+        '创建绑定'),
+    'Build the face controls': (
+        '표정 컨트롤러 만들기',
+        '表情コントローラーの作成',
+        '创建表情控制器'),
+    'Final check and repairs': (
+        '최종 오류 검사와 수정',
+        '最終チェックと修正',
+        '最终检查与修复'),
+    'Looking at the scene': (
+        '씬 살펴보기',
+        'シーンの確認',
+        '查看场景'),
+    'Looking for model files': (
+        '모델 파일 찾기',
+        'モデルファイルの検索',
+        '查找模型文件'),
+    'Reading the model file': (
+        '모델 파일 읽기',
+        'モデルファイルの読み取り',
+        '读取模型文件'),
+    'Importing the character': (
+        '캐릭터 불러오기',
+        'キャラクターの読み込み',
+        '导入角色'),
+    'Checking the textures': (
+        '텍스처 검사',
+        'テクスチャの確認',
+        '检查贴图'),
+    'Looking for image files': (
+        '이미지 파일 찾기',
+        '画像ファイルの検索',
+        '查找图片文件'),
+    'Repairing the textures': (
+        '텍스처 고치기',
+        'テクスチャの修復',
+        '修复贴图'),
+    'Reading the bone names': (
+        '뼈 이름 읽기',
+        'ボーン名の読み取り',
+        '读取骨骼名称'),
+    'Translating the bone names': (
+        '뼈 이름 번역',
+        'ボーン名の翻訳',
+        '翻译骨骼名称'),
+    'Removing duplicate bones': (
+        '중복 뼈 정리',
+        '重複ボーンの整理',
+        '清理重复骨骼'),
+    'Finding the body parts': (
+        '몸 부위 찾기',
+        '体の部位の検出',
+        '识别身体部位'),
+    'Building the rig': (
+        '리그 만들기',
+        'リグの作成',
+        '创建绑定'),
+    'Removing the rig': (
+        '리그 제거',
+        'リグの削除',
+        '移除绑定'),
+    'Reading the face morphs': (
+        '표정 모프 읽기',
+        '表情モーフの読み取り',
+        '读取表情 Morph'),
+    'Building the face board': (
+        '표정 보드 만들기',
+        '表情ボードの作成',
+        '创建表情面板'),
+    'Sorting controls into groups and layers': (
+        '컨트롤러를 그룹과 레이어로 정리',
+        'コントローラーをグループとレイヤーに整理',
+        '将控制器整理到组和图层'),
+    'Checking the finished rig': (
+        '완성된 리그 검사',
+        '完成したリグの検査',
+        '检查完成的绑定'),
+    'Repairing': (
+        '고치기',
+        '修正',
+        '修复'),
+    'Undoing the last step': (
+        '마지막 작업 되돌리기',
+        '直前の作業を元に戻す',
+        '撤销上一步'),
+    'Final check': (
+        '최종 검사',
+        '最終チェック',
+        '最终检查'),
+    'Plan': (
+        '계획',
+        '計画',
+        '计划'),
+    'There is no rig': (
+        '리그가 없음',
+        'リグがない',
+        '没有绑定'),
+    'Some controls are not at zero': (
+        '0이 아닌 컨트롤러가 있음',
+        '0 になっていないコントローラーがある',
+        '有控制器未归零'),
+    'The rig changes the rest pose': (
+        '리그가 기본 자세를 바꿈',
+        'リグが基本ポーズを変えている',
+        '绑定改变了初始姿势'),
+    'Parts of an arm or leg rig are missing': (
+        '팔이나 다리 리그의 일부가 없음',
+        '腕または脚のリグの一部がない',
+        '手臂或腿部绑定缺少部分内容'),
+    'A hand or foot does not follow its IK control': (
+        '손이나 발이 IK 컨트롤러를 따라가지 않음',
+        '手または足が IK コントローラーに追従しない',
+        '手或脚不跟随 IK 控制器'),
+    'FK controls do not move an arm or leg': (
+        'FK 컨트롤러가 팔이나 다리를 움직이지 않음',
+        'FK コントローラーで腕または脚が動かない',
+        'FK 控制器无法带动手臂或腿'),
+    'Some bones do not follow the Main control': (
+        'Main 컨트롤러를 따라가지 않는 뼈가 있음',
+        'Main コントローラーに追従しないボーンがある',
+        '有骨骼不跟随 Main 控制器'),
+    'A mesh would move twice': (
+        '메시가 두 번 움직일 수 있음',
+        'メッシュが二重に動く',
+        '网格会重复移动'),
+    'An arm or leg has no controls': (
+        '컨트롤러가 없는 팔이나 다리가 있음',
+        'コントローラーのない腕または脚がある',
+        '有手臂或腿没有控制器'),
+    'A body part was not found': (
+        '찾지 못한 몸 부위가 있음',
+        '検出できなかった部位がある',
+        '有身体部位未识别'),
+    'Some controls lie outside the groups': (
+        '그룹 밖에 있는 컨트롤러가 있음',
+        'グループの外にあるコントローラーがある',
+        '有控制器在组之外'),
+    'There are no display layers': (
+        '디스플레이 레이어가 없음',
+        'ディスプレイレイヤーがない',
+        '没有显示图层'),
+    'Some nodes depend on themselves (cycle)': (
+        '사이클(순환 연결)이 있음',
+        'サイクル (循環接続) がある',
+        '存在循环依赖 (Cycle)'),
+    'Some textures are missing': (
+        '없는 텍스처가 있음',
+        '見つからないテクスチャがある',
+        '有贴图缺失'),
+    'The face morphs have no controls': (
+        '표정 모프에 컨트롤러가 없음',
+        '表情モーフにコントローラーがない',
+        '表情 Morph 没有控制器'),
+    'Controls back to zero': (
+        '컨트롤러를 0으로',
+        'コントローラーを 0 に戻す',
+        '控制器归零'),
+    'Meshes that move twice': (
+        '두 번 움직이는 메시',
+        '二重に動くメッシュ',
+        '重复移动的网格'),
+    'IK hands and feet follow the root': (
+        'IK 손발이 루트를 따라가게',
+        'IK の手足をルートに追従',
+        'IK 手脚跟随根部'),
+    'Empty groups': (
+        '빈 그룹',
+        '空のグループ',
+        '空组'),
+    'Something else': (
+        '기타',
+        'その他',
+        '其他'),
+    'Nothing found': (
+        '찾은 것이 없음',
+        '何も見つからない',
+        '未找到'),
+    'No problems': (
+        '문제 없음',
+        '問題なし',
+        '没有问题'),
+    'Let an AI do everything': (
+        'AI에게 전부 맡기기',
+        'AI におまかせ',
+        '全部交给 AI'),
+    'Type a part of the name to search. A name that is not in the list works as well.': (
+        '이름 일부를 입력하면 검색됩니다. 목록에 없는 모델 이름을 직접 적어도 됩니다.',
+        '名前の一部を入力すると検索できます。一覧にないモデル名を直接入力してもかまいません。',
+        '输入名称的一部分即可搜索，也可以直接输入列表中没有的模型名。'),
+    'How long the AI thinks before it acts. Higher is slower and uses more of your limit.': (
+        'AI가 움직이기 전에 얼마나 깊이 생각할지 정합니다. 높을수록 느리고 사용량이 늘어납니다.',
+        'AI が動く前にどれだけ深く考えるかです。高いほど遅くなり、使用量も増えます。',
+        'AI 行动前思考的深度。越高越慢，用量也越多。'),
+    'Look again for installed programs and their models': (
+        '설치된 프로그램과 모델 목록 다시 확인',
+        'インストール済みのプログラムとモデルをもう一度確認',
+        '重新检查已安装的程序和模型'),
+    'Address': (
+        '주소',
+        'アドレス',
+        '地址'),
+    'Save key': (
+        '키 저장',
+        'キーを保存',
+        '保存密钥'),
+    'Delete key': (
+        '키 삭제',
+        'キーを削除',
+        '删除密钥'),
+    'API key': (
+        'API 키',
+        'API キー',
+        'API 密钥'),
+    'Empty: the character that is already in the scene': (
+        '비워 두면 지금 씬에 있는 캐릭터로 작업합니다',
+        '空欄ならシーンにあるキャラクターを使います',
+        '留空则使用场景中已有的角色'),
+    'Browse…': (
+        '찾아보기…',
+        '参照…',
+        '浏览…'),
+    'Anything special? (optional)  For example: start the arms in IK, let the skirt follow the legs': (
+        '바라는 점이 있으면 적으세요 (선택).  예: 팔은 IK로 시작, 치마가 다리를 따라가게',
+        '希望があれば書いてください (任意)。  例: 腕は IK で開始、スカートは脚に追従',
+        '有特别要求可以写在这里（可选）。  例如：手臂默认 IK，裙子跟随腿部'),
+    'Stop': (
+        '중지',
+        '停止',
+        '停止'),
+    'Show what the AI is thinking': (
+        'AI의 생각 과정도 보기',
+        'AI の思考過程も表示',
+        '显示 AI 的思考过程'),
+    'Ask for more, for example: make the controls bigger': (
+        '이어서 시킬 일  예: 컨트롤러를 더 크게',
+        '続けて頼みたいこと  例: コントローラーを大きく',
+        '继续提出要求，例如：把控制器调大'),
+    'Continue': (
+        '이어서 하기',
+        '続ける',
+        '继续'),
+    'Key deleted.': (
+        '키를 삭제했습니다.',
+        'キーを削除しました。',
+        '密钥已删除。'),
+    'Choose the character': (
+        '캐릭터 선택',
+        'キャラクターを選択',
+        '选择角色'),
+    '{} files': (
+        '파일 {}개',
+        'ファイル {} 個',
+        '{} 个文件'),
+    '{} bones · {} morphs · {} textures': (
+        '뼈 {}개 · 모프 {}개 · 텍스처 {}개',
+        'ボーン {} · モーフ {} · テクスチャ {}',
+        '骨骼 {} · Morph {} · 贴图 {}'),
+    '{} bones · {} meshes': (
+        '뼈 {}개 · 메시 {}개',
+        'ボーン {} · メッシュ {}',
+        '骨骼 {} · 网格 {}'),
+    '{} textures · {} problems': (
+        '텍스처 {}개 · 문제 {}개',
+        'テクスチャ {} · 問題 {}',
+        '贴图 {} · 问题 {}'),
+    '{} repaired · {} left': (
+        '고침 {}개 · 남음 {}개',
+        '修復 {} · 残り {}',
+        '已修复 {} · 剩余 {}'),
+    '{} bones · {} in the dictionary · {} words to translate': (
+        '뼈 {}개 · 사전에 있는 이름 {}개 · AI가 번역할 단어 {}개',
+        'ボーン {} · 辞書にある名前 {} · AI が翻訳する単語 {}',
+        '骨骼 {} · 词典已有 {} · 需 AI 翻译的词 {}'),
+    '{} bones renamed': (
+        '뼈 이름 {}개를 바꿈',
+        'ボーン名を {} 個変更',
+        '已重命名 {} 个骨骼'),
+    '{} bones removed': (
+        '뼈 {}개를 정리함',
+        'ボーンを {} 個整理',
+        '已清理 {} 个骨骼'),
+    '{} morphs': (
+        '모프 {}개',
+        'モーフ {} 個',
+        '{} 个 Morph'),
+    '{} sliders · {} morphs': (
+        '슬라이더 {}개 · 모프 {}개',
+        'スライダー {} · モーフ {}',
+        '滑块 {} · Morph {}'),
+    '{} layers': (
+        '레이어 {}개',
+        'レイヤー {} 個',
+        '{} 个图层'),
+    'Choose a character file and press Start. The AI imports it, checks the textures, translates the bone names, builds the rig and the face, organizes everything, then tests the result and repairs what it finds.': (
+        '캐릭터 파일을 고르고 시작을 누르세요. AI가 불러오기, 텍스처 검사, 뼈 이름 번역, 리그와 표정 만들기, 정리를 차례로 하고, 마지막에 오류를 검사해서 찾은 문제까지 고칩니다.',
+        'キャラクターファイルを選んで開始を押してください。AI が読み込み、テクスチャの確認、ボーン名の翻訳、リグと表情の作成、整理を順に行い、最後に検査して見つけた問題まで直します。',
+        '选择角色文件并点击开始。AI 会依次导入、检查贴图、翻译骨骼名称、创建绑定和表情、整理，最后检查并修复发现的问题。'),
+    'Names of bones, morphs, textures and files are sent to the AI service you choose. The model itself stays on this computer. The rig uses the options of the Quick Menu page.': (
+        '뼈, 모프, 텍스처, 파일의 이름은 고른 AI 서비스로 전송됩니다. 모델 파일 자체는 보내지 않습니다. 리그는 퀵 메뉴 페이지에서 정한 옵션으로 만듭니다.',
+        'ボーン、モーフ、テクスチャ、ファイルの名前は、選んだ AI サービスに送信されます。モデル自体は送信しません。リグはクイックメニューのページの設定で作成します。',
+        '骨骼、Morph、贴图和文件的名称会发送到所选的 AI 服务，模型文件本身不会上传。绑定使用快速菜单页面的选项。'),
+    'Default of the program': (
+        '프로그램 기본값',
+        'プログラムの既定',
+        '程序默认'),
+    'The key is kept until Maya closes.': (
+        '키는 마야를 닫을 때까지만 기억합니다.',
+        'キーは Maya を閉じるまで保持されます。',
+        '密钥仅保留到 Maya 关闭。'),
+    'Looking for the program…': (
+        '프로그램을 찾는 중…',
+        'プログラムを検索中…',
+        '正在查找程序…'),
+    'Reading the model list…': (
+        '모델 목록을 읽는 중…',
+        'モデル一覧を読み込み中…',
+        '正在读取模型列表…'),
+    'Paste the key into the field first.': (
+        '먼저 칸에 키를 붙여 넣으세요.',
+        '先に欄へキーを貼り付けてください。',
+        '请先在输入框中粘贴密钥。'),
+    'Key saved. It is encrypted for your Windows account.': (
+        '키를 저장했습니다. 이 Windows 계정에서만 풀리도록 암호화했습니다.',
+        'キーを保存しました。この Windows アカウントだけで復号できるよう暗号化しています。',
+        '密钥已保存，并已加密，仅限此 Windows 账户使用。'),
+    'Keep the rig, only check and repair': (
+        '리그를 두고 검사와 수정만',
+        'リグを残して検査と修正だけ',
+        '保留绑定，仅检查和修复'),
+    'Remove it and build a new one': (
+        '지우고 새로 만들기',
+        '削除して作り直す',
+        '移除并重新创建'),
+    'Write what the AI should do next.': (
+        'AI가 이어서 할 일을 적으세요.',
+        'AI に続けて頼むことを書いてください。',
+        '请写下 AI 接下来要做的事。'),
+    'Thinking…': (
+        '생각하는 중…',
+        '考え中…',
+        '思考中…'),
+    'Model': (
+        '모델',
+        'モデル',
+        '模型'),
+    'Reasoning effort': (
+        '추론 강도',
+        '推論の強さ',
+        '推理强度'),
+    'Installed. It uses the account you are signed in with in that program.': (
+        '설치되어 있습니다. 그 프로그램에 로그인된 계정을 그대로 씁니다.',
+        'インストール済みです。そのプログラムでサインインしているアカウントを使います。',
+        '已安装。使用您在该程序中登录的账户。'),
+    'Choose a model first.': (
+        '먼저 모델을 고르세요.',
+        '先にモデルを選んでください。',
+        '请先选择模型。'),
+    'There is no character in the scene. Choose a character file first.': (
+        '씬에 캐릭터가 없습니다. 캐릭터 파일을 먼저 고르세요.',
+        'シーンにキャラクターがいません。先にキャラクターファイルを選んでください。',
+        '场景中没有角色。请先选择角色文件。'),
+    'This character already has a rig': (
+        '이미 리그가 있는 캐릭터입니다',
+        'このキャラクターにはすでにリグがあります',
+        '该角色已有绑定'),
+    'Starting {}…': (
+        '{} 시작하는 중…',
+        '{} を起動中…',
+        '正在启动 {}…'),
+    'Writing…': (
+        '쓰는 중…',
+        '書き込み中…',
+        '正在输出…'),
+    'The AI is done.': (
+        'AI가 작업을 마쳤습니다.',
+        'AI の作業が終わりました。',
+        'AI 已完成。'),
+    'The AI is done. Some points are still open.': (
+        'AI가 작업을 마쳤습니다. 확인할 점이 남아 있습니다.',
+        'AI の作業が終わりました。確認が必要な点が残っています。',
+        'AI 已完成，但仍有需要确认的问题。'),
+    'The AI was stopped.': (
+        'AI를 중지했습니다.',
+        'AI を停止しました。',
+        'AI 已停止。'),
+    'The AI could not finish the job.': (
+        'AI가 작업을 끝내지 못했습니다.',
+        'AI は作業を完了できませんでした。',
+        'AI 未能完成任务。'),
+    'Paste your key here': (
+        '여기에 키를 붙여 넣으세요',
+        'ここにキーを貼り付けてください',
+        '在此粘贴密钥'),
+    'Only if the address needs one': (
+        '주소에 키가 필요할 때만 넣으세요',
+        'アドレスにキーが必要な場合だけ',
+        '仅当该地址需要密钥时填写'),
+    'Needs an API key. Get one here: {}': (
+        'API 키가 필요합니다. 키 받는 곳: {}',
+        'API キーが必要です。取得先: {}',
+        '需要 API 密钥。获取地址：{}'),
+    'Saved. Type a new key to replace it.': (
+        '저장되어 있습니다. 바꾸려면 새 키를 입력하세요.',
+        '保存済みです。変更するには新しいキーを入力してください。',
+        '已保存。如需更换请输入新密钥。'),
+    'Not installed on this computer. Install it here, sign in once, then press ↻: {}': (
+        '이 컴퓨터에 설치되어 있지 않습니다. 설치하고 한 번 로그인한 뒤 ↻를 누르세요: {}',
+        'このコンピューターにはインストールされていません。インストールして一度サインインしてから ↻ を押してください: {}',
+        '此电脑未安装。请安装并登录一次，然后点击 ↻：{}'),
+    'The model list could not be read: {}': (
+        '모델 목록을 읽지 못했습니다: {}',
+        'モデル一覧を読み込めませんでした: {}',
+        '无法读取模型列表：{}'),
+    '{} needs an API key. Paste it into the field and press Save key.': (
+        '{}에는 API 키가 필요합니다. 칸에 붙여 넣고 키 저장을 누르세요.',
+        '{} には API キーが必要です。欄に貼り付けてキーを保存を押してください。',
+        '{} 需要 API 密钥。请粘贴到输入框并点击保存密钥。'),
+    '{} is not installed on this computer.': (
+        '이 컴퓨터에 {}이(가) 설치되어 있지 않습니다.',
+        'このコンピューターに {} がインストールされていません。',
+        '此电脑未安装 {}。'),
+    'There is no such file: {}': (
+        '파일이 없습니다: {}',
+        'ファイルがありません: {}',
+        '文件不存在：{}'),
+    'What should the AI do with the rig of {}?': (
+        '{}의 리그를 어떻게 할까요?',
+        '{} のリグをどうしますか？',
+        '如何处理 {} 的绑定？'),
+    'Stopped. What was done so far stays; Ctrl+Z takes it back step by step.': (
+        '중지했습니다. 지금까지 한 작업은 남아 있습니다. Ctrl+Z로 한 단계씩 되돌릴 수 있습니다.',
+        '停止しました。ここまでの作業は残っています。Ctrl+Z で 1 段階ずつ戻せます。',
+        '已停止。已完成的内容会保留，可用 Ctrl+Z 逐步撤销。'),
+    'not installed': (
+        '설치 안 됨',
+        '未インストール',
+        '未安装'),
+    'Done in {}': (
+        '완료 · {}',
+        '完了 · {}',
+        '完成 · {}'),
+    'Still open: {}': (
+        '확인할 점: {}',
+        '要確認: {}',
+        '待确认：{}'),
+    'The AI ended before the job was finished. Another model or a higher effort may do better.': (
+        'AI가 작업을 다 하지 않고 끝냈습니다. 다른 모델이나 더 높은 추론 강도로 다시 해 보세요.',
+        'AI が作業の途中で終了しました。別のモデルか、より高い推論の強さでもう一度試してください。',
+        'AI 未完成任务就结束了。请尝试其他模型或更高的推理强度。'),
+    'Taken from the environment variable {}': (
+        '환경 변수 {}의 키를 씁니다',
+        '環境変数 {} のキーを使います',
+        '使用环境变量 {} 中的密钥'),
+    'Final check: {} tests, no problems': (
+        '최종 검사 {}가지 모두 통과',
+        '最終チェック {} 項目すべて合格',
+        '最终检查 {} 项全部通过'),
+    'If it is about signing in, open {} once in a terminal and sign in there.': (
+        '로그인 문제라면 터미널에서 {}을(를) 한 번 열어 로그인하세요.',
+        'サインインの問題なら、ターミナルで {} を一度開いてサインインしてください。',
+        '如果是登录问题，请在终端中打开一次 {} 并登录。'),
+    'The AI could not go on: {}': (
+        'AI가 더 진행하지 못했습니다: {}',
+        'AI は続行できませんでした: {}',
+        'AI 无法继续：{}'),
+    'The AI stopped halfway. It is asked to go on.': (
+        'AI가 도중에 멈춰서 이어서 하도록 시켰습니다.',
+        'AI が途中で止まったため、続けるよう指示しました。',
+        'AI 中途停下，已要求其继续。'),
+    'Waiting: {}': (
+        '기다리는 중: {}',
+        '待機中: {}',
+        '等待中：{}'),
+})
+
+TR.update({  # AI menu, character light
+    'Character light': (
+        '캐릭터 조명',
+        'キャラクターライト',
+        '角色灯光'),
+    'AI Assistance': (
+        'AI 어시스턴트',
+        'AI アシスタント',
+        'AI 助手'),
+    'The AI does every step from the model file to the finished rig. You can watch what it does.': (
+        '모델 파일부터 완성된 리그까지 AI가 모든 단계를 합니다. 무엇을 하는지 바로 볼 수 있습니다.',
+        'モデルファイルから完成したリグまで、すべての手順を AI が行います。作業の様子はその場で確認できます。',
+        '从模型文件到完成的绑定，所有步骤都由 AI 完成。您可以实时查看它在做什么。'),
+    'Light on': (
+        '조명 켜짐',
+        'ライト オン',
+        '灯光 开'),
+    'Light off': (
+        '조명 꺼짐',
+        'ライト オフ',
+        '灯光 关'),
+    'Character light: the face and the side in shadow stay bright, as in MMD. It works inside the materials, so no light is added to the scene. Click to switch it on or off for this scene and for the next imports.': (
+        '캐릭터 조명: MMD처럼 얼굴과 그늘진 쪽이 어두워지지 않습니다. 재질 안에서 동작하므로 씬에 라이트가 추가되지 않습니다. 누르면 지금 씬과 다음에 불러올 캐릭터에 켜지거나 꺼집니다.',
+        'キャラクターライト: MMD のように、顔や影になった側が暗くなりません。マテリアルの中で働くので、シーンにライトは追加されません。クリックすると、このシーンと次に読み込むキャラクターでオン / オフが切り替わります。',
+        '角色灯光：像 MMD 一样，脸部和背光面不会变暗。它在材质内部起作用，不会向场景添加灯光。点击即可为当前场景和之后导入的角色开启或关闭。'),
+    'Character light on · {} materials': (
+        '캐릭터 조명 켜짐 · 재질 {}개',
+        'キャラクターライト オン · マテリアル {} 個',
+        '角色灯光已开启 · {} 个材质'),
+    'Character light off · {} materials': (
+        '캐릭터 조명 꺼짐 · 재질 {}개',
+        'キャラクターライト オフ · マテリアル {} 個',
+        '角色灯光已关闭 · {} 个材质'),
+    'New characters come in with the light. Nothing to change in this scene.': (
+        '다음에 불러오는 캐릭터부터 조명이 켜집니다. 지금 씬에는 바꿀 재질이 없습니다.',
+        '次に読み込むキャラクターからライトが付きます。このシーンに変更するマテリアルはありません。',
+        '之后导入的角色将带有灯光。当前场景没有需要更改的材质。'),
+    'New characters come in without the light. Nothing to change in this scene.': (
+        '다음에 불러오는 캐릭터부터 조명이 꺼집니다. 지금 씬에는 바꿀 재질이 없습니다.',
+        '次に読み込むキャラクターからライトが付きません。このシーンに変更するマテリアルはありません。',
+        '之后导入的角色将不带灯光。当前场景没有需要更改的材质。'),
+    'Character light: side in shadow': (
+        '캐릭터 조명: 그늘진 쪽 밝기',
+        'キャラクターライト: 影側の明るさ',
+        '角色灯光：背光面亮度'),
+    'Character light: side in light': (
+        '캐릭터 조명: 빛 받는 쪽 밝기',
+        'キャラクターライト: 光側の明るさ',
+        '角色灯光：受光面亮度'),
+    'Brightness where no light arrives. 1 = color of the texture.': (
+        '빛이 닿지 않는 곳의 밝기입니다. 1 = 텍스처 색 그대로.',
+        '光が届かない部分の明るさです。1 = テクスチャの色のまま。',
+        '没有光照处的亮度。1 = 贴图原色。'),
+    'What the light adds on the bright side.': (
+        '밝은 쪽에 빛이 더해 주는 밝기입니다.',
+        '明るい側に光が加える明るさです。',
+        '光在亮面增加的亮度。'),
+})
+
+TR.update({  # AI prompt on the bone name page
+    'Press Auto-suggest names. For names it does not know, use Copy AI prompt. Check the table, then Apply.': (
+        "'이름 자동 제안'을 누르세요. 모르는 이름은 'AI 프롬프트 복사'를 쓰세요. 표를 확인한 뒤 적용합니다.",
+        '「名前を自動提案」を押します。辞書にない名前は「AI プロンプトをコピー」を使います。表を確認してから「適用」します。',
+        '点击“自动建议名称”。词典里没有的名称请用“复制 AI 提示词”。检查表格后点“应用”。'),
+    'An AI can name every bone, also those the dictionary does not know. Copies the request and the bone list for the naming standard above: paste it into ChatGPT, Claude, Gemini or any other AI chat.': (
+        'AI는 사전에 없는 본까지 이름을 지을 수 있습니다. 위에서 고른 이름 규칙에 맞는 요청문과 본 목록을 복사합니다. ChatGPT, Claude, Gemini 같은 AI 채팅에 붙여 넣으세요.',
+        'AI なら、辞書にないボーンにも名前を付けられます。上で選んだ命名規則に合わせた依頼文とボーン一覧をコピーします。ChatGPT、Claude、Gemini などの AI チャットに貼り付けてください。',
+        'AI 也能为词典里没有的骨骼命名。会按上方选择的命名标准复制请求和骨骼列表。请粘贴到 ChatGPT、Claude、Gemini 等 AI 聊天中。'),
+    'Paste AI answer': (
+        'AI 답변 붙여 넣기',
+        'AI の回答を貼り付け',
+        '粘贴 AI 回答'),
+    'Copy the whole answer of the AI, then press this. The names go into the table.': (
+        'AI의 답변을 모두 복사한 뒤 누르세요. 이름이 표에 들어갑니다.',
+        'AI の回答をすべてコピーしてから押してください。名前が表に入ります。',
+        '复制 AI 的完整回答后点击这里。名称会填入表格。'),
+    'The name list as text. Edit it, or open one from a file, then load it into the table.': (
+        '이름 목록을 글자로 보여 줍니다. 고치거나 파일에서 연 뒤 표로 불러오세요.',
+        '名前の一覧をテキストで表示します。編集するか、ファイルから開いて、表に読み込みます。',
+        '以文本显示名称列表。可以编辑或从文件打开，然后载入表格。'),
+    '{} names are not in the dictionary. Press Copy AI prompt to name them with an AI.': (
+        "사전에 없는 이름이 {}개 있습니다. 'AI 프롬프트 복사'를 눌러 AI로 이름을 지으세요.",
+        '辞書にない名前が {} 個あります。「AI プロンプトをコピー」を押すと、AI で名前を付けられます。',
+        '有 {} 个名称不在词典中。点击“复制 AI 提示词”，用 AI 来命名。'),
+    'Copied the AI prompt with {} bones. Paste it into any AI chat, copy the whole answer, then press Paste AI answer.': (
+        "본 {}개가 담긴 AI 프롬프트를 복사했습니다. AI 채팅에 붙여 넣고, 답변을 모두 복사한 뒤 'AI 답변 붙여 넣기'를 누르세요.",
+        'ボーン {} 本の AI プロンプトをコピーしました。AI チャットに貼り付け、回答をすべてコピーしてから「AI の回答を貼り付け」を押してください。',
+        '已复制包含 {} 根骨骼的 AI 提示词。粘贴到任意 AI 聊天，复制完整回答，然后点击“粘贴 AI 回答”。'),
+    'The clipboard still holds the prompt. Paste it into an AI chat and copy the answer first.': (
+        '클립보드에 아직 프롬프트가 있습니다. 먼저 AI 채팅에 붙여 넣고 답변을 복사하세요.',
+        'クリップボードにはまだプロンプトが入っています。先に AI チャットに貼り付けて、回答をコピーしてください。',
+        '剪贴板里仍是提示词。请先粘贴到 AI 聊天并复制回答。'),
+    'There is no list of names in the clipboard. Copy the whole answer of the AI, then try again.': (
+        '클립보드에 이름 목록이 없습니다. AI의 답변을 모두 복사한 뒤 다시 누르세요.',
+        'クリップボードに名前の一覧がありません。AI の回答をすべてコピーしてから、もう一度押してください。',
+        '剪贴板里没有名称列表。请复制 AI 的完整回答后再试。'),
+    'The answer was cut off. Ask the AI to continue, copy that part, then press Paste AI answer again.': (
+        "답변이 중간에 잘렸습니다. AI에게 이어서 써 달라고 한 뒤, 그 부분을 복사해 'AI 답변 붙여 넣기'를 다시 누르세요.",
+        '回答が途中で切れています。AI に続きを頼み、その部分をコピーして「AI の回答を貼り付け」をもう一度押してください。',
+        '回答被截断了。请让 AI 继续，复制后面的部分，再点击一次“粘贴 AI 回答”。'),
 })

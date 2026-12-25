@@ -123,13 +123,9 @@ REGION_ORDER = ("Brow", "Eye", "NoseCheek", "Mouth", "TeethTongue", "Other")
 # morph facts
 # ---------------------------------------------------------------------------
 def _bs_list(bs_target):
-    if bs_target == "__ALL__":
-        nodes = cmds.ls(type="blendShape") or []
-        from .facial_rig import get_blendshape_targets
+    from .facial_rig import blendshapes_of
 
-        nodes.sort(key=lambda b: len(get_blendshape_targets(b)), reverse=True)
-        return nodes
-    return [bs_target] if bs_target and cmds.objExists(bs_target) else []
+    return blendshapes_of(bs_target)
 
 
 def plan_host(bs_target):

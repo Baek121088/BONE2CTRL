@@ -279,7 +279,7 @@ def _shared_torso_head_slots() -> List[PresetSlotDefinition]:
             x=cgx, y=cgy, width=0.144, height=0.048,
             color=COLOR_CENTER, shape="pelvis_basin", rotation=0.0,
             side="center", category="core", section="body",
-            hints=["cog", "pelvis", "hip", "hips", "body_ctrl", "root_x"],
+            hints=["cog", "hips", "hip", "body_ctrl", "pelvis", "root_x"],
         ),
         PresetSlotDefinition(
             slot_id="root",

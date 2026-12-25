@@ -5,6 +5,7 @@ import math
 from maya import cmds as c
 from maya.api.OpenMaya import MMatrix, MTransformationMatrix, MVector
 
+from . import character
 from . import limb_rig as limb
 from .limb_rig import _add_meta_attr as tag
 from .limb_rig import _get_meta_attr as meta
@@ -136,6 +137,11 @@ def match(sw, to_ik, mode):
     controls.extend((n, TR[3:]) for n in pivots(foot).values())
     if to_ik and space_lock(foot):
         raise ValueError("Unlock foot before matching IK.")
+    from .arm_follow import auto_control
+
+    clavicle = auto_control(sw)
+    if clavicle:  # takes up the difference between the FK and the IK shoulder
+        controls.append((clavicle, TR[3:]))
     keyed = mode == "Switch + Key"
     if keyed:
         for n, attrs in controls:
@@ -214,14 +220,23 @@ def switch_space(node, target=None, lock="", keyed=True, original=False):
         base = matrix(node, "matrix").inverse() * old * matrix(target).inverse()
         if lock in ("Heel", "Ball", "ToeTip"):
             contact = long(pivots(node)[lock])
-            chain = []
             if not contact.startswith(node + "|"):
                 raise ValueError("Pivot is outside the foot hierarchy.")
+            changed = limb.disable_roll_limit(node, lock)
+            if keyed:
+                key(node, changed, True)
+                key(node, changed)
+            chain = []
             while contact != node:
-                chain.append(contact + ".matrix")
+                # The lock must not cancel the height that keeps the sole on the floor.
+                if not c.objExists(contact + "." + limb.CONTACT_GROUP_META):
+                    chain.append(contact + ".matrix")
                 contact = parent(contact)
             chain.append(node + ".matrix")
-            anchor = matrix(pivots(node)[lock]) * matrix(target).inverse()
+            anchor = MMatrix()
+            for plug in chain + [node + ".offsetParentMatrix"]:
+                anchor = anchor * MMatrix(c.getAttr(plug))
+            anchor = anchor * matrix(parent(node)) * matrix(target).inverse()
             # Cancel only translation. Orientation remains animator driven.
             fixed = matrix(node, "offsetParentMatrix")
             fixed[12] = fixed[13] = fixed[14] = 0
@@ -250,7 +265,31 @@ def switch_space(node, target=None, lock="", keyed=True, original=False):
     if keyed:
         key(node, ["KallosSpace"], step=True)
         key(node, TR)
+    elif original and not c.connectionInfo(selector, isDestination=True) and not space_lock(node):
+        drop_contacts(node, choice)
     return index
+
+
+def drop_contacts(node, choice):
+    """Nothing is keyed, so released contact locks can go and the roll limit can return."""
+    names = [a for a in c.listAttr(node, userDefined=True) or [] if a.startswith("rtContact")]
+    for a in names:
+        plug = choice + ".input[%s]" % a[len("rtContact"):]
+        ours, todo = [], c.listConnections(plug, s=True, d=False) or []
+        while todo:
+            n = todo.pop()
+            if n not in ours and c.nodeType(n) in ("multMatrix", "composeMatrix", "decomposeMatrix", "plusMinusAverage"):
+                shared = [x for x in c.listConnections(n, s=False, d=True) or [] if x not in ours and x != choice]
+                if not [x for x in shared if c.nodeType(x) not in ("defaultRenderUtilityList",)]:
+                    ours.append(n)
+                    todo.extend(c.listConnections(n, s=True, d=False) or [])
+        c.removeMultiInstance(plug, b=True)
+        if ours:
+            c.delete(ours)
+        c.setAttr(node + "." + a, lock=False)
+        c.deleteAttr(node + "." + a)
+    if names:
+        limb.restore_roll_limit(node)
 
 
 def _dist(a, b):
@@ -264,7 +303,7 @@ def detect(points):
     unit = limb.char_unit(a)
     q = pos(b) if b else [p[0], max(p[1] * 0.4, 2 * unit), p[2] + max(length * 0.12, 6 * unit)]
     t = limb._estimate_toe_tip(p, q, max(math.hypot(q[0] - p[0], q[2] - p[2]), 5 * unit), b or "")
-    info = limb._detect_foot_contact_points(a, b or "", p, q, t, 1 if p[0] >= 0 else -1)
+    info = limb._detect_foot_contact_points(a, b or "", p, q, t, character.side_sign(points["start"]))
     return info, q
 
 
@@ -279,7 +318,81 @@ def guides(owner):
     }
 
 
-def make_guides(owner, points=None):
+GUIDE_COLORS = {"ToeTip": (1.0, 0.25, 0.2), "Heel": (0.2, 0.55, 1.0), "BankIn": (0.7, 0.35, 1.0),
+                "BankOut": (1.0, 0.8, 0.1), "Ball": (1.0, 1.0, 1.0)}
+GUIDE_LABELS = {"ToeTip": "Toe tip", "Heel": "Heel", "BankIn": "Inner edge", "BankOut": "Outer edge", "Ball": "Toes"}
+
+
+def _guide_shape(node, rgb, width, on_top=True, select=True):
+    for s in c.listRelatives(node, s=True, f=True) or []:
+        c.setAttr(s + ".overrideEnabled", 1)
+        c.setAttr(s + ".overrideRGBColors", 1)
+        c.setAttr(s + ".overrideColorRGB", *rgb)
+        c.setAttr(s + ".overrideDisplayType", 0 if select else 2)
+        for attr, value in (("lineWidth", width), ("alwaysDrawOnTop", on_top)):
+            if c.attributeQuery(attr, node=s, exists=True):
+                c.setAttr(s + "." + attr, value)
+
+
+def _guide_part(owner, node):
+    """A helper that belongs to the guides but is not a guide itself."""
+    c.addAttr(node, ln="rtGuidePart", at="message")
+    c.connectAttr(owner + ".message", node + ".rtGuidePart")
+    return node
+
+
+def _guide_outline(owner, items):
+    """A shoe outline that follows the four floor guides."""
+
+    def total(plugs, label):
+        n = _guide_part(owner, c.createNode("plusMinusAverage", n="Kallos_guide" + label + "#", ss=True))
+        for i, p in enumerate(plugs):
+            c.connectAttr(p, n + ".input3D[%d]" % i)
+        return n
+
+    diff = total([items["BankIn"] + ".t", items["BankOut"] + ".t"], "Width")
+    c.setAttr(diff + ".operation", 2)
+    half = _guide_part(owner, c.createNode("multiplyDivide", n="Kallos_guideHalf#", ss=True))
+    other = _guide_part(owner, c.createNode("multiplyDivide", n="Kallos_guideHalf#", ss=True))
+    for n, v in ((half, 0.42), (other, -0.42)):
+        c.connectAttr(diff + ".output3D", n + ".input1")
+        c.setAttr(n + ".input2", v, v, v)
+
+    def corner(key, side):
+        return total([items[key] + ".t", side + ".output"], "Corner") + ".output3D"
+
+    ring = [items["Heel"] + ".t", corner("Heel", half), items["BankIn"] + ".t", corner("ToeTip", half),
+            items["ToeTip"] + ".t", corner("ToeTip", other), items["BankOut"] + ".t", corner("Heel", other)]
+    count = len(ring)
+    curve = c.curve(d=3, per=True, p=[(i, 0, 0) for i in range(count)] + [(i, 0, 0) for i in range(3)],
+                    k=list(range(-2, count + 3)), n="Kallos_foot_outline#")
+    shape = c.listRelatives(curve, s=True, f=True)[0]
+    for i, plug in enumerate(ring):
+        c.connectAttr(plug, shape + ".controlPoints[%d]" % i)
+    for a in TR + ["sx", "sy", "sz"]:
+        c.setAttr(curve + "." + a, lock=True)
+    _guide_shape(curve, (0.95, 0.95, 0.95), 1.5, select=False)
+    _guide_part(owner, curve)
+
+
+def guide_rest(guide):
+    return list(map(float, meta(guide, "rtGuideRest").split(",")))
+
+
+def _place(guide, point):
+    """Move a guide even when its height is locked to the floor."""
+    locked = [a for a in ("tx", "ty", "tz") if c.getAttr(guide + "." + a, lock=True)]
+    for a in locked:
+        c.setAttr(guide + "." + a, lock=False)
+    c.xform(guide, ws=True, t=point)
+    for a in locked:
+        c.setAttr(guide + "." + a, lock=True)
+
+
+def make_guides(owner, points=None, floor_only=False, title=""):
+    """`floor_only`: the guides can only slide along the floor (easy mode). `title` names the foot."""
+    from .i18n import T
+
     existing = guides(owner)
     if existing:
         c.select(list(existing.values()))
@@ -291,20 +404,44 @@ def make_guides(owner, points=None):
     else:
         check_neutral(owner)
         coords = {k: pos(v) for k, v in pivots(owner).items() if k != "ToeWiggle"}
-    size = _dist(coords["Heel"], coords["ToeTip"]) * 0.06
+    size = _dist(coords["Heel"], coords["ToeTip"]) * 0.055
+    ring = [(math.sin(math.radians(a)) * size, 0, math.cos(math.radians(a)) * size) for a in range(0, 361, 15)]
+    made = {}
     for k, v in coords.items():
-        g = c.spaceLocator(n="Kallos_" + k + "_Guide#")[0]
+        g = c.curve(d=1, p=ring, n="Kallos_" + k + "_Guide#")
         c.addAttr(g, ln="rtGuideOwner", at="message")
         c.connectAttr(owner + ".message", g + ".rtGuideOwner")
         tag(g, "rtGuideKey", k)
         tag(g, "rtGuideRest", ",".join(map(str, v)))
         c.xform(g, ws=True, t=v)
-        shape = c.listRelatives(g, s=True)[0]
-        c.setAttr(shape + ".localScale", size, size, size)
-        c.setAttr(shape + ".overrideEnabled", 1)
-        c.setAttr(shape + ".overrideColor", 17 if k == "Ball" else 18)
-        c.setAttr(g + ".displayHandle", 1)
-    c.select(list(guides(owner).values()))
+        # The label is a shape of the guide itself: clicking the text picks the guide.
+        text = c.annotate(g, tx=T(GUIDE_LABELS[k]), p=v)
+        holder = c.listRelatives(text, p=True, f=True)[0]
+        text = c.parent(text, g, s=True, r=True)[0]
+        c.delete(holder)
+        c.setAttr(text + ".displayArrow", 0)
+        _guide_shape(g, GUIDE_COLORS[k], 3.0)
+        for a in TR[3:] + ["sx", "sy", "sz", "v"]:
+            c.setAttr(g + "." + a, lock=True, keyable=False, channelBox=False)
+        if floor_only:
+            c.setAttr(g + ".ty", lock=True)
+        made[k] = g
+    _guide_outline(owner, made)
+    if title:
+        text = c.annotate(made["Heel"], tx=title, p=[a + (a - b) * 0.2 for a, b in zip(coords["Heel"], coords["ToeTip"])])
+        c.setAttr(text + ".displayArrow", 0)
+        text = c.listRelatives(text, p=True, f=True)[0]
+        _guide_shape(text, (0, 0, 0), 1.0, select=False)
+        _guide_part(owner, text)
+    c.select(list(made.values()))
+
+
+def delete_guides(owner):
+    parts = c.listConnections(owner + ".message", s=False, d=True) or []
+    parts = [n for n in parts if c.objExists(n + ".rtGuidePart") and c.isConnected(owner + ".message", n + ".rtGuidePart")]
+    for n in parts + list(guides(owner).values()):
+        if c.objExists(n):
+            c.delete(n)
 
 
 def guide_action(owner, action, other=None, height=0):
@@ -312,20 +449,24 @@ def guide_action(owner, action, other=None, height=0):
     if not items:
         raise ValueError("Create guides first.")
     if action == "Discard":
-        c.delete(list(items.values()))
+        delete_guides(owner)
         return
-    if action == "Mirror" and not guides(other):
-        make_guides(other)
+    if action == "Mirror":
+        if not guides(other):
+            make_guides(other)
+        # the plane between both feet, so a character may stand and face anywhere
+        a, b = MVector(pos(owner)), MVector(pos(other))
+        middle, normal = (a + b) * 0.5, MVector(b.x - a.x, 0, b.z - a.z).normal()
     for k, g in items.items():
         v = pos(g)
         if action == "Reset":
-            v = list(map(float, meta(g, "rtGuideRest").split(",")))
+            v = guide_rest(g)
         if action == "Ground" and k != "Ball":
             v[1] = height
         if action == "Mirror":
             g = guides(other)[k]
-            v[0] *= -1
-        c.xform(g, ws=True, t=v)
+            v = list(MVector(v) - normal * (2.0 * ((MVector(v) - middle) * normal)))
+        _place(g, v)
 
 
 def guide_contact(ankle, info):
@@ -350,12 +491,16 @@ def apply_guides(foot):
         g = gs["Ball" if k == "ToeWiggle" else k]
         off = parent(parent(ctrl))
         children = c.listRelatives(ctrl, c=True, type="transform", f=True) or []
+        if limb.contact_group(foot) in children:  # follows its pivot; keep what is below it
+            children = c.listRelatives(limb.contact_group(foot), c=True, type="transform", f=True) or []
         saved = {x: pos(x) for x in children}
         c.xform(off, ws=True, t=pos(g))
         for x, p in saved.items():
             c.xform(x, ws=True, t=p)
+    if abs(pos(gs["Heel"])[1] - guide_rest(gs["Heel"])[1]) > 1e-4:
+        limb.set_contact_ground(foot, pos(gs["Heel"])[1])
     limb.refresh_toe_contact(foot)
-    guide_action(foot, "Discard")
+    delete_guides(foot)
 
 
 def diagnostics(det):

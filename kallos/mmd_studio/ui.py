@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import traceback
 
-from ..qt_compat import QtCore as C, QtGui as G, QtWidgets as W, qt_enum
+from ..qt_compat import QtCore as C, QtGui as G, QtWidgets as W, amp, qt_enum
 from maya import cmds
 
 from ..i18n import T
@@ -17,6 +17,31 @@ from ..ui_undo import UndoChunk
 from . import formats, maya_textures, service
 
 _OK_STATES = ('exact', 'recovered', 'embedded')
+
+
+def ue_notes(result):
+    """What the user should know about a UE character: `result` of an import or the info of an inspection."""
+    notes = []
+    if result.get('bare'):
+        names = result['bare']
+        notes.append(T('⚠ No picture for part of the character ({}). Add the folder with these files to Search folders and import again.').format(
+            ', '.join(names[:3])+(' …' if len(names) > 3 else '')))
+    if result.get('borrowed'):
+        folders = sorted({str(Path(p).parent.parent if Path(p).parent.name.lower() == 'textures' else Path(p).parent)
+                          for p in result['borrowed']})
+        notes.append(T('{} textures were not next to the model and were taken from {}').format(len(result['borrowed']), ', '.join(folders)))
+    for name, shown in result.get('hidden', []):
+        notes.append(T('{} is hidden: it replaces {} when the hat is off. Select it and press Shift+H to show it.').format(name, shown)
+                     if 'hair' in name.lower() else T('{} is hidden: it is another version of {}.').format(name, shown))
+    for name in result.get('shadow', []):
+        if name not in result.get('lost', []):
+            notes.append(T('{} is hidden: it is only the shape of a shadow. The game never draws it.').format(name))
+    for name in result.get('lost', []):
+        notes.append(T('⚠ A part of this character is not in the files, probably a hat. {} is only the shape of its shadow, so it is hidden. '
+                       'Export that part from the game too and import it together with these files.').format(name))
+    for name in result.get('alone', []):
+        notes.append(T('⚠ {} is only the shape of a shadow, not a part of the character. Import it together with the body.').format(name))
+    return notes
 
 
 class Inspector(C.QThread):
@@ -42,7 +67,7 @@ def _note(text):
 
 
 def _button(text, slot, primary=False):
-    button = W.QPushButton(text)
+    button = W.QPushButton(amp(text))
     button.setMinimumHeight(BUTTON_HEIGHT)
     if primary:
         button.setObjectName('Primary')
@@ -75,7 +100,7 @@ class MMDStudioPanel(W.QWidget):
         layout = W.QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 6)
         layout.setSpacing(8)
-        layout.addWidget(_note('PMX / PMD / X · VRM 0.x / 1.0 / glTF · FBX / OBJ / USD / ABC / DAE / DXF / MA / MB — ' + T('geometry, rig and texture check')))
+        layout.addWidget(_note('PMX / PMD / X · UEModel · VRM 0.x / 1.0 / glTF · FBX / OBJ / USD / ABC / DAE / DXF / MA / MB — ' + T('geometry, rig and texture check')))
         self.tabs = W.QTabWidget()
         layout.addWidget(self.tabs, 1)
 
@@ -96,7 +121,8 @@ class MMDStudioPanel(W.QWidget):
         row = W.QHBoxLayout()
         row.setSpacing(6)
         self.path = W.QLineEdit(str(self.settings.value('model', '')))
-        self.path.setPlaceholderText(T('Drop a PMX / PMD / VRM / FBX / OBJ / USD / ABC … file on this tab'))
+        self.path.setAcceptDrops(False)
+        self.path.setPlaceholderText(T('Drop a PMX / PMD / VRM / UEModel / FBX / OBJ / USD / ABC … file on this tab'))
         self.path.textChanged.connect(self.format_changed)
         self.browse = _button(T('Browse'), self.choose_model)
         row.addWidget(self.path, 1)
@@ -257,7 +283,11 @@ class MMDStudioPanel(W.QWidget):
         for w in self.mmd_only:
             w.setEnabled(mmd)
         self.scale.setEnabled(not vrm)
-        if vrm:
+        if formats.extension(text.strip()) == '.uemodel':
+            self.joints.setEnabled(True)
+            self.morphs.setEnabled(True)
+            self.format_note.setText(T('UEModel · Select parts together to share joints. Scale 1 = cm. Textures and Materials are detected automatically.') + ' ' + T('Save first. UEModel import cannot be undone.'))
+        elif vrm:
             self.format_note.setText(T('VRM / glTF file: imported with the built-in VRM engine (mesh, skin, '
                                        'blendShapes, expressions, MToon materials, humanoid labels).'))
         elif mmd:
@@ -290,9 +320,15 @@ class MMDStudioPanel(W.QWidget):
         self.progress.setValue(0)
 
     def choose_model(self):
-        path, _ = W.QFileDialog.getOpenFileName(self, T('Choose a model'), self.path.text(), formats.FILE_FILTER)
-        if path:
-            self.path.setText(path)
+        paths, _ = W.QFileDialog.getOpenFileNames(self, T('Choose a model'), self.path.text().split('|')[0], formats.FILE_FILTER)
+        self.choose_paths(paths)
+
+    def choose_paths(self, paths):
+        if paths:
+            if len(paths)>1 and not all(formats.extension(p)=='.uemodel' for p in paths):
+                self.status.setText(T('Multiple selection requires UEModel files.'))
+                return
+            self.path.setText('|'.join(paths))
             self.inspect()
 
     def inspect(self):
@@ -329,6 +365,9 @@ class MMDStudioPanel(W.QWidget):
             self.info.setText(text)
         else:
             self.info.setText(T('{name}\nVertices {vertices:,}  ·  Faces {faces:,}  ·  Materials {materials}\nBones {bones}  ·  Morphs {morphs}').format(**info))
+        if info.get('kind') == 'uemodel':
+            self.info.setText('\n'.join([self.info.text(),'UEModel · '+T('Textures')+' '+str(info['textures'])+' · ⚠ '+str(len(info['warnings']))]
+                                        +ue_notes(info)))
         self.fill_rows([dict(original=d.original, status=d.status, path=d.path, reason=d.reason, candidates=d.candidates)
                         for d in diagnostics])
         self.status.setText(T('Inspection done · check the paths on the Texture check tab.'))
@@ -350,23 +389,27 @@ class MMDStudioPanel(W.QWidget):
                     item.setForeground(warn)
                 self.table.setItem(i, j, item)
 
+    def import_options(self):
+        return dict(
+            scale=self.scale.value(), vrm_scale=self.vrm_scale.value(), split=self.split.isChecked(),
+            joints=self.joints.isChecked(), morphs=self.morphs.isChecked(), material=self.material.currentIndex(),
+            roots=self.roots_list(), cache_dir=self.cache.text() or None, ascii_cache=self.ascii.isChecked(),
+            encoding=self.encoding.currentText(),
+            vrm_options=dict(material_style=self.vrm_look.currentData(), weld=self.vrm_weld.currentData(),
+                             rename_bones=self.vrm_rename.isChecked(), drive_expressions=self.vrm_expr.isChecked(),
+                             import_animation=self.vrm_anim.isChecked()))
+
     def import_model(self):
         if self.busy:
             return
         self.set_busy(True)
         self.status.setText(T('Reading model…'))
         try:
-            result = service.import_any(
-                self.path.text(), scale=self.vrm_scale.value() if formats.is_vrm(self.path.text()) else self.scale.value(),
-                split=self.split.isChecked(),
-                joints=self.joints.isChecked(), morphs=self.morphs.isChecked(),
-                material=self.material.currentIndex(), roots=self.roots_list(),
-                cache_dir=self.cache.text() or None, ascii_cache=self.ascii.isChecked(),
-                legacy_encoding=self.encoding.currentText(), progress=self.update_progress,
-                vrm_options=dict(material_style=self.vrm_look.currentData(), weld=self.vrm_weld.currentData(),
-                                 rename_bones=self.vrm_rename.isChecked(),
-                                 drive_expressions=self.vrm_expr.isChecked(),
-                                 import_animation=self.vrm_anim.isChecked()))
+            use = self.import_options()
+            encoding, vrm_scale = use.pop('encoding'), use.pop('vrm_scale')
+            if formats.is_vrm(self.path.text()):
+                use['scale'] = vrm_scale
+            result = service.import_any(self.path.text(), legacy_encoding=encoding, progress=self.update_progress, **use)
             self.audit()
             self.settings.setValue('model', self.path.text())
             self.settings.setValue('scale', self.scale.value())
@@ -380,6 +423,13 @@ class MMDStudioPanel(W.QWidget):
                     float(result.get('total_seconds', 0.0)), result.get('renamed_bones', 0), len(result.get('warnings', [])))
                 for w in result.get('warnings', []):
                     self.log.appendPlainText('VRM: ' + w)
+            if isinstance(result,dict) and 'meshes' in result and formats.extension(self.path.text())=='.uemodel':
+                msg=T('UEModel · {} meshes · {} joints · {} textures · {} warnings').format(len(result['meshes']),result['bones'],result['textures'],len(result['warnings']))
+                for warning in result['warnings']:
+                    self.log.appendPlainText('UEModel: '+warning)
+                for note in ue_notes(result):
+                    self.log.appendPlainText('UEModel: '+note)
+                    msg += '\n'+note
             self.status.setText(msg)
         except Exception:
             self.failure(traceback.format_exc())
@@ -471,8 +521,7 @@ class MMDStudioPanel(W.QWidget):
         if not self.busy:
             urls = event.mimeData().urls()
             if urls:
-                self.path.setText(urls[0].toLocalFile())
-                self.inspect()
+                self.choose_paths([u.toLocalFile() for u in urls if u.isLocalFile()])
 
     def is_busy(self):
         return self.busy

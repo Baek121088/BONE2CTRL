@@ -21,6 +21,8 @@ import weakref
 
 from maya import cmds
 
+from . import plain_paths
+
 CMD = "kallosUiValue"
 PLUGIN_FILE = "kallos_ui_undo.py"
 _MAX_RECORDS = 4000
@@ -35,13 +37,20 @@ def plugin_path():
 
 
 def ensure_plugin():
-    """Load the undo-command plug-in once. Returns False if it cannot be loaded."""
-    if _STATE["plugin"] is True:
-        return True
+    """Load the undo-command plug-in once. Returns False if it cannot be loaded.
+
+    A refusal (Maya's untrusted plug-in warning > Deny) is remembered for the session:
+    asking again would reopen that dialog at every slider or button.
+    """
+    if _STATE["plugin"] is not None:
+        return _STATE["plugin"]
     try:
         if not cmds.pluginInfo(PLUGIN_FILE, query=True, loaded=True):
-            cmds.loadPlugin(plugin_path(), quiet=True)
+            cmds.loadPlugin(plain_paths.plugin(plugin_path()), quiet=True)
         _STATE["plugin"] = bool(hasattr(cmds, CMD) or cmds.pluginInfo(PLUGIN_FILE, query=True, loaded=True))
+        if not _STATE["plugin"]:
+            cmds.warning("BONE2CTRL: slider undo tracking is off until Maya is restarted "
+                         "(the plug-in was not loaded). Everything else works.")
     except Exception as exc:  # pragma: no cover - only when Maya refuses the plug-in
         cmds.warning("BONE2CTRL: slider undo tracking is off ({})".format(exc))
         _STATE["plugin"] = False

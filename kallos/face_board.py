@@ -593,9 +593,21 @@ def _tag_util(node):
     return node
 
 
-def cleanup_joint_brow_drivers():
-    """Disconnect & delete face-board joint-brow driver nodes and restore joint rest translates."""
+def cleanup_joint_brow_drivers(keep=()):
+    """Disconnect & delete face-board joint-brow driver nodes and restore joint rest translates.
+
+    Drivers of the joints in `keep` (long names, the bones of other characters) stay."""
     nodes = [n for n in nodes_with_attr(_JOINT_BROW_UTIL_TAG) if cmds.objExists(n)]
+    if keep and nodes:
+        tagged, busy = set(nodes), set()
+        todo = [n for n in nodes if set(cmds.ls(cmds.listConnections(
+            n, source=False, destination=True, type="joint") or [], long=True) or []) & set(keep)]
+        while todo:
+            n = todo.pop()
+            if n not in busy:
+                busy.add(n)
+                todo += [x for x in cmds.listConnections(n, source=True, destination=False) or [] if x in tagged]
+        nodes = [n for n in nodes if n not in busy]
     restored_joints = set()
     for node in nodes:
         for dst in cmds.listConnections(node, source=False, destination=True, plugs=True) or []:
@@ -2242,6 +2254,20 @@ def _board_roots():
     return out
 
 
+def _meant_root(roots):
+    """With a board for each character: the board or the character that is selected."""
+    if len(roots) < 2:
+        return roots[0]
+    from . import character, facial_rig
+
+    picked = cmds.ls(selection=True, long=True, objectsOnly=True) or []
+    for r in roots:
+        if any(n == r or n.startswith(r + "|") for n in picked):
+            return r
+    with character.scope(facial_rig.meant_character()):
+        return next((r for r in roots if facial_rig._is_my_root(r)), roots[0])
+
+
 def close_face_board_view():
     if cmds.window(VIEW_WINDOW, exists=True):
         cmds.deleteUI(VIEW_WINDOW)
@@ -2252,7 +2278,7 @@ def open_face_board_view():
     roots = _board_roots()
     if not roots:
         raise RuntimeError("Build the Face Controller first.")
-    root = roots[0]
+    root = _meant_root(roots)
     masters = [c for c in (cmds.listRelatives(root, children=True, type="transform", fullPath=True) or [])
                if "Facial_Master_ctrl" in short_name(c)]
     if not masters:

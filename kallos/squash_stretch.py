@@ -47,6 +47,7 @@ from .math_utils import (
     world_matrix,
     world_pos,
 )
+from .stretch_layer import owns, paused
 
 _AXES = "XYZ"
 
@@ -348,7 +349,25 @@ def _capture_limb_values(p, switch_ctrl):
     return vals
 
 
+def _blend_constraint(joint, fk, ik):
+    """The rotation-only parentConstraint (fk, ik) of a bone, when it remembers the rest offsets."""
+    for con in dict.fromkeys(cmds.listConnections(joint + ".rotateX", source=True, destination=False,
+                                                  type="parentConstraint") or []):
+        targets = cmds.ls(cmds.parentConstraint(con, q=True, targetList=True) or [], long=True)
+        if targets != cmds.ls([fk, ik], long=True) or len(targets) != 2:
+            continue
+        if cmds.listConnections(con + ".constraintTranslate", source=False, destination=True) or any(
+                cmds.listConnections(con + ".constraintTranslate" + a, source=False, destination=True) for a in _AXES):
+            continue
+        # The offsets must place the joint on itself: compare where both chains are now.
+        reach = max(vlen(cmds.getAttr("{}.target[{}].targetOffsetTranslate".format(con, i))[0]) for i in range(2))
+        if reach <= 0.05 * max(vlen(cmds.getAttr(joint + ".translate")[0]), 1e-6):
+            return con
+    return None
+
+
 @undoable
+@paused()
 def add_limb_squash_stretch(
     switch_ctrl,
     auto_stretch_default=1.0,
@@ -511,6 +530,14 @@ def add_limb_squash_stretch(
             if not _plug_free(bj, "translate"):
                 continue
             rest["translate"][bj] = list(cmds.getAttr(bj + ".translate")[0])
+            own = _blend_constraint(bj, fk_jnts[idx_b], ik_jnts[idx_b])
+            if own:
+                # The constraint that turns the bone knows its exact place on both chains (an IK
+                # elbow of a straight arm never sits exactly on the modelled one).
+                for a in _AXES:
+                    cmds.connectAttr("{}.constraintTranslate{}".format(own, a), "{}.translate{}".format(bj, a))
+                rest.setdefault("joined", []).append(bj)
+                continue
             ptc = cmds.pointConstraint(
                 fk_jnts[idx_b], ik_jnts[idx_b], bj, maintainOffset=True,
                 name=unique_name(limb + "_ss_" + short_name(bj) + "_pointCons"),
@@ -594,6 +621,9 @@ def add_limb_squash_stretch(
                 cmds.setAttr(plug, v)
             except Exception:
                 pass
+    from .limb_rig import link_roll_limit_stretch
+
+    link_roll_limit_stretch(ik_ctrl)
     for w in warnings:
         cmds.warning("Squash & Stretch: " + w)
     return {"switch": switch_ctrl, "nodes": len(created), "warnings": warnings,
@@ -601,6 +631,7 @@ def add_limb_squash_stretch(
 
 
 @undoable
+@paused()
 def remove_limb_squash_stretch(switch_ctrl):
     """Delete the limb stretch network and restore rest translates / scales."""
     if not has_limb_squash_stretch(switch_ctrl):
@@ -612,12 +643,21 @@ def remove_limb_squash_stretch(switch_ctrl):
         rest = {}
     if nodes:
         cmds.delete(nodes)
+    for bj in _split(",".join(rest.get("joined") or [])):
+        for a in _AXES:
+            plug = "{}.translate{}".format(bj, a)
+            for src in cmds.listConnections(plug, source=True, destination=False, plugs=True,
+                                            type="parentConstraint") or []:
+                cmds.disconnectAttr(src, plug)
     _restore_rest(rest)
 
     try:
         p = _limb_parts(switch_ctrl)
         for a in _IK_CTRL_ATTRS:
             _delete_attr(p["ik_ctrl"], a)
+        from .limb_rig import link_roll_limit_stretch
+
+        link_roll_limit_stretch(p["ik_ctrl"])
         if p.get("pv_ctrl"):
             for a in _PV_ATTRS:
                 _delete_attr(p["pv_ctrl"], a)
@@ -729,6 +769,7 @@ def _control_for_joint(joint):
 
 
 @undoable
+@paused()
 def add_squash_stretch(nodes=None, axis="auto", volume=1.0, propagate_children=True):
     """Add SquashStretch / VolumeKeep attrs to selected controls (or joints).
 
@@ -760,6 +801,9 @@ def add_squash_stretch(nodes=None, axis="auto", volume=1.0, propagate_children=T
             continue
         if get_str_attr(host, _CTRL_NODES):
             report["skipped"].append((short_name(host), "already has Squash & Stretch"))
+            continue
+        if owns(joint):
+            report["skipped"].append((short_name(host), "this part already stretches (Squash & Stretch page)"))
             continue
         if not _plug_free(joint, "scale"):
             report["skipped"].append(
@@ -820,6 +864,7 @@ def add_squash_stretch(nodes=None, axis="auto", volume=1.0, propagate_children=T
 
 
 @undoable
+@paused()
 def remove_squash_stretch(nodes=None):
     """Remove control Squash & Stretch from selected controls (or their joints)."""
     sel = nodes or cmds.ls(selection=True, long=True, transforms=True) or []

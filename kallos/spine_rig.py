@@ -10,6 +10,7 @@ Detection engine (no fixed names needed)
 
 Rig
   Hips_ctrl (waist; reuses an existing Orient+FK control when there is one)
+  Pelvis_ctrl (turns the buttocks and legs only, the spine stays)
   FK: one control per spine joint (reuses existing Orient+FK controls when all exist)
   IK: spline IK with advanced twist, Chest_IK_ctrl (move + rotate, FollowHips 0..1)
       and Mid_IK_ctrl (move, rides halfway between hips and chest)
@@ -19,6 +20,7 @@ Rig
 import math
 
 from maya import cmds
+import maya.api.OpenMaya as om
 
 from . import limb_rig as lr
 from .math_utils import (
@@ -40,10 +42,16 @@ from .math_utils import (
     world_matrix,
     world_pos,
 )
+from .layers import sort_after
 from .i18n import T
+from . import character
+from .character import bone_name
 from .orient_fk import find_existing_control_for_joint
+from .stretch_layer import paused
 
 SPINE_META = "rtSpineSwitch"
+NO_PELVIS = ("No Pelvis control was made: the legs were not found, or the waist already has a control of its own "
+             "(FK controls). Remove that control and build again.")
 
 _CHEST_NAMAE = ("上半身3", "上半身2", "上半身")
 _CHEST_NAMES = ("upperchest", "chest", "chest_m", "spine3", "spine2", "spine_03", "spine_02",
@@ -61,6 +69,7 @@ _HEAD_SKIP_TOKENS = (
 )
 
 _HIPS_RGB = (1.0, 0.78, 0.15)
+_PELVIS_RGB = (1.0, 0.48, 0.12)
 _FK_RGB = (0.30, 0.80, 1.00)
 _IK_RGB = (1.0, 0.35, 0.55)
 _MID_RGB = (1.0, 0.62, 0.80)
@@ -115,7 +124,7 @@ def _path_joints(ancestor, descendant):
 
 def _find_by_names(namae_list, name_list):
     """First joint matching `.namae` (in list order), then short name (case-insensitive)."""
-    joints = [j for j in (cmds.ls(type="joint", long=True) or []) if not lr._is_rig_internal_joint(j)]
+    joints = [j for j in character.scan_joints() if not lr._is_rig_internal_joint(j)]
     for nm in namae_list:
         for j in joints:
             if cmds.attributeQuery("namae", node=j, exists=True):
@@ -126,12 +135,12 @@ def _find_by_names(namae_list, name_list):
                     pass
     by_low = {}
     for j in joints:
-        by_low.setdefault(short_name(j).split(":")[-1].lower(), []).append(j)
+        by_low.setdefault(bone_name(j).lower(), []).append(j)
     for nm in name_list:
         hits = by_low.get(nm)
         if hits:
             # prefer the joint nearest the character centre line
-            return min(hits, key=lambda j: abs(world_pos(j)[0])), "name"
+            return min(hits, key=lambda j: abs(world_pos(j)[0] - character.center_x())), "name"
     return None, None
 
 
@@ -149,7 +158,7 @@ def _find_neck(chest, arm_starts=()):
         if any(a and (a == k or a.startswith(k + "|")) for a in arm_starts):
             continue
         p = world_pos(k)
-        low = short_name(k).lower()
+        low = bone_name(k).lower()
         nm = ""
         if cmds.attributeQuery("namae", node=k, exists=True):
             try:
@@ -189,12 +198,17 @@ def _find_head(neck=None, chest=None):
             for gch in cmds.listRelatives(ch, children=True, type="joint", fullPath=True) or []:
                 cands.append((2, gch))
         best, best_score = None, -1e9
+        # A UE center marker (Cm_Head) can sit higher than the skull pivot.
+        # Match anatomical names before comparing distances, even after renaming.
+        exact = []
         for depth, k in cands:
             if lr._is_rig_internal_joint(k):
                 continue
-            low = short_name(k).split(":")[-1].lower()
+            low = bone_name(k).lower()
             nm = _joint_namae(k)
             combined = (low + " " + nm).lower()
+            if low.replace("_", "") in ("cmhead", "headcm"):
+                continue
             if any(t in combined for t in _HEAD_END_TOKENS):
                 continue
             if any(t in combined for t in _HEAD_SKIP_TOKENS):
@@ -202,7 +216,8 @@ def _find_head(neck=None, chest=None):
             p = world_pos(k)
             score = 0.0
             if nm in ("頭", "头") or low in ("head", "head_m", "atama", "j_bip_c_head"):
-                score += 120.0
+                exact.append((depth, abs(p[0] - p_a[0]), k))
+                continue
             elif any(t in low or t in nm for t in _HEAD_TOKENS):
                 score += 80.0
             if lr._is_helper_joint(k):
@@ -212,6 +227,8 @@ def _find_head(neck=None, chest=None):
             score -= abs(p[0] - p_a[0]) / unit * 6.0
             if score > best_score:
                 best, best_score = k, score
+        if exact:
+            return min(exact)[2]
         if best and best_score > -10.0:
             return best
 
@@ -234,9 +251,11 @@ def _find_head_end(head):
     for k in cmds.listRelatives(head, children=True, type="joint", fullPath=True) or []:
         if lr._is_rig_internal_joint(k):
             continue
-        low = short_name(k).split(":")[-1].lower()
+        low = bone_name(k).lower()
         nm = _joint_namae(k)
         combined = (low + " " + nm).lower()
+        if low.replace("_", "") in ("cmhead", "headcm"):
+            continue
         if any(t in combined for t in _HEAD_SKIP_TOKENS):
             continue
         p = world_pos(k)
@@ -266,6 +285,7 @@ def _driver_summary(joint):
 # ---------------------------------------------------------------------------
 # Diagnosis
 # ---------------------------------------------------------------------------
+@character.scoped
 def detect_spine():
     """Find waist / spine chain / chest / neck and explain what was found.
 
@@ -322,7 +342,7 @@ def detect_spine():
             waist = parent_of(waist)
         if waist:
             up = parent_of(waist)
-            low = short_name(waist).lower()
+            low = bone_name(waist).lower()
             if _is_joint(up) and any(t in low for t in ("spine", "jouhanshin", "上半身")):
                 waist = up
     waist = _long(waist)
@@ -446,13 +466,20 @@ def _setup_follow_space(prefix, ctrl, space_grp, attr_name, world_ref, parent_re
         long=True,
     )[0]
     cmds.xform(anchor, ws=True, t=world_pos(space_grp))
+    cmds.matchTransform(anchor, space_grp, rotation=True)
     anc_pc = cmds.parentConstraint(parent_ref, anchor, maintainOffset=True)[0]
     cmds.setAttr(anc_pc + ".interpType", 2)
     cmds.parent(anc_pc, cons_grp)
 
     pc = cmds.pointConstraint(anchor, space_grp, maintainOffset=False)[0]
     cmds.parent(pc, cons_grp)
-    oc = cmds.orientConstraint(world_ref, parent_ref, space_grp, maintainOffset=True)[0]
+    # Each target must have the same rest orientation. A single offset on
+    # the blended constraint only compensates for the initial 50/50 mix.
+    world_anchor = cmds.group(empty=True, name=unique_name(prefix + "_worldAnchor"), parent=sys_grp)
+    cmds.matchTransform(world_anchor, space_grp, rotation=True)
+    world_oc = cmds.orientConstraint(world_ref, world_anchor, maintainOffset=True)[0]
+    cmds.parent(world_oc, cons_grp)
+    oc = cmds.orientConstraint(world_anchor, anchor, space_grp, maintainOffset=False)[0]
     cmds.setAttr(oc + ".interpType", 2)
     w = cmds.orientConstraint(oc, q=True, weightAliasList=True)
     rev = cmds.createNode("reverse", name=unique_name(prefix + "_followRev"))
@@ -558,7 +585,11 @@ def _build_neck_head_controls(
 
     head_ctrl = None
     if head:
-        head_rad = max(head_h * 0.48, base_radius * 0.42) * float(ctrl_size)
+        # A named crown is above the pivot, while the jaw sits below it.
+        # Keep the pivot on the joint and pad only the visible curve.
+        tip_name = short_name(head_end).split(":")[-1].lower() if head_end else ""
+        crown = any(t in tip_name for t in _HEAD_END_TOKENS)
+        head_rad = max(head_h * (0.72 if crown else 0.48), base_radius * 0.42) * float(ctrl_size)
         head_space = cmds.ls(
             cmds.group(empty=True, name=unique_name(name + "_Head_space"), parent=nh_grp),
             long=True,
@@ -567,7 +598,7 @@ def _build_neck_head_controls(
         c = make_curve("Cube", normal="Y", radius=head_rad, name=unique_name(name + "_Head_ctrl"))
         # Frame the head neatly while keeping the transform pivot strictly on the Head joint
         _scale_cvs(c, 0.92, 1.0, 0.98)
-        _move_cvs(c, 0.0, head_rad * 0.85, 0.0)
+        _move_cvs(c, 0.0, head_h * 0.53 if crown else head_rad * 0.85, 0.0)
         set_curve_color(c, _HEAD_RGB)
         set_curve_width(c, 2.5)
         _head_off, head_ctrl = _offset_ctrl(c, p_head, head_space)
@@ -652,9 +683,141 @@ def _setup_chest_space(name, chest_ctrl, chest_space, space_a, waist, sys_grp, c
 
 
 # ---------------------------------------------------------------------------
+# Pelvis: the buttocks without the spine
+# ---------------------------------------------------------------------------
+def _find_pelvis(waist, chest):
+    """(bone that carries both legs, thigh bones). The bone is `waist` itself on most skeletons and a
+    bone beside the spine on MMD ones. (None, []) without legs."""
+    legs = []
+    for part in ("Left Leg", "Right Leg"):
+        try:
+            legs.append(_long((lr.detect_mmd_limb(part) or {}).get("start")))
+        except Exception:
+            legs.append(None)
+    pelvis = _lca(*legs) if all(legs) else None
+    if not pelvis or not (pelvis == waist or pelvis.startswith(waist + "|")):
+        return None, []
+    if any(pelvis == j or pelvis.startswith(j + "|") for j in _path_joints(waist, chest)):
+        return None, []
+    return pelvis, legs
+
+
+def _build_pelvis_ctrl(sw, ctrl_size=1.0, disconnect_existing=True):
+    """Pelvis_ctrl of one spine rig: turns the leg-carrying bone and leaves the spine where it is.
+
+    MMD: that bone (\u4e0b\u534a\u8eab) sits beside the spine, so the control simply turns it.
+    Others: the waist carries the spine as well. The control sits between Hips_ctrl and the waist and turns
+    it around the first spine joint; the spine follows a stand-in that only knows Hips_ctrl.
+    Works in any pose. Returns the control, or None when the rig has no place for one."""
+    root, waist, hips = (lr._get_meta_attr(sw, k) for k in ("rtRootGrp", "rtSpineWaist", "rtSpineHips"))
+    spine = _meta_list(sw, "rtSpineJoints")
+    if not hips or not spine or not all(cmds.objExists(n) for n in [root, waist, hips] + spine):
+        return None
+    root, waist, hips = _long(root), _long(waist), _long(hips)
+    pelvis, legs = _find_pelvis(waist, _long(spine[-1]))
+    if not pelvis:
+        return None
+    name = lr._get_meta_attr(sw, "rtLimbName", "Spine")
+    shared = pelvis == waist
+    if shared and not hips.startswith(root + "|"):
+        return None  # somebody else's control holds the waist
+    if not shared:
+        own = find_existing_control_for_joint(pelvis)
+        if own:
+            lr._add_meta_attr(sw, "rtSpinePelvis", own)
+            return own
+    ctrls_grp, sys_grp, cons_grp = (_child_grp(root, k) for k in ("_ctrls_grp", "_SYS_grp", "_constraints_grp"))
+
+    radius = max(dist(world_pos(legs[0]), world_pos(legs[1])) * 1.25, 1e-3) * ctrl_size  # clears the body
+    c = make_curve("Circle", normal="Y", radius=radius, name=unique_name(name + "_Pelvis_ctrl"))
+    set_curve_color(c, _PELVIS_RGB)
+    set_curve_width(c, 2.5)
+    off, ctrl = _offset_ctrl(c, world_pos(spine[0] if shared else pelvis), ctrls_grp, rot_like=hips)
+    # drawn around the hip joints, higher at the sides, so that it is easy to tell from the Hips circle
+    here = om.MMatrix(cmds.xform(ctrl, q=True, ws=True, m=True)).inverse()
+    thighs = [om.MPoint(*world_pos(j)) * here for j in legs]
+    mid = [(thighs[0][i] + thighs[1][i]) * 0.5 for i in range(3)]
+    for shp in cmds.listRelatives(ctrl, shapes=True, fullPath=True):
+        for i in range(cmds.getAttr(shp + ".spans")):
+            cv = "{}.cv[{}]".format(shp, i)
+            x, y, z = cmds.xform(cv, q=True, os=True, t=True)
+            cmds.xform(cv, os=True, t=(x + mid[0], y + mid[1] + abs(x) * 0.35 - radius * 0.15, z * 0.8 + mid[2]))
+
+    def tie(source, target):
+        cmds.parent(cmds.parentConstraint(source, target, maintainOffset=True)[0], cons_grp)
+
+    if shared:
+        stand_in = _new_joint(name + "_Hips_drv", world_pos(waist), sys_grp)
+        cmds.matchTransform(stand_in, waist)
+        tie(hips, stand_in)
+        hands = {}  # hands that follow the hips stay with the upper body
+        for limb in lr.list_fkik_switches():
+            if limb["kind"] == "arm" and _long(lr._get_meta_attr(limb["node"], lr.HIPS_FOLLOW_META)) == waist:
+                hands[lr._ik_grp_constraint(lr._find_ik_ctrls_grp(limb["node"]))] = limb["node"]
+        links = cmds.listConnections(waist, source=False, destination=True, plugs=True, connections=True,
+                                     type="constraint") or []
+        for src, dst in zip(links[::2], links[1::2]):
+            node = _long(dst.split(".")[0])
+            if (node.startswith(root + "|") or node in hands) and ".target[" in dst:
+                cmds.connectAttr(stand_in + "." + src.split(".", 1)[1], dst, force=True)
+        for limb in hands.values():
+            lr._add_meta_attr(limb, lr.HIPS_FOLLOW_META, stand_in)
+        lr._add_meta_attr(sw, "rtSpineHipsBody", stand_in)
+        tie(hips, off)
+        own = cmds.ls(cmds.listConnections(waist, source=True, destination=False, type="parentConstraint") or [],
+                      long=True)
+        cmds.delete([n for n in dict.fromkeys(own) if n.startswith(root + "|")])
+    else:
+        tie(waist, off)
+        if disconnect_existing:
+            lr._disconnect_transform_drivers(pelvis)
+    tie(ctrl, pelvis)
+    lr._lock_hide(ctrl, ("translateX", "translateY", "translateZ", "scaleX", "scaleY", "scaleZ", "visibility"))
+    lr._add_meta_attr(ctrl, "rtFkIkMember", name)
+    lr._add_meta_attr(sw, "rtSpinePelvis", ctrl)
+    return ctrl
+
+
+def hips_for_hands(waist):
+    """What a hand follows as "the hips": the waist without the turns of Pelvis_ctrl."""
+    for sw in list_spine_rigs():
+        body = lr._get_meta_attr(sw["node"], "rtSpineHipsBody")
+        if body and cmds.objExists(body) and _long(lr._get_meta_attr(sw["node"], "rtSpineWaist")) == _long(waist):
+            return _long(body)
+    return waist
+
+
+def has_pelvis_ctrl(sw):
+    ctrl = lr._get_meta_attr(sw, "rtSpinePelvis")
+    return bool(ctrl and cmds.objExists(ctrl))
+
+
+@undoable
+@sort_after
+@paused()
+def add_pelvis_ctrl(sw):
+    """Give a finished spine rig its Pelvis_ctrl; pose and keys stay. True when one was added."""
+    if has_pelvis_ctrl(sw):
+        return False
+    waist = lr._get_meta_attr(sw, "rtSpineWaist")
+    if not waist or not cmds.objExists(waist):
+        raise RuntimeError(T("Spine rig data is incomplete. Please rebuild."))
+    keep = cmds.ls(selection=True, long=True) or []
+    with character.scope_of(waist):
+        upgrade_spine_chest_space(sw)
+        made = _build_pelvis_ctrl(sw)
+    cmds.select([n for n in keep if cmds.objExists(n)], replace=True)
+    if not made:
+        raise RuntimeError(T(NO_PELVIS))
+    return True
+
+
+# ---------------------------------------------------------------------------
 # Build
 # ---------------------------------------------------------------------------
 @undoable
+@sort_after
+@paused()
 def build_spine_rig(
     waist,
     chest,
@@ -665,6 +828,7 @@ def build_spine_rig(
     default_ik=True,
     reuse_existing_fk=True,
     make_hips_ctrl=True,
+    make_pelvis_ctrl=True,
     disconnect_existing=True,
     chest_follow_hips=None,
     build_neck_head=True,
@@ -980,11 +1144,15 @@ def build_spine_rig(
     }
     for k, v in meta.items():
         lr._add_meta_attr(sw, k, v)
+    pelvis_ctrl = None
+    if make_pelvis_ctrl and hips_ctrl:
+        pelvis_ctrl = _build_pelvis_ctrl(sw, ctrl_size, disconnect_existing)
     cmds.select(sw, replace=True)
     return {
         "root_grp": root_grp,
         "switch": sw,
         "spine": spine,
+        "pelvis_ctrl": pelvis_ctrl,
         "hips_ctrl": hips_ctrl,
         "hips_reused": hips_reused,
         "fk_reused": len(reuse_map),
@@ -998,6 +1166,8 @@ def build_spine_rig(
 
 
 @undoable
+@sort_after
+@paused()
 def build_neck_head_rig(
     neck="",
     head="",
@@ -1107,8 +1277,16 @@ def _match(ctrl, target, position=False, rotation=True):
 @undoable
 def snap_spine_fk_to_ik(sw, set_blend=True):
     """FK controls take the current IK pose."""
-    for ctrl, tgt in zip(_meta_list(sw, "rtSpineFkCtrls"), _meta_list(sw, "rtSpineFkSnap")):
+    from . import stretch_layer
+
+    fk = _meta_list(sw, "rtSpineFkCtrls")
+    places = stretch_layer.spine_places(sw)  # Free Stretch: a pulled chest is longer than its bones
+    for ctrl, tgt in zip(fk, _meta_list(sw, "rtSpineFkSnap")):
         _match(ctrl, tgt, rotation=True)
+    for ctrl, (joint, place) in zip(fk, places):
+        gap = [a - b for a, b in zip(place, world_pos(joint))]
+        if max(abs(v) for v in gap) > 1e-5 and not cmds.getAttr(ctrl + ".translate", lock=True):
+            cmds.move(gap[0], gap[1], gap[2], ctrl, relative=True, worldSpace=True)
     if set_blend:
         set_spine_blend(sw, 0.0)
 
@@ -1125,7 +1303,7 @@ def snap_spine_ik_to_fk(sw, set_blend=True):
 
 
 def spine_controls(sw):
-    keys = ("rtSpineHips", "rtSpineChestIk", "rtSpineMidIk", "rtSpineNeckCtrl", "rtSpineHeadCtrl")
+    keys = ("rtSpineHips", "rtSpinePelvis", "rtSpineChestIk", "rtSpineMidIk", "rtSpineNeckCtrl", "rtSpineHeadCtrl")
     out = [lr._get_meta_attr(sw, k) for k in keys] + _meta_list(sw, "rtSpineFkCtrls")
     return [c for c in out if c and cmds.objExists(c)]
 
@@ -1138,6 +1316,7 @@ def _child_grp(root, suffix):
 
 
 @undoable
+@paused()
 def upgrade_spine_chest_space(sw):
     """v3.10.0 rigs: Chest IK did not follow the hips' translation. Rewire in place.
     Returns True when upgraded, False when already current."""

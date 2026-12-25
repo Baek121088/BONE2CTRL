@@ -42,6 +42,9 @@ def import_model(path, scale=1.0, split=False, morphs=True, joints=True, materia
 def inspect_any(path, roots=(), legacy_encoding='cp932'):
     """PMX / PMD / X and VRM / glTF are parsed; every other format gets a pre-import texture scan."""
     from . import formats
+    if formats.extension(path)=='.uemodel':
+        from . import ue_materials
+        return ue_materials.inspect(path, roots)
     if formats.is_vrm(path):
         from . import vrm
         return vrm.inspect_vrm(path)
@@ -51,10 +54,39 @@ def inspect_any(path, roots=(), legacy_encoding='cp932'):
         return info, diagnostics
     return formats.inspect_file(path, roots)
 
-def import_any(path, scale=1.0, split=False, morphs=True, joints=True, material=1,
-               roots=(), cache_dir=None, ascii_cache=True, legacy_encoding='cp932', progress=None,
-               vrm_options=None):
+def import_any(path, *args, **kwargs):
+    """Import and, unless it is switched off, give the new materials the character light."""
+    from maya import cmds
     from . import formats
+    from .. import char_light
+    before = set(char_light.shaders())
+    if formats.is_vrm(path) or formats.extension(path) == '.uemodel':
+        # These imports are not undoable, so what is done to their materials must not stay behind in the undo queue.
+        result = _import_any(path, *args, **kwargs)
+        undo = cmds.undoInfo(q=True, state=True)
+        cmds.undoInfo(stateWithoutFlush=False)
+        try:
+            char_light.after_import(before)
+        finally:
+            cmds.undoInfo(stateWithoutFlush=undo)
+        return result
+    cmds.undoInfo(openChunk=True, chunkName='MMD Studio Import')  # import and light are one Ctrl+Z
+    try:
+        result = _import_any(path, *args, **kwargs)
+        char_light.after_import(before)
+        return result
+    finally:
+        cmds.undoInfo(closeChunk=True)
+
+def _import_any(path, scale=1.0, split=False, morphs=True, joints=True, material=1,
+                roots=(), cache_dir=None, ascii_cache=True, legacy_encoding='cp932', progress=None,
+                vrm_options=None):
+    from . import formats
+    if formats.extension(path)=='.uemodel':
+        if not math.isfinite(scale) or scale <= 0:
+            raise ValueError('Invalid UEModel scale')
+        from . import ue_maya
+        return ue_maya.build(path,scale,roots,joints,morphs,cache_dir,ascii_cache,progress)
     if formats.is_vrm(path):
         if not math.isfinite(scale) or scale <= 0:
             raise ValueError('Scale must be a finite positive number')

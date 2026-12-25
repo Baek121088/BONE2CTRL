@@ -10,6 +10,8 @@ Fully integrated with Orient + FK:
   removes the old standalone FK control & empty groups — ZERO overlapping controls!
 """
 
+import contextlib
+import functools
 import math
 import re
 
@@ -48,7 +50,11 @@ from .math_utils import (
     world_matrix,
     world_pos,
 )
+from .layers import sort_after
+from . import character
+from .character import bone_name
 from .orient_fk import find_existing_control_for_joint
+from .stretch_layer import paused
 
 # Standard English names FIRST (after Step 1 Renamer), then MMD D-bones, then legacy MMD
 MMD_PRESETS = {
@@ -141,17 +147,21 @@ _HELPER_TOKENS = ("helper", "twist", "cancel", "weight", "deform", "sword", "she
 
 
 def _is_rig_internal_joint(j):
-    low = short_name(j).lower()
+    low = short_name(j).lower().rstrip("0123456789")  # a second rig: "..._ik_jnt1"
     return any(low.endswith(sfx) for sfx in _RIG_INTERNAL_SUFFIXES)
 
 
 def _is_helper_joint(j):
-    low = short_name(j).lower()
+    low = bone_name(j).lower()
     return any(tok in low for tok in _HELPER_TOKENS)
 
 
 def _get_skinned_joint_set():
     """Return set of long joint paths that carry actual non-zero skin weights."""
+    return character.skinned_cache(_read_skinned_joint_set)
+
+
+def _read_skinned_joint_set():
     from .bone_renamer import _compute_skinned_weights
 
     weight_sums = _compute_skinned_weights()
@@ -165,7 +175,7 @@ def _get_skinned_joint_set():
 
 def _match_side(j, side):
     """Check if joint belongs to side ('L' or 'R') by name or world X coordinate."""
-    sn = short_name(j)
+    sn = bone_name(j)
     low = sn.lower()
     if side == "L":
         if (
@@ -178,7 +188,7 @@ def _match_side(j, side):
             or "right" in low or "migi" in low
         ):
             return False
-        return world_pos(j)[0] > 0.5
+        return world_pos(j)[0] - character.center_x() > 0.5
     else:
         if (
             low.endswith("_r") or low.startswith("r_") or "_r_" in low
@@ -190,7 +200,7 @@ def _match_side(j, side):
             or "left" in low or "hidari" in low
         ):
             return False
-        return world_pos(j)[0] < -0.5
+        return world_pos(j)[0] - character.center_x() < -0.5
 
 
 def _joint_distance_to_ancestor(child_joint, ancestor_joint):
@@ -254,8 +264,12 @@ def _find_named_chain(name_map, start_name, mid_name, end_name, side, skinned_se
     return best
 
 
-def _best_descendant_step(parent_j, kind, side, skinned_set, want_keywords):
-    """Pick the best next limb joint under `parent_j` using hierarchy + geometry + keywords."""
+def _best_descendant_step(parent_j, kind, side, skinned_set, want_keywords, leads_to=()):
+    """Pick the best next limb joint under `parent_j` using hierarchy + geometry + keywords.
+
+    leads_to: words of the joint that has to follow. Some skeletons (3ds Max Biped in Wuthering Waves) keep a skinned
+    twin of the knee at the same place, without the foot under it.
+    """
     # Direct children first; if a twist bone sits in between (like MMD arm twist), search depth<=3
     p_pos = world_pos(parent_j)
     desc = cmds.listRelatives(parent_j, allDescendents=True, type="joint", fullPath=True) or []
@@ -274,7 +288,7 @@ def _best_descendant_step(parent_j, kind, side, skinned_set, want_keywords):
         step_dist = dist(p_pos, pos) / unit
         if step_dist < 1.0:
             continue
-        low = short_name(d).lower()
+        low = bone_name(d).lower()
         score = 0.0
         if any(k in low for k in want_keywords):
             score += 40.0
@@ -282,6 +296,11 @@ def _best_descendant_step(parent_j, kind, side, skinned_set, want_keywords):
             score -= 60.0
         if d in skinned_set:
             score += 12.0
+        if leads_to and any(
+            x.startswith(d + "|") and not _is_helper_joint(x) and any(k in bone_name(x).lower() for k in leads_to)
+            for x in desc
+        ):
+            score += 40.0
         # Prefer direct child over deeper grandchild (unless twist bone)
         depth_diff = d.count("|") - p_depth
         score -= (depth_diff - 1) * 8.0
@@ -323,7 +342,7 @@ def _best_ball_child(ankle_j, skinned_set):
     best, best_score = "", -1e9
     for k in kids:
         pos = world_pos(k)
-        low = short_name(k).lower()
+        low = bone_name(k).lower()
         score = 0.0
         if any(tok in low for tok in ("toe", "ball", "tsuma", "ashisaki", "foot_end")):
             score += 35.0
@@ -342,6 +361,7 @@ def _best_ball_child(ankle_j, skinned_set):
     return best
 
 
+@character.scoped
 def detect_mmd_limb(preset_name):
     """Universal 3-tier limb auto-detector (works across ANY AI rename, MMD, Mixamo, or custom rig).
 
@@ -357,7 +377,7 @@ def detect_mmd_limb(preset_name):
     side = spec["side"]
 
     all_joints = [
-        j for j in (cmds.ls(type="joint", long=True) or [])
+        j for j in character.scan_joints()
         if not _is_rig_internal_joint(j)
     ]
     if not all_joints:
@@ -366,7 +386,7 @@ def detect_mmd_limb(preset_name):
     by_short = {}
     by_namae = {}
     for j in all_joints:
-        by_short.setdefault(short_name(j), []).append(j)
+        by_short.setdefault(bone_name(j), []).append(j)
         if cmds.attributeQuery("namae", node=j, exists=True):
             try:
                 nm = (cmds.getAttr(j + ".namae") or "").strip()
@@ -423,7 +443,7 @@ def detect_mmd_limb(preset_name):
     for j in all_joints:
         if not _match_side(j, side) or _is_helper_joint(j):
             continue
-        low = short_name(j).lower()
+        low = bone_name(j).lower()
         # Exclude obvious mid/end joints from being picked as Start
         if kind == "leg" and any(bad in low for bad in ("knee", "calf", "foot", "ankle", "toe", "ball", "shin")):
             continue
@@ -448,7 +468,7 @@ def detect_mmd_limb(preset_name):
         for j in all_joints:
             if not _match_side(j, side) or _is_helper_joint(j):
                 continue
-            name=short_name(j).lower()
+            name=bone_name(j).lower()
             if kind=="arm" and any(k in name for k in ("thigh","knee","ankle","foot","toe","scapula","clavicle","upleg")):
                 continue
             if kind=="leg" and any(k in name for k in ("arm","elbow","wrist","hand","finger","shoulder")):
@@ -458,14 +478,15 @@ def detect_mmd_limb(preset_name):
             kids = cmds.listRelatives(j, allDescendents=True, type="joint") or []
             if len(kids) < 2:
                 continue
-            if kind == "leg" and 0.40 <= rel_y <= 0.70 and abs(p[0]) > char_h * 0.006:
+            if kind == "leg" and 0.40 <= rel_y <= 0.70 and abs(p[0] - character.center_x()) > char_h * 0.006:
                 start_candidates.append((20.0 if j in skinned_set else 10.0, j))
-            elif kind == "arm" and 0.68 <= rel_y <= 0.90 and abs(p[0]) > char_h * 0.012:
+            elif kind == "arm" and 0.68 <= rel_y <= 0.90 and abs(p[0] - character.center_x()) > char_h * 0.012:
                 start_candidates.append((20.0 if j in skinned_set else 10.0, j))
 
     start_candidates.sort(key=lambda item: item[0], reverse=True)
     for _sc, s_j in start_candidates:
-        m_j = _best_descendant_step(s_j, kind, side, skinned_set, mid_kws)
+        m_j = _best_descendant_step(s_j, kind, side, skinned_set, mid_kws,
+                                    [k for k in end_kws if k not in mid_kws])
         if not m_j:
             continue
         e_j = _best_descendant_step(m_j, kind, side, skinned_set, end_kws)
@@ -732,8 +753,8 @@ def _apply_adopted_shape(target_ctrl, template_info):
         cmds.delete(tmpl)
 
 
-def _disconnect_transform_drivers(joint):
-    """Safely disconnect existing constraints/expressions/pairBlends driving joint TR."""
+def _disconnect_transform_drivers(joint, only=None):
+    """Disconnect what drives a joint's TR. Keys and the like are kept for when the rig goes away."""
     for attr in (
         "translate", "translateX", "translateY", "translateZ",
         "rotate", "rotateX", "rotateY", "rotateZ",
@@ -744,6 +765,10 @@ def _disconnect_transform_drivers(joint):
         conns = cmds.listConnections(plug, source=True, destination=False, plugs=True) or []
         for src in conns:
             src_node = src.split(".")[0]
+            if only and only not in (cmds.listConnections(plug, source=True, destination=False,
+                                                          skipConversionNodes=True) or []):
+                continue
+            character.save_driver(src, joint, attr)
             try:
                 cmds.disconnectAttr(src, plug)
             except Exception:
@@ -953,7 +978,7 @@ def _upgrade_mmd_mid_helper_expressions(start_j, mid_j, cons_grp):
             cand = cmds.ls(dst_tok, type="joint", long=True) or []
             if not cand:
                 continue
-            hj = cand[0]
+            hj = next((j for j in cand if j.startswith(start_j + "|")), cand[0])
             if hj == mid_j or _is_rig_internal_joint(hj):
                 continue
             # Only upgrade helpers under this limb's start joint (and not under mid_j)
@@ -968,10 +993,10 @@ def _upgrade_mmd_mid_helper_expressions(start_j, mid_j, cons_grp):
         if not expr_helpers:
             continue
 
-        try:
-            cmds.delete(expr)
-        except Exception:
-            continue
+        for plug, dst in zip(*[iter(cmds.listConnections(expr, source=False, destination=True, plugs=True,
+                                                         connections=True, skipConversionNodes=True,
+                                                         type="joint") or [])] * 2):
+            _disconnect_transform_drivers(dst.split(".")[0], only=expr)
 
         for hj, w_mid in expr_helpers:
             for ax in ("rx", "ry", "rz"):
@@ -1351,7 +1376,7 @@ def _detect_foot_contact_points(ankle_j, ball_j, p_ankle, p_ball, p_toe, side_si
                             dx = pt.x - p_ankle[0]
                             dz = pt.z - p_ankle[2]
                             if dx * dx + dz * dz <= max_xz_r * max_xz_r:
-                                target.append((pt.x, pt.y, pt.z))
+                                target.append((pt.x, pt.y, pt.z, wa / (wa + wb)))
             except Exception:
                 continue
 
@@ -1411,35 +1436,119 @@ def _detect_foot_contact_points(ankle_j, ball_j, p_ankle, p_ball, p_toe, side_si
 
 
 # ---------------------------------------------------------------------------
-# Toe ground contact
+# Foot ground contact
 # ---------------------------------------------------------------------------
-# A shoe's front is rounded / upturned, so no single fixed ToeTip pivot keeps it on the floor:
-# the pivot below the foremost vertex leaves the sole floating at every angle except 90 deg.
-# The side view of the foot is measured instead and the ToeTip pivot is moved vertically by
-# exactly the gap for the current angle (lookup curves, no expressions).
-TOE_PROFILE_META = "rtToeProfile"  # "yaw|ground|z,y;...(whole foot)|z,y;...(ahead of ball)"
+# A shoe is rounded, upturned and narrower at the heel, so no fixed pivot keeps it on the
+# floor. The foot's own vertices are measured once instead. How far the sole reaches below a
+# reference point depends only on the direction the foot is tipped to (azimuth and tilt) and on
+# the ball angle. That "reach" is stored in lookup curves (no expressions), and a group below the
+# last pivot moves the foot vertically so the lowest vertex stays on the floor. Every mix of
+# heel, toe, bank and twist goes through the same table, and the pivots themselves never move.
+TOE_PROFILE_META = "rtToeProfile"  # "v4|ground|x,y,z,ankle_weight;..." in the foot control's space
 TOE_CONTACT_META = "rtToeContactNodes"
-TOE_CONTACT_STEP = 2.5
-TOE_CONTACT_MAX = 150.0
-TOE_CONTACT_BALL_BLEND = 10.0  # ball roll (deg) over which the forefoot settles on the floor
+CONTACT_GROUP_META = "rtFootContact"
+ROLL_SOURCES_META = "rtRollSources"  # "ToeTip=plug;..." what drives a pivot without the reach limit
+ROLL_LIMIT_META = "rtRollLimitInfo"  # "hip reference|ankle target|leg length (unscaled)"
+ROLL_LIMIT_NODE_META = "rtRollLimitStretch"
+ROLL_LIMIT_OFF_META = "rtRollLimitOff"  # pivots whose limit was given up for a contact lock
+_PIVOT_AXIS = {"Heel": "X", "ToeTip": "X", "Ball": "X", "BankIn": "Z", "BankOut": "Z"}
+_TILTS = ([i * 0.5 for i in range(10)] + [5.0 + i * 1.25 for i in range(20)] + [30.0 + i * 2.5 for i in range(37)]
+          + [130.0, 145.0, 160.0, 180.0])
+_TILTS_COARSE = [0.0, 0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.5, 15.0, 17.5, 20.0, 22.5, 25.0,
+                 27.5, 30.0, 33.0, 36.0, 40.0, 45.0, 50.0, 55.0, 60.0, 67.5, 75.0, 82.5, 90.0, 105.0, 120.0, 180.0]
+_BALL_ANGLES = [0.0, 0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 7.5, 10.0, 12.5, 15.0, 17.5, 20.0, 25.0, 30.0,
+                35.0, 40.0, 47.5, 55.0, 62.5, 70.0, 80.0, 90.0]
+_SIDE_BALL_STOPS = 6      # ball angles kept for directions to the sides ...
+_REAR_BALL_STOPS = 12     # ... and towards the heel, where the bent ball takes over from the heel
+_DIRECTION_STEP = 2.5     # candidates for the stored directions, in degrees ...
+_DIRECTION_STOPS = 24     # ... of which this many are kept
+_AZIMUTH_WRAP = 47.3      # an azimuth that no plain roll or bank ever reaches
 
 
-def _hull_2d(points):
-    """Convex hull (monotone chain) of (z, y) pairs."""
-    pts = sorted(set((round(z, 4), round(y, 4)) for z, y in points))
-    if len(pts) < 3:
-        return pts
+def _lowest_hull(points):
+    """Points (forward, up, ...) that can touch the floor when tipping forward."""
+    pts = sorted(points, key=lambda q: (q[0], q[1]))
 
-    def half(seq):
-        out = []
-        for p in seq:
-            while len(out) > 1 and ((out[-1][0] - out[-2][0]) * (p[1] - out[-2][1])
-                                    - (out[-1][1] - out[-2][1]) * (p[0] - out[-2][0])) <= 0.0:
-                out.pop()
-            out.append(p)
-        return out[:-1]
+    def chain(ordered):
+        hull = []
+        for p in ordered:
+            while len(hull) > 1 and ((hull[-1][0] - hull[-2][0]) * (p[1] - hull[-2][1])
+                                     - (hull[-1][1] - hull[-2][1]) * (p[0] - hull[-2][0])) <= 0.0:
+                hull.pop()
+            hull.append(p)
+        return hull
 
-    return half(pts) + half(pts[::-1])
+    return chain(pts) + chain(pts[::-1])  # past 90 deg the upper front takes over
+
+
+def _ball_bent(points, ball, deg):
+    """The foot after the ankle rolled `deg` around the ball (linear skinning)."""
+    a = math.radians(deg)
+    s, c = math.sin(a), math.cos(a)
+    out = []
+    for p in points:
+        dy, dz, w = p[1] - ball[1], p[2] - ball[2], p[3]
+        out.append((p[0], p[1] + w * (dy * c - dz * s - dy), p[2] + w * (dz * c + dy * s - dz)))
+    return out
+
+
+def _sole_reach(bent, centre, azimuth, tilts):
+    """How far the foot reaches below `centre` when tipped by each tilt towards `azimuth`."""
+    s, c = math.sin(math.radians(azimuth)), math.cos(math.radians(azimuth))
+    hull = _lowest_hull([((x - centre[0]) * s + (z - centre[2]) * c, y - centre[1]) for x, y, z in bent])
+    angles = [(math.sin(math.radians(t)), math.cos(math.radians(t))) for t in tilts]
+    return [max(r * st - y * ct for r, y in hull) for st, ct in angles]
+
+
+def _pick_stops(xs, rows, start, limit, tolerance, weights=None):
+    """Fewest indices of `xs` whose linear blend reproduces all rows."""
+    stops = sorted(start)
+    while len(stops) < limit:
+        worst, pick = tolerance, None
+        for lo, hi in zip(stops, stops[1:]):
+            for i in range(lo + 1, hi):
+                f = (xs[i] - xs[lo]) / (xs[hi] - xs[lo])
+                err = max(abs(v - (x + (y - x) * f)) for v, x, y in zip(rows[i], rows[lo], rows[hi]))
+                err *= weights[i] if weights else 1.0
+                if err > worst:
+                    worst, pick = err, i
+        if pick is None:
+            break
+        stops = sorted(stops + [pick])
+    return stops
+
+
+def _pick_directions(points, ball, centre, tolerance):
+    """Azimuths (0 = forward, clockwise) at which the reach has to be stored.
+
+    Between two of them the blend is exact as long as the same corner touches the floor."""
+    grid = [i * _DIRECTION_STEP for i in range(int(360 / _DIRECTION_STEP))]
+    count = len(grid)
+    tilts = (3.0, 6.0, 12.0, 20.0, 30.0, 45.0, 65.0)
+    importance = (1.0, 1.0, 1.0, 1.0, 0.5, 0.5, 0.5)
+    bent = [_ball_bent(points, ball, deg) for deg in (0.0, 15.0, 35.0)]
+    rows = []
+    for az in grid:
+        row = []
+        for i, b in enumerate(bent):
+            row += _sole_reach(b, centre, az, tilts)
+        rows.append(row)
+    stops = [grid.index(a) for a in (0.0, 90.0, 180.0, 270.0)]
+    while len(stops) < _DIRECTION_STOPS:
+        worst, pick = tolerance, None
+        for lo, hi in zip(stops, stops[1:] + [stops[0] + count]):
+            whole = math.sin(math.radians((hi - lo) * _DIRECTION_STEP))
+            for i in range(lo + 1, hi):
+                u = math.sin(math.radians((hi - i) * _DIRECTION_STEP)) / whole
+                v = math.sin(math.radians((i - lo) * _DIRECTION_STEP)) / whole
+                err = max(abs(m - (a * u + b * v)) * importance[j % len(tilts)]
+                          for j, (m, a, b) in enumerate(zip(rows[i], rows[lo], rows[hi % count])))
+                if err > worst:
+                    worst, pick = err, i
+        if pick is None:
+            break
+        stops = sorted(stops + [pick])
+    return [grid[i] for i in stops]
 
 
 def _to_local(foot_ctrl, point):
@@ -1448,119 +1557,617 @@ def _to_local(foot_ctrl, point):
 
 
 def _store_toe_profile(foot_ctrl, contact, p_ball):
-    pts = contact.get("foot_pts") or []
-    if not contact.get("from_mesh") or len(pts) < 6:
+    """Keep the few vertices that can ever touch the floor."""
+    if not contact.get("from_mesh") or len(contact.get("foot_pts") or []) < 6:
         return False
+    pts = [_to_local(foot_ctrl, p[:3]) + (p[3],) for p in contact["foot_pts"]]
+    ball = _to_local(foot_ctrl, p_ball)
     fwd = contact["fwd"]
-
-    def side_view(point):
-        q = _to_local(foot_ctrl, point)
-        return (q[0] * fwd[0] + q[2] * fwd[2], q[1])
-
-    # whole foot: at small toe angles the lowest point can still sit behind the ball
-    whole = [side_view(p) for p in pts]
-    ball_z = side_view(p_ball)[0]
-    # ahead of the ball: what stays on the floor while the heel peels up around the ball
-    front = [p for p in whole if p[0] >= ball_z]
-    if len(front) < 3:
-        front = whole
-    ground = _to_local(foot_ctrl, (0.0, contact["ground_y"], 0.0))[1]
-    hulls = [";".join("{:.4f},{:.4f}".format(z, y) for z, y in _hull_2d(part)) for part in (whole, front)]
-    yaw = math.degrees(math.atan2(fwd[0], fwd[2]))
-    _add_meta_attr(foot_ctrl, TOE_PROFILE_META,
-                   "|".join(["{:.5f}".format(yaw), "{:.5f}".format(ground)] + hulls))
+    turn = math.atan2(fwd[0], fwd[2])
+    c, s = math.cos(turn), math.sin(turn)
+    flat = [(p[0] * c - p[2] * s, p[1], p[0] * s + p[2] * c, p[3]) for p in pts]  # z = forward
+    ball = (ball[0] * c - ball[2] * s, ball[1], ball[0] * s + ball[2] * c)
+    keep = set()
+    r = 0.12 * float(contact["foot_len"])  # the ball guide may be moved later
+    coarse, between = (0.0, 8.0, 15.0, 25.0, 35.0, 50.0, 70.0, 90.0), (0.25, 0.5, 1.0, 2.0, 4.0, 11.0, 20.0, 30.0, 42.0, 60.0, 80.0)
+    moved = [(oz, oy, 90, (15.0, 35.0, 70.0)) for oz, oy in ((r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r))]
+    for oz, oy, step, bends in [(0.0, 0.0, 15, coarse), (0.0, 0.0, 45, between)] + moved:
+        for deg in bends:
+            bent = _ball_bent(flat, (ball[0], ball[1] + oy, ball[2] + oz), deg)
+            for az in range(0, 360, step):
+                sa, ca = math.sin(math.radians(az)), math.cos(math.radians(az))
+                keep.update(p[2] for p in _lowest_hull([(x * sa + z * ca, y, i) for i, (x, y, z) in enumerate(bent)]))
+    p = world_pos(foot_ctrl)
+    ground = _to_local(foot_ctrl, (p[0], contact["ground_y"], p[2]))[1]
+    _add_meta_attr(foot_ctrl, TOE_PROFILE_META, "|".join([
+        "v4", "{:.5f}".format(ground), ";".join("{:.4f},{:.4f},{:.4f},{:.3f}".format(*pts[i]) for i in sorted(keep))]))
     return True
 
 
-def _toe_contact_offsets(profile, pivot_z, pivot_y, ground, keep_rest=True):
-    """[(angle, translateY)] that puts the lowest profile point on the ground.
+def set_contact_ground(foot_ctrl, world_y):
+    """Move the stored floor height (a foot guide was placed on another height)."""
+    parts = _get_meta_attr(foot_ctrl, TOE_PROFILE_META).split("|")
+    index = {"v4": 1, "v2": 2}.get(parts[0], 1)
+    if len(parts) > index:
+        p = world_pos(foot_ctrl)
+        parts[index] = "{:.5f}".format(_to_local(foot_ctrl, (p[0], world_y, p[2]))[1])
+        _add_meta_attr(foot_ctrl, TOE_PROFILE_META, "|".join(parts))
 
-    With keep_rest the neutral pose is left exactly as modelled.
-    """
 
-    def lowest(deg):
-        a = math.radians(deg)
-        s, c = math.sin(a), math.cos(a)
-        return pivot_y + min((y - pivot_y) * c + (pivot_z - z) * s for z, y in profile)
+def _read_toe_profile(foot_ctrl, ball, half_width):
+    """(ground, [(x, y, z, ankle weight)]) in the foot control's space, or None.
 
-    rest_gap = lowest(0.0) - ground if keep_rest else 0.0
+    `ball` and `half_width` complete the side-view-only profiles of older v0.0.2 rigs."""
+    parts = _get_meta_attr(foot_ctrl, TOE_PROFILE_META).split("|")
+
+    def points(text):
+        return [tuple(float(v) for v in p.split(",")) for p in text.split(";") if p]
+
+    if parts[0] == "v4" and len(parts) == 3:
+        return float(parts[1]), points(parts[2])
+    if len(parts) != 4:
+        return None
+    if parts[0] == "v2":
+        yaw, ground, side = math.radians(float(parts[1])), float(parts[2]), points(parts[3])
+    else:
+        yaw, ground, side = math.radians(float(parts[0])), float(parts[1]), points(parts[2] + ";" + parts[3])
+    s, c = math.sin(yaw), math.cos(yaw)
+    ball_z, ball_x = ball[0] * s + ball[2] * c, ball[0] * c - ball[2] * s
     out = []
-    for i in range(int(TOE_CONTACT_MAX / TOE_CONTACT_STEP) + 1):
-        deg = i * TOE_CONTACT_STEP
-        out.append((deg, ground - lowest(deg) + rest_gap * max(math.cos(math.radians(deg)), 0.0)))
+    for p in side:
+        weight = p[2] if len(p) > 2 else (0.0 if p[0] >= ball_z else 1.0)
+        for x in (ball_x - half_width, ball_x + half_width):
+            out.append((x * c + p[0] * s, p[1], p[0] * c - x * s, weight))
+    return ground, out
+
+
+def _roll_sources(foot_ctrl, pivs):
+    """{pivot: plug} driving each pivot's rotation, without the reach limit."""
+    stored = dict(p.split("=", 1) for p in _get_meta_attr(foot_ctrl, ROLL_SOURCES_META).split(";") if "=" in p)
+    legacy = _get_meta_attr(foot_ctrl, "rtToeRollSource")
+    if legacy:
+        stored.setdefault("ToeTip", legacy)
+    out = {}
+    for key, piv in pivs.items():
+        src = stored.get(key, "")
+        if not (src and cmds.objExists(src)):
+            found = cmds.listConnections(piv + ".rotate" + _PIVOT_AXIS[key], source=True, destination=False,
+                                         plugs=True, skipConversionNodes=True) or []
+            src = found[0] if found else ""
+        if src:
+            out[key] = src
     return out
 
 
+def rest_matrix(node, ancestor, moving):
+    """Matrix of `node` in the space of `ancestor` with every roll and bank at zero."""
+    m = om.MMatrix()
+    node = cmds.ls(node, long=True)[0]
+    while node and node != ancestor:
+        if node not in moving:
+            m = m * om.MMatrix(cmds.getAttr(node + ".matrix"))
+        node = parent_of(node)
+    return m
+
+
+def contact_group(foot_ctrl, create=False):
+    """The group between BankOut and Ball / ToeWiggle that keeps the sole on the floor."""
+    ctrls = {_get_meta_attr(c, "rtFootPivot"): cmds.ls(c, long=True)[0] for c in foot_pivot_controls(foot_ctrl)}
+    bank = ctrls.get("BankOut")
+    if not bank:
+        return None
+    children = cmds.listRelatives(bank, children=True, type="transform", fullPath=True) or []
+    for n in children:
+        if cmds.attributeQuery(CONTACT_GROUP_META, node=n, exists=True):
+            return n
+    if not create:
+        return None
+    grp = cmds.group(empty=True, name=unique_name(short_name(bank).replace("_BankOut_ctrl", "") + "_contact"), parent=bank)
+    grp = cmds.ls(grp, long=True)[0]
+    _add_meta_attr(grp, CONTACT_GROUP_META, "1")
+    for n in children:
+        cmds.parent(n, grp, relative=True)
+    return grp
+
+
 def refresh_toe_contact(foot_ctrl):
-    """(Re)build the ToeTip ground-contact nodes, e.g. after the pivots were moved.
+    """(Re)build the ground-contact and leg-reach nodes, e.g. after the pivots were moved.
 
     Returns False when the foot has no measured profile (unskinned foot or an older rig).
     """
-    raw = _get_meta_attr(foot_ctrl, TOE_PROFILE_META)
-    ctrls = {_get_meta_attr(c, "rtFootPivot"): c for c in foot_pivot_controls(foot_ctrl)}
-    toe_ctrl, ball_ctrl = ctrls.get("ToeTip"), ctrls.get("Ball")
-    if not raw or not toe_ctrl or not ball_ctrl:
+    foot_ctrl = cmds.ls(foot_ctrl, long=True)[0]
+    ctrls = {_get_meta_attr(c, "rtFootPivot"): cmds.ls(c, long=True)[0] for c in foot_pivot_controls(foot_ctrl)}
+    if any(k not in ctrls for k in _PIVOT_AXIS):
         return False
-    parts = raw.split("|")
-    yaw, ground = math.radians(float(parts[0])), float(parts[1])
-    whole, front = [[tuple(float(v) for v in p.split(",")) for p in hull.split(";")] for hull in parts[2:4]]
+    if not _get_meta_attr(foot_ctrl, TOE_PROFILE_META):
+        return False
+    group = contact_group(foot_ctrl, create=True)
+    ctrls = {_get_meta_attr(c, "rtFootPivot"): cmds.ls(c, long=True)[0] for c in foot_pivot_controls(foot_ctrl)}
+    pivs = {k: parent_of(ctrls[k]) for k in _PIVOT_AXIS}
+    moving = set(ctrls.values()) | {parent_of(c) for c in ctrls.values()} | {group}
+    space = rest_matrix(ctrls["BankOut"], foot_ctrl, moving)
 
-    piv = parent_of(cmds.ls(toe_ctrl, long=True)[0])
-    ball_piv = parent_of(cmds.ls(ball_ctrl, long=True)[0])
+    def in_foot(node):  # position inside the foot: x across, y up, z forward
+        p = om.MPoint(0, 0, 0) * rest_matrix(node, foot_ctrl, moving) * space.inverse()
+        return (p.x, p.y, p.z)
+
+    at = {k: in_foot(ctrls[k]) for k in _PIVOT_AXIS}
+    ball_foot = om.MPoint(0, 0, 0) * rest_matrix(ctrls["Ball"], foot_ctrl, moving)
+    stored = _read_toe_profile(foot_ctrl, (ball_foot.x, ball_foot.y, ball_foot.z),
+                               abs(at["BankOut"][0] - at["BankIn"][0]) * 0.5)
+    raw = _roll_sources(foot_ctrl, pivs)
+    if not stored or "ToeTip" not in raw:
+        return False
+    # Restore the direct connections first: deleting nodes must never take the roll graph along.
+    for key, src in raw.items():
+        dst = pivs[key] + ".rotate" + _PIVOT_AXIS[key]
+        if not cmds.isConnected(src, dst, ignoreUnitConversion=True):
+            cmds.connectAttr(src, dst, force=True)
     old = [n for n in _get_meta_attr(foot_ctrl, TOE_CONTACT_META).split(",") if n and cmds.objExists(n)]
     if old:
         cmds.delete(old)
-    cmds.setAttr(piv + ".translateY", 0.0)
-    q = _to_local(foot_ctrl, world_pos(piv))
-    pivot_z = q[0] * math.sin(yaw) + q[2] * math.cos(yaw)
-
+    for piv in pivs.values():
+        cmds.setAttr(piv + ".translateY", 0.0)  # moved by older v0.0.2 rigs
     if not cmds.attributeQuery("ToeGroundContact", node=foot_ctrl, exists=True):
         cmds.addAttr(foot_ctrl, longName="ToeGroundContact", attributeType="double",
                      defaultValue=1.0, minValue=0.0, maxValue=1.0, keyable=True)
 
-    prefix = short_name(toe_ctrl).replace("_ctrl", "")
-    nodes = []
+    ground, points = stored
+    to_space = space.inverse()
+    points = [tuple(om.MPoint(*p[:3]) * to_space)[:3] + (p[3],) for p in points]
+    floor = (om.MPoint(0.0, ground, 0.0) * to_space).y
+    low = min(p[1] for p in points)
+    centre = tuple((min(p[i] for p in points) + max(p[i] for p in points)) * 0.5 if i != 1 else low for i in range(3))
+    size = max(p[2] for p in points) - min(p[2] for p in points)
+    ball = at["Ball"]
+    # The neutral pose stays as modelled; the foot's own gap to the floor fades out with the roll.
+    gap = low - floor
 
-    def node(kind, label):
-        n = cmds.createNode(kind, name=unique_name(prefix + "_" + label))
-        nodes.append(n)
+    def gap_left(tilt):
+        return gap * max(math.cos(math.radians(min(tilt, 90.0))), 0.0)
+
+    def lowest_shift(key, sign, bends=(0.0,)):
+        """Deepest contact correction while this pivot turns alone."""
+        across, axis = (2, -1.0) if _PIVOT_AXIS[key] == "X" else (0, 1.0)
+        shifts = [0.0]
+        for deg in bends:
+            bent = _ball_bent(points, ball, deg)
+            for tilt in range(0, 95, 5):
+                a = math.radians(tilt * sign)
+                y = min(at[key][1] + (p[1] - at[key][1]) * math.cos(a)
+                        + (p[across] - at[key][across]) * math.sin(a) * axis for p in bent)
+                shifts.append(floor + gap_left(tilt + deg) - y)
+        return min(shifts)
+
+    def shift_when_pitched(sign, pitch):
+        """Deepest correction while banking to one side with the foot already pitched."""
+        a, key = math.radians(pitch), "ToeTip" if pitch > 0 else "Heel"
+        s, c = math.sin(a), math.cos(a)
+        shifts = []
+        for tilt in range(0, 95, 5):
+            t = math.radians(tilt * sign)
+            pivot = at["BankOut" if sign == -outward else "BankIn"]
+            y = min(at[key][1] + (pivot[1] + (p[1] - pivot[1]) * math.cos(t) + (p[0] - pivot[0]) * math.sin(t) - at[key][1]) * c
+                    - (p[2] - at[key][2]) * s for p in points)
+            shifts.append(floor + gap_left(max(tilt, abs(pitch))) - y)
+        return min(shifts + [0.0])
+
+    outward = 1.0 if _foot_shape_info(foot_ctrl, list(ctrls.values()))[3] >= 0 else -1.0
+    net = _FootNet(short_name(ctrls["ToeTip"]).replace("_ToeTip_ctrl", ""))
+    reach = None
+    if _get_meta_attr(foot_ctrl, ROLL_LIMIT_META):
+        reach = _ReachLimit(foot_ctrl, net, lambda n: rest_matrix(n, foot_ctrl, moving), pivs["Ball"])
+    off = _get_meta_attr(foot_ctrl, ROLL_LIMIT_OFF_META).split(",")
+
+    def limit(key, direction, lowest, ball_angle=None):
+        """Limit what drives a pivot to what the leg can reach."""
+        plug = raw.get(key)
+        if plug and reach and reach.ok and key not in off and "1" not in off:
+            space_node = parent_of(pivs["ToeTip" if key == "Ball" else key])
+            plug = reach.limit(key, space_node, pivs[key], direction, plug, ctrls[key] + ".rotate" + _PIVOT_AXIS[key],
+                               lowest, ball_angle)
+            cmds.connectAttr(plug, pivs[key] + ".rotate" + _PIVOT_AXIS[key], force=True)
+        return plug
+
+    ball_plug = limit("Ball", 1.0, lowest_shift("ToeTip", 1.0, (0.0, 35.0, 70.0)))
+    ball_angle = net.total(([ball_plug] if ball_plug else []) + [ctrls["Ball"] + ".rotateX"], "contactBallAngle")
+    heel_plug = limit("Heel", -1.0, lowest_shift("Heel", -1.0))
+    toe_plug = limit("ToeTip", 1.0, lowest_shift("ToeTip", 1.0, (0.0, 15.0, 35.0)), ball_angle)
+    if reach and reach.ok:
+        pitch = net.total([p for p in (heel_plug, toe_plug) if p] + [ctrls["Heel"] + ".rotateX", ctrls["ToeTip"] + ".rotateX"],
+                          "limitPitch")
+        for key, sign in (("BankOut", -outward), ("BankIn", outward)):
+            shifts = [(p, shift_when_pitched(sign, p)) for p in range(-90, 125, 5)]
+            typical = -shift_when_pitched(sign, -20.0)
+            limit(key, sign, [net.curve(pitch, [(p, v * math.cos(math.radians(p)) * -1.0) for p, v in shifts], "limitShiftUp"),
+                              net.curve(pitch, [(p, v * math.sin(math.radians(p))) for p, v in shifts], "limitShiftAlong"),
+                              typical])
+
+    # Direction the foot is tipped to: the control's up axis seen from inside the foot.
+    chain, node = net.node("multMatrix", "contactChain"), ctrls["BankOut"]
+    parts, still = [], om.MMatrix()
+    while node != foot_ctrl:
+        if node in moving:
+            if still != om.MMatrix():
+                parts.append(still)
+                still = om.MMatrix()
+            parts.append(node + ".matrix")
+        else:
+            still = still * om.MMatrix(cmds.getAttr(node + ".matrix"))
+        node = parent_of(node)
+    for i, part in enumerate(parts + [still]):
+        if isinstance(part, om.MMatrix):
+            cmds.setAttr(chain + ".matrixIn[%d]" % i, *list(part), type="matrix")
+        else:
+            cmds.connectAttr(part, chain + ".matrixIn[%d]" % i)
+    height = net.node("pointMatrixMult", "contactCentre")
+    cmds.setAttr(height + ".inPoint", *centre, type="double3")
+    cmds.connectAttr(chain + ".matrixSum", height + ".inMatrix")
+    # The y component of each of the foot's axes; the tiny tilt keeps the azimuth defined at rest.
+    up = {}
+    for axis, vector in (("X", (1.0, 0.0, 0.0)), ("Y", (0.0, 1.0, 0.0)), ("Z", (0.0, -1.0e-7, 1.0))):
+        n = net.node("pointMatrixMult", "contactUp" + axis)
+        cmds.setAttr(n + ".vectorMultiply", True)
+        cmds.setAttr(n + ".inPoint", *vector, type="double3")
+        cmds.connectAttr(chain + ".matrixSum", n + ".inMatrix")
+        up[axis] = n + ".outputY"
+    tilted = net.node("angleBetween", "contactTilt")
+    cmds.setAttr(tilted + ".vector1", 0.0, 1.0, 0.0, type="double3")
+    for axis in "XYZ":
+        cmds.connectAttr(up[axis], tilted + ".vector2" + axis)
+    tilt = tilted + ".angle"
+    wrap = math.radians(_AZIMUTH_WRAP)
+    turn = net.node("angleBetween", "contactAzimuth")
+    cmds.setAttr(turn + ".vector1", 0.0, -math.cos(wrap), -math.sin(wrap), type="double3")
+    cmds.setAttr(turn + ".vector2X", 0.0)
+    cmds.connectAttr(up["Z"], turn + ".vector2Y")
+    cmds.connectAttr(up["X"], turn + ".vector2Z")
+    azimuth = turn + ".eulerX"  # minus _AZIMUTH_WRAP
+
+    tolerance = size * 1.5e-3
+    directions = _pick_directions(points, ball, centre, tolerance)
+    bent = [_ball_bent(points, ball, deg) for deg in _BALL_ANGLES]
+    last, forced = len(_BALL_ANGLES) - 1, _BALL_ANGLES.index(35.0)
+    ahead = [_sole_reach(b, centre, 0.0, _TILTS) for b in bent]
+    ahead_stops = _pick_stops(_BALL_ANGLES, ahead, [0, last], 24, size * 1.0e-4)
+    side = [a for a in directions if a and not 125.0 < a < 235.0]
+    rows = [[v for a in side for v in _sole_reach(b, centre, a, (0.0, 3.0, 8.0, 15.0, 30.0))] for b in bent]
+    side_stops = _pick_stops(_BALL_ANGLES, rows, [0, forced, last], _SIDE_BALL_STOPS, tolerance,
+                             [1.0 if a <= 45.0 else 0.3 for a in _BALL_ANGLES])
+    behind = [_sole_reach(b, centre, 180.0, _TILTS) for b in bent]
+    behind_stops = _pick_stops(_BALL_ANGLES, behind, [0, last], 24, size * 5.0e-4,
+                               [1.0 if a <= 62.5 else 0.3 for a in _BALL_ANGLES])
+    rear = [a for a in directions if a != 180.0 and 125.0 < a < 235.0]
+    rows = [[v for a in rear for v in _sole_reach(b, centre, a, (0.0, 3.0, 8.0, 15.0, 30.0, 45.0))] for b in bent]
+    rear_stops = _pick_stops(_BALL_ANGLES, rows, [0, forced, last], _REAR_BALL_STOPS, tolerance,
+                             [1.0 if a <= 45.0 else 0.3 for a in _BALL_ANGLES]) if rear else [0]
+    ball_weights = {}
+
+    def ball_weight(stops, k):
+        key = (_BALL_ANGLES[stops[k]],) + tuple(_BALL_ANGLES[stops[j]] for j in (k - 1, k + 1) if 0 <= j < len(stops))
+        if key not in ball_weights:
+            tent = [(_BALL_ANGLES[stops[j]], 1.0 if j == k else 0.0) for j in (k - 1, k, k + 1) if 0 <= j < len(stops)]
+            ball_weights[key] = net.curve(ball_angle, tent, "contactBall")
+        return ball_weights[key]
+
+    total = [(height + ".outputY", -1.0), ((om.MPoint(0.0, floor, 0.0) * space).y, 1.0)]
+    for i, az in enumerate(directions):
+        stops = (ahead_stops if az == 0.0 else behind_stops if az == 180.0
+                 else rear_stops if 125.0 < az < 235.0 else side_stops)
+        tilts = _TILTS if az % 90.0 == 0.0 else _TILTS_COARSE
+        items = []
+        for k, q in enumerate(stops):
+            values = ahead[q] if az == 0.0 else behind[q] if az == 180.0 else _sole_reach(bent[q], centre, az, tilts)
+            keys = [(t, v + gap_left(t + _BALL_ANGLES[q])) for t, v in zip(tilts, values)]
+            items.append((net.curve(tilt, keys, "contactReach"), ball_weight(stops, k) if len(stops) > 1 else 1.0))
+        before, after = directions[i - 1] - (360.0 if i == 0 else 0.0), (directions + [360.0])[i + 1]
+        share = []
+        for lo, hi, end in ((before, az, before), (az, after, after)):
+            whole, count = math.sin(math.radians(hi - lo)), int(math.ceil((hi - lo) / 2.5))
+            for j in range(count + 1):
+                x = lo + (hi - lo) * j / float(count)
+                share.append((x, math.sin(math.radians(abs(end - x))) / whole))
+        # the curve's input runs from -180 to 180
+        shifted = {}
+        for x, v in share:
+            for around in (-360.0, 0.0, 360.0):
+                shifted[round(x - _AZIMUTH_WRAP + around, 6)] = v
+        keys = sorted(shifted.items())
+        inside = [(x, v) for x, v in keys if -180.0 < x < 180.0]
+        edge = 0.0
+        for (x0, v0), (x1, v1) in zip(keys, keys[1:]):
+            if x0 <= 180.0 <= x1 and x1 - x0 <= 2.6:
+                edge = v0 + (v1 - v0) * (180.0 - x0) / (x1 - x0)
+        inside = [(-180.0, edge)] + inside + [(180.0, edge)]
+        total.append((items[0][0] if len(items) == 1 else net.blend(items, "contactDirection"),
+                      net.curve(azimuth, inside, "contactShare")))
+    lift = net.math(1, net.blend(total, "contactSum"), foot_ctrl + ".ToeGroundContact", "contactAmount")
+    for axis in "XYZ":  # straight up, seen from below the pivots
+        cmds.connectAttr(net.math(1, lift, up[axis], "contactLift" + axis), group + ".translate" + axis, force=True)
+    _add_meta_attr(foot_ctrl, ROLL_SOURCES_META, ";".join("{}={}".format(k, v) for k, v in sorted(raw.items())))
+    _add_meta_attr(foot_ctrl, TOE_CONTACT_META, ",".join(net.nodes))
+    return True
+
+
+class _FootNet(object):
+    """Creates and remembers the small utility nodes of one foot."""
+
+    def __init__(self, prefix):
+        self.prefix, self.nodes = prefix, []
+
+    def node(self, kind, label):
+        n = cmds.createNode(kind, name=unique_name(self.prefix + "_" + label), skipSelect=True)
+        self.nodes.append(n)
         return n
 
-    def total_roll(pivot, ctrl, label):
-        total = node("plusMinusAverage", label)
-        src = cmds.listConnections(pivot + ".rotateX", source=True, destination=False,
-                                   plugs=True, skipConversionNodes=True)
-        if src:
-            cmds.connectAttr(src[0], total + ".input1D[0]", force=True)
-        cmds.connectAttr(ctrl + ".rotateX", total + ".input1D[1]", force=True)
-        return total + ".output1D"
+    def curve(self, source, keys, label):
+        n = self.node("animCurveUU", label)
+        for x, y in keys:
+            cmds.setKeyframe(n, float=x, value=y, inTangentType="linear", outTangentType="linear")
+        cmds.connectAttr(source, n + ".input", force=True)
+        return n + ".output"
 
-    toe_angle = total_roll(piv, toe_ctrl, "contactToeAngle")
-    ball_angle = total_roll(ball_piv, ball_ctrl, "contactBallAngle")
+    def total(self, items, label):
+        """Sum of plugs and numbers."""
+        n = self.node("plusMinusAverage", label)
+        for i, v in enumerate(items):
+            dst = n + ".input1D[%d]" % i
+            if isinstance(v, (int, float)):
+                cmds.setAttr(dst, v)
+            else:
+                cmds.connectAttr(v, dst, force=True)
+        return n + ".output1D"
 
-    ball_scale = node("multDoubleLinear", "contactBallScale")
-    cmds.connectAttr(ball_angle, ball_scale + ".input1", force=True)
-    cmds.setAttr(ball_scale + ".input2", 1.0 / TOE_CONTACT_BALL_BLEND)
-    ball_weight = node("clamp", "contactBallWeight")
-    cmds.setAttr(ball_weight + ".maxR", 1.0)
-    cmds.connectAttr(ball_scale + ".output", ball_weight + ".inputR", force=True)
+    def blend(self, items, label):
+        """Sum of value * weight; both may be plugs or numbers."""
+        n = self.node("blendWeighted", label)
+        for i, pair in enumerate(items):
+            for dst, v in zip((n + ".input[%d]" % i, n + ".weight[%d]" % i), pair):
+                if isinstance(v, (int, float)):
+                    cmds.setAttr(dst, v)
+                else:
+                    cmds.connectAttr(v, dst, force=True)
+        return n + ".output"
 
-    blend = node("blendTwoAttr", "contactBlend")
-    cmds.connectAttr(ball_weight + ".outputR", blend + ".attributesBlender", force=True)
-    for i, (profile, keep_rest) in enumerate(((whole, True), (front, False))):
-        curve = node("animCurveUU", "contactCurve")
-        for deg, offset in _toe_contact_offsets(profile, pivot_z, q[1], ground, keep_rest):
-            cmds.setKeyframe(curve, float=deg, value=offset,
-                             inTangentType="linear", outTangentType="linear")
-        cmds.connectAttr(toe_angle, curve + ".input", force=True)
-        cmds.connectAttr(curve + ".output", blend + ".input[%d]" % i, force=True)
+    def math(self, op, x, y, label):
+        """op: 1 multiply, 2 divide, 3 power"""
+        n = self.node("multiplyDivide", label)
+        cmds.setAttr(n + ".operation", op)
+        for dst, v in ((n + ".input1X", x), (n + ".input2X", y)):
+            if isinstance(v, (int, float)):
+                cmds.setAttr(dst, v)
+            else:
+                cmds.connectAttr(v, dst, force=True)
+        return n + ".outputX"
 
-    amount = node("multiplyDivide", "contactAmount")
-    cmds.connectAttr(blend + ".output", amount + ".input1X", force=True)
-    cmds.connectAttr(foot_ctrl + ".ToeGroundContact", amount + ".input2X", force=True)
-    cmds.connectAttr(amount + ".outputX", piv + ".translateY", force=True)
-    _add_meta_attr(foot_ctrl, TOE_CONTACT_META, ",".join(nodes))
-    return True
+    def clamp(self, plug, lo, hi, label):
+        n = self.node("clamp", label)
+        cmds.setAttr(n + ".minR", lo)
+        cmds.setAttr(n + ".maxR", hi)
+        cmds.connectAttr(plug, n + ".inputR")
+        return n + ".outputR"
+
+
+def _store_roll_limit(foot_ctrl, ik_ankle, ankle_target):
+    """Remember the leg so a roll can stop where it is fully stretched (see _ReachLimit)."""
+    knee = parent_of(ik_ankle)
+    hip = parent_of(knee) if knee and cmds.nodeType(knee) == "joint" else None
+    if not hip or cmds.nodeType(hip) != "joint" or not parent_of(hip):
+        return
+    # The IK joint itself is moved by the solver; a static transform avoids a cycle.
+    ref = cmds.group(empty=True, name=unique_name(short_name(foot_ctrl) + "_rollLimitHip"))
+    ref = cmds.parent(ref, parent_of(hip))[0]
+    cmds.xform(ref, ws=True, t=world_pos(hip))
+    length = dist(world_pos(hip), world_pos(knee)) + dist(world_pos(knee), world_pos(ik_ankle))
+    length /= max(vlen(world_matrix(ref)[0][:3]), 1.0e-6)  # the rig may be scaled later
+    _add_meta_attr(foot_ctrl, ROLL_LIMIT_META, "{}|{}|{:.6f}".format(short_name(ref), short_name(ankle_target), length))
+
+
+class _ReachLimit(object):
+    """Stops a foot roll where the leg is straight.
+
+    Tipping the foot far over carries the ankle further from the hip than the leg is long.
+    The IK then drags the whole foot off the floor. The ankle moves on a circle around the
+    pivot, so the last reachable angle has a closed form (law of cosines). It follows the hip:
+    lower the pelvis and the full roll is available again. A lifted foot is never limited.
+    """
+
+    def __init__(self, foot_ctrl, net, rest, ball_piv):
+        """`rest(node)` -> its matrix below the foot control with every roll at zero"""
+        self.rest, self.ball = rest, ball_piv
+        ref, target, length = _get_meta_attr(foot_ctrl, ROLL_LIMIT_META).split("|")
+        self.ok = cmds.objExists(ref) and cmds.objExists(target)
+        self.net, self.target = net, target
+        if not self.ok:
+            return
+        self.leg = float(length) * vlen(world_matrix(ref)[0][:3]) * (1.0 - 2.0e-4)
+        if not cmds.attributeQuery("RollReachLimit", node=foot_ctrl, exists=True):
+            cmds.addAttr(foot_ctrl, longName="RollReachLimit", attributeType="double",
+                         defaultValue=1.0, minValue=0.0, maxValue=1.0, keyable=True)
+        world = net.node("pointMatrixMult", "limitHipWorld")
+        cmds.connectAttr(ref + ".worldMatrix[0]", world + ".inMatrix")
+        self.hip = world + ".output"
+        # off for a lifted foot, and with IK auto stretch (the leg reaches by itself)
+        fade = max((om.MPoint(0, 0, 0) * rest(target)).y, 1.0e-3)
+        grounded = net.curve(foot_ctrl + ".translateY", [(0.0, 1.0), (fade, 0.0)], "limitGrounded")
+        stretch = net.node("multDoubleLinear", "limitStretch")
+        cmds.connectAttr(foot_ctrl + ".RollReachLimit", stretch + ".input1")
+        cmds.setAttr(stretch + ".input2", 1.0)
+        _add_meta_attr(foot_ctrl, ROLL_LIMIT_NODE_META, stretch)
+        link_roll_limit_stretch(foot_ctrl, nodes_out=net.node)
+        self.amount = net.math(1, grounded, stretch + ".output", "limitAmount")
+
+    def limit(self, key, space, piv, direction, raw, own_rotation, lowest, ball_angle=None):
+        """-> plug: `raw`, cut so that raw + own_rotation stays reachable in `direction`.
+
+        `lowest`: how far the contact correction moves the foot down. For a pivot whose space is
+        already pitched: [plug up, plug along the axis (both negated), typical distance].
+        `space` is a transform upstream of the pivot whose axes match the pivot's. With
+        `ball_angle` the ankle also orbits the ball before this pivot is applied."""
+        net, name = self.net, "limit" + key
+        inv = om.MMatrix(cmds.getAttr(space + ".worldInverseMatrix[0]"))
+        rest_inv = self.rest(space).inverse()
+
+        def local(n):
+            p = om.MPoint(0, 0, 0) * self.rest(n) * rest_inv
+            return (p.x, p.y, p.z)
+
+        centre, ankle = local(piv), local(self.target)
+        leg = self.leg * (om.MVector(1.0, 0.0, 0.0) * inv).length()
+        hip = net.node("pointMatrixMult", name + "Hip")
+        cmds.connectAttr(self.hip, hip + ".inPoint")
+        cmds.connectAttr(space + ".worldInverseMatrix[0]", hip + ".inMatrix")
+        # Side view of the turn: u = up, v = where a growing angle carries it, w = along the axis
+        if _PIVOT_AXIS[key] == "X":
+            flip, vi, wi = direction, 2, 0
+        else:
+            flip, vi, wi = -direction, 0, 2
+        out = (".outputX", ".outputY", ".outputZ")
+        moved = isinstance(lowest, list)
+        hu = net.total([hip + out[1]] + ([-centre[1], lowest[0]] if moved else [-centre[1] - lowest]), name + "U")
+        hv = net.total([hip + out[vi], -centre[vi]], name + "V")
+        if flip < 0:
+            hv = net.math(1, hv, -1.0, name + "Vflip")
+        hw = net.total([hip + out[wi], -ankle[wi]] + (lowest[1:2] if moved else []), name + "W")
+        hip_sq = net.total([net.math(3, hu, 2.0, name + "UU"), net.math(3, hv, 2.0, name + "VV")], name + "HipSq")
+        hip_len = net.math(3, hip_sq, 0.5, name + "HipLen")
+
+        def polar(point):
+            u, v = point[1] - centre[1], (point[vi] - centre[vi]) * flip
+            return max(math.hypot(u, v), 1.0e-4), math.degrees(math.atan2(v, u))
+
+        radius, angle = polar(ankle)
+        if ball_angle:
+            ball = local(self.ball)
+            rad, ang, last = [], [], None
+            for i in range(37):
+                a = math.radians(i * 2.5)
+                dy, dz = ankle[1] - ball[1], ankle[2] - ball[2]
+                r, v = polar((ankle[0], ball[1] + dy * math.cos(a) - dz * math.sin(a),
+                              ball[2] + dy * math.sin(a) + dz * math.cos(a)))
+                if last is not None:
+                    v += 360.0 * round((last - v) / 360.0)
+                last = v
+                rad.append((i * 2.5, r))
+                ang.append((i * 2.5, -v))
+            ankle_len = net.curve(ball_angle, rad, name + "AnkleLen")
+            ankle_ang = net.curve(ball_angle, ang, name + "AnkleAngle")
+            ankle_sq = net.math(3, ankle_len, 2.0, name + "AnkleSq")
+        else:
+            ankle_len, ankle_ang, ankle_sq = radius, -angle, radius * radius
+        spare = radius / max(lowest[2], 1.0e-3) if moved else 0.0
+        top = net.total([hip_sq, ankle_sq, net.math(3, hw, 2.0, name + "WW"), -leg * leg], name + "Top")
+        bottom = net.math(1, net.math(1, hip_len, ankle_len, name + "LenMul"), 2.0, name + "Bottom")
+        ratio = net.math(2, top, bottom, name + "CosRaw")
+        cosine = net.clamp(ratio, -1.0, 1.0, name + "Cos")
+        sin_sq = net.total([net.math(1, net.math(3, cosine, 2.0, name + "CosSq"), -1.0, name + "CosNeg"), 1.0], name + "SinSq")
+        sine = net.math(3, net.clamp(sin_sq, 0.0, 1.0, name + "SinSafe"), 0.5, name + "Sin")
+        acos = net.node("angleBetween", name + "Acos")
+        cmds.setAttr(acos + ".vector1", 1.0, 0.0, 0.0, type="double3")
+        cmds.setAttr(acos + ".vector2", 1.0, 0.0, 0.0, type="double3")
+        cmds.connectAttr(cosine, acos + ".vector2X")
+        cmds.connectAttr(sine, acos + ".vector2Y")
+        hip_ang = net.node("angleBetween", name + "HipAngle")
+        cmds.setAttr(hip_ang + ".vector1", 0.0, 1.0, 0.0, type="double3")
+        cmds.setAttr(hip_ang + ".vector2", 0.0, 1.0, 0.0, type="double3")
+        cmds.connectAttr(hu, hip_ang + ".vector2Y")
+        cmds.connectAttr(hv, hip_ang + ".vector2Z")
+        last_angle = net.clamp(net.total([hip_ang + ".eulerX", ankle_ang, acos + ".angle"], name + "Angle"),
+                               0.0, 360.0, name + "Safe")
+        if moved:
+            # Banking lowers the foot more the further it tips. Where the deepest correction is out
+            # of reach only a small bank is left, and none where the leg is straight already.
+            room = net.clamp(net.total([1.0 + spare, net.math(1, ratio, -spare, name + "RoomScale")], name + "Room"),
+                             0.0, 1.0, name + "RoomSafe")
+            last_angle = net.math(1, last_angle, room, name + "Reachable")
+        wanted = net.total([raw, own_rotation], name + "Wanted")
+        if direction < 0:
+            wanted = net.math(1, wanted, -1.0, name + "WantedFlip")
+        over = net.total([wanted, net.math(1, last_angle, -1.0, name + "Neg")], name + "Over")
+        cut = net.math(1, net.clamp(over, 0.0, 360.0, name + "Cut"), self.amount, name + "CutAmount")
+        return net.total([raw, net.math(1, cut, -direction, name + "CutSigned")], name + "Result")
+
+
+def link_roll_limit_stretch(foot_ctrl, nodes_out=None):
+    """AutoStretch = 1 lets the leg reach, so it replaces the roll limit. Call after the
+    Squash & Stretch attributes were added or removed. Returns a created node or None."""
+    stretch = _get_meta_attr(foot_ctrl, ROLL_LIMIT_NODE_META)
+    if not stretch or not cmds.objExists(stretch):
+        return None
+    if not cmds.attributeQuery("AutoStretch", node=foot_ctrl, exists=True):
+        for src in cmds.listConnections(stretch + ".input2", s=True, d=False, plugs=True) or []:
+            cmds.disconnectAttr(src, stretch + ".input2")
+            if cmds.objExists(src.split(".")[0]) and cmds.nodeType(src) == "reverse":
+                cmds.delete(src.split(".")[0])
+        cmds.setAttr(stretch + ".input2", 1.0)
+        return None
+    rev = nodes_out("reverse", "limitNoStretch") if nodes_out else cmds.createNode(
+        "reverse", name=unique_name(short_name(foot_ctrl) + "_limitNoStretch"), skipSelect=True)
+    cmds.connectAttr(foot_ctrl + ".AutoStretch", rev + ".inputX", force=True)
+    cmds.connectAttr(rev + ".outputX", stretch + ".input2", force=True)
+    return rev
+
+
+_LOCK_DEPENDS = {"Heel": ("Heel",), "ToeTip": ("Heel", "Ball", "ToeTip"), "Ball": tuple(_PIVOT_AXIS)}
+
+
+def disable_roll_limit(foot_ctrl, lock):
+    """A contact lock derives the control's position from the rolls up to that pivot, and the
+    limit derives those rolls from the position: only one of them can be active.
+    Returns the roll attributes that were changed to keep the pose."""
+    if not _get_meta_attr(foot_ctrl, ROLL_LIMIT_NODE_META):
+        return []
+    off = [k for k in _get_meta_attr(foot_ctrl, ROLL_LIMIT_OFF_META).split(",") if k]
+    ctrls = {_get_meta_attr(c, "rtFootPivot"): cmds.ls(c, long=True)[0] for c in foot_pivot_controls(foot_ctrl)}
+    pivs = {k: parent_of(ctrls[k]) for k in _PIVOT_AXIS if k in ctrls}
+    raw = _roll_sources(foot_ctrl, pivs)
+    held = {}
+    for key in _LOCK_DEPENDS[lock]:
+        if key in off or key not in raw:
+            continue
+        off.append(key)
+        limited = cmds.listConnections(pivs[key] + ".rotate" + _PIVOT_AXIS[key], s=True, d=False, plugs=True,
+                                       skipConversionNodes=True)
+        if limited and limited[0] != raw[key]:
+            held[key] = (cmds.getAttr(limited[0]), limited[0])
+    for key, (_value, plug) in held.items():
+        for other in cmds.listConnections(plug, s=False, d=True, plugs=True, skipConversionNodes=True) or []:
+            cmds.connectAttr(raw[key], other, force=True)
+    _add_meta_attr(foot_ctrl, ROLL_LIMIT_OFF_META, ",".join(off))
+
+    # Keep the pose: what was held back comes off the attribute that asked for it.
+    changed = []
+    for key, (value, _plug) in held.items():
+        cut = cmds.getAttr(raw[key]) - value
+        if abs(cut) < 1.0e-4:
+            continue
+        own = {"Heel": "HeelRoll", "ToeTip": "ToeRoll", "Ball": "BallRoll"}.get(key)
+        if own is None:
+            tries = [("FootBank", math.copysign(cut, cmds.getAttr(foot_ctrl + ".FootBank")))]
+        elif abs(cmds.getAttr(foot_ctrl + "." + own)) >= abs(cut):
+            tries = [(own, cut)]
+        else:
+            tries = [("FootRoll", cut), (own, cut)]
+        others = {k: cmds.getAttr(raw[k]) for k in held if k != key}
+        for attr, amount in tries:
+            plug = foot_ctrl + "." + attr
+            if not cmds.getAttr(plug, settable=True):
+                continue
+            before = cmds.getAttr(plug)
+            cmds.setAttr(plug, before - amount)
+            same = all(abs(cmds.getAttr(raw[k]) - v) < 0.01 for k, v in others.items())
+            if abs(cmds.getAttr(raw[key]) - value) < 0.01 and (same or attr == tries[-1][0]):
+                changed.append(attr)
+                break
+            cmds.setAttr(plug, before)
+    return changed
+
+
+def restore_roll_limit(foot_ctrl):
+    """Bring the reach limit back once no contact lock needs it any more."""
+    if _get_meta_attr(foot_ctrl, ROLL_LIMIT_OFF_META):
+        _add_meta_attr(foot_ctrl, ROLL_LIMIT_OFF_META, "")
+        refresh_toe_contact(foot_ctrl)
 
 
 def _estimate_toe_tip(p_ankle, p_ball, foot_len, ball_joint=""):
@@ -1993,6 +2600,10 @@ def _setup_reverse_foot(
     ctrls = [heel_ctrl, toe_tip_ctrl, bank_in_ctrl, bank_out_ctrl, ball_ctrl, toe_wiggle_ctrl]
     _add_meta_attr(foot_ctrl, FOOT_PIVOT_META, ",".join(ctrls))
     if _store_toe_profile(foot_ctrl, info, info.get("guideBall", p_ball)):
+        targets = [k for k in cmds.listRelatives(ball_ctrl, children=True, type="transform", fullPath=True) or []
+                   if "_ikh_target" in short_name(k)]
+        if targets:
+            _store_roll_limit(foot_ctrl, ik_ankle, targets[0])
         refresh_toe_contact(foot_ctrl)
     return {
         "heel_piv": heel_piv,
@@ -2009,6 +2620,9 @@ def _setup_reverse_foot(
     }
 
 
+@undoable
+@sort_after
+@paused()
 def build_standalone_ball_roll(
     ankle_joint,
     ball_joint="",
@@ -2023,7 +2637,8 @@ def build_standalone_ball_roll(
 
     ankle_long = cmds.ls(ankle_joint, long=True)[0]
     p_ankle = world_pos(ankle_long)
-    side_sign = 1.0 if p_ankle[0] >= 0.0 else -1.0
+    side_sign = character.side_sign(ankle_long)
+    character.fix_meshes(character.bones_of(ankle_long))
     if not prefix:
         prefix = short_name(ankle_long) + "_FootRoll"
 
@@ -2066,7 +2681,7 @@ def build_standalone_ball_roll(
     foot_contact = _detect_foot_contact_points(
         ankle_long, ball_long, p_ankle, p_ball, p_toe_est, side_sign=side_sign
     )
-    from .motion import guide_contact, guides
+    from .motion import delete_guides, guide_contact
     guide_contact(ankle_long,foot_contact)
     p_toe = (
         [foot_contact["p_toe_piv"][0], p_ball[1], foot_contact["p_toe_piv"][2]]
@@ -2108,8 +2723,7 @@ def build_standalone_ball_roll(
         bind_ball=ball_long,
         contact=foot_contact,
     )
-    if guides(ankle_long):
-        cmds.delete(list(guides(ankle_long).values()))
+    delete_guides(ankle_long)
 
     if disconnect_existing:
         _disconnect_transform_drivers(ankle_long)
@@ -2225,6 +2839,7 @@ def _setup_pv_follow(limb_name, kind, pv_ctrl, ik_ctrl, chains_grp, cons_grp, p_
 
 
 @undoable
+@paused()
 def add_pv_follow(switch_ctrl, default=None):
     """Add pole-vector Follow to an existing FK/IK limb rig (no-op if present)."""
     if not switch_ctrl or not cmds.objExists(switch_ctrl + ".rtFkIkSwitch"):
@@ -2253,6 +2868,7 @@ def add_pv_follow(switch_ctrl, default=None):
 
 
 @undoable
+@paused()
 def remove_pv_follow(switch_ctrl):
     pv = _get_meta_attr(switch_ctrl, "rtPvCtrl")
     if not has_pv_follow(switch_ctrl):
@@ -2277,6 +2893,8 @@ def remove_pv_follow(switch_ctrl):
 # Full FK/IK Limb Switch Builder (Seamless Adoption of Orient+FK Controls)
 # ---------------------------------------------------------------------------
 @undoable
+@sort_after
+@paused()
 def build_fkik_limb(
     start_joint,
     mid_joint,
@@ -2338,7 +2956,9 @@ def build_fkik_limb(
     p_start = world_pos(s_j)
     p_mid = world_pos(m_j)
     p_end = world_pos(e_j)
-    side_sign = 1.0 if p_start[0] >= 0.0 else -1.0
+    side_sign = character.side_sign(s_j)
+    if kind == "leg":
+        character.fix_meshes(character.bones_of(e_j))  # the shoe is measured from the mesh
 
     if not limb_name:
         limb_name = short_name(s_j) + "_FKIK"
@@ -2528,9 +3148,8 @@ def build_fkik_limb(
             contact=foot_contact,
         )
         ik_handle = rf["leg_ik_handle"]
-        from .motion import guides
-        if guides(e_j):
-            cmds.delete(list(guides(e_j).values()))
+        from .motion import delete_guides
+        delete_guides(e_j)
     else:
         ik_ctrl = make_curve(
             "Cube",
@@ -2761,6 +3380,7 @@ def _ik_grp_constraint(ik_grp):
 
 
 @undoable
+@paused()
 def add_hips_follow(switch_ctrl, hips_joint=None, default=0.0):
     """Add a keyable FollowHips attribute (0..1) to one hand / foot IK control.
 
@@ -2777,6 +3397,9 @@ def add_hips_follow(switch_ctrl, hips_joint=None, default=0.0):
         raise RuntimeError("Hips joint not found.")
     if _get_meta_attr(switch_ctrl, HIPS_FOLLOW_META):
         return None
+    if _get_meta_attr(switch_ctrl, "rtKind") == "arm":
+        from . import spine_rig
+        hips = spine_rig.hips_for_hands(hips)
     hips = cmds.ls(hips, long=True)[0]
     prefix = _get_meta_attr(switch_ctrl, "rtLimbName", short_name(switch_ctrl))
 
@@ -2808,6 +3431,15 @@ def add_hips_follow(switch_ctrl, hips_joint=None, default=0.0):
     _add_meta_attr(switch_ctrl, HIPS_FOLLOW_META, hips)
     _add_meta_attr(switch_ctrl, HIPS_FOLLOW_META + "Nodes", ",".join(created))
     return ik_ctrl
+
+
+def _hips_follow_base(switch_ctrl, ik_grp):
+    """What the IK controls follow at FollowHips 0, or None when they are fixed in the world."""
+    cons = _ik_grp_constraint(ik_grp)
+    targets = cmds.parentConstraint(cons, q=True, targetList=True) if cons else None
+    base = cmds.ls(targets[0], long=True)[0] if targets else None
+    still = cmds.ls([n for n in _get_meta_attr(switch_ctrl, HIPS_FOLLOW_META + "Nodes").split(",") if n], long=True)
+    return None if base in still else base
 
 
 def _detach_hips_follow(switch_ctrl):
@@ -2852,13 +3484,62 @@ def add_hips_follow_all(arms=False, legs=False):
     return done, skipped
 
 
+@contextlib.contextmanager
+def _controls_at_rest(held):
+    """Move the controls to 0 for the block, then put the values back and `held` controls where they were.
+
+    A space measured in a pose would keep that pose as its zero: zeroing the controls later would not
+    bring the rest pose back. Animated controls cannot be moved, so there the pose is measured as it is.
+    """
+    from . import organizer
+
+    values, keyed = {}, False
+    for ctrl in organizer.list_all_controllers():
+        for attr in ("tx", "ty", "tz", "rx", "ry", "rz"):
+            plug = "{}.{}".format(ctrl, attr)
+            if cmds.listConnections(plug, source=True, destination=False, type="animCurve"):
+                keyed = True
+            elif cmds.getAttr(plug, settable=True) and abs(cmds.getAttr(plug)) > 1e-9:
+                values[plug] = cmds.getAttr(plug)
+    if keyed or not values:
+        yield
+        return
+    where = [(c, cmds.xform(c, q=True, ws=True, t=True), cmds.xform(c, q=True, ws=True, ro=True),
+              [(h, om.MMatrix(cmds.getAttr(h + ".worldMatrix[0]"))) for h in cmds.listRelatives(
+                  c, allDescendents=True, type="transform", fullPath=True) or [] if "_ikh_target" in short_name(h)]) for c in held]
+    for plug in values:
+        cmds.setAttr(plug, 0.0)
+    try:
+        yield
+    finally:
+        for plug, value in values.items():
+            cmds.setAttr(plug, value)
+        for ctrl, pos, rot, goal in where:
+            cmds.xform(ctrl, ws=True, t=pos)
+            if not all(cmds.getAttr("{}.{}".format(ctrl, a), settable=True) for a in ("rx", "ry", "rz")):
+                continue
+            cmds.xform(ctrl, ws=True, ro=rot)
+            # FootRoll turns the foot about the floor of the space, and that floor may be tilted now.
+            for ankle, want in goal:
+                for _ in range(12):
+                    now = om.MMatrix(cmds.getAttr(ankle + ".worldMatrix[0]"))
+                    if now.isEquivalent(want, 1e-5):
+                        break
+                    put = om.MMatrix(cmds.getAttr(ctrl + ".worldMatrix[0]")) * now.inverse() * want
+                    turn = om.MTransformationMatrix(put).rotation(asQuaternion=True).asEulerRotation()
+                    turn.reorderIt(cmds.getAttr(ctrl + ".rotateOrder"))
+                    cmds.xform(ctrl, ws=True, t=[put[12], put[13], put[14]])
+                    cmds.xform(ctrl, ws=True, ro=[math.degrees(v) for v in turn])
+
+
 @undoable
+@paused()
 def repair_ik_root_follow(switch_ctrl=None, space="root", replace_existing=False):
     """Set (or repair) which space the IK controls of existing FK/IK rigs follow.
 
     Adds a maintain-offset parentConstraint from the space target (see
-    `resolve_ik_space_target`) to the rig's *_IK_ctrls_grp. The current control
-    placement is preserved and the bind skeleton is not touched.
+    `resolve_ik_space_target`) to the rig's *_IK_ctrls_grp. The current pose is
+    kept, zeroed controls still give the rest pose, and the bind skeleton is not touched.
     With `replace_existing=True` an existing follow constraint is swapped for the
     requested space (e.g. move v3.5 rigs from Hips-follow to Root-follow).
     """
@@ -2871,59 +3552,80 @@ def repair_ik_root_follow(switch_ctrl=None, space="root", replace_existing=False
         ]
 
     report = {"repaired": [], "already_ok": [], "skipped": [], "errors": []}
-    for sw in switches:
-        hips = ""
-        try:
-            bind_joints = [
-                j for j in _get_meta_attr(sw, "rtBindJoints").split(",")
-                if j and cmds.objExists(j)
-            ]
-            if not bind_joints:
-                report["skipped"].append((short_name(sw), "Missing rig metadata"))
-                continue
-            ik_grp = _find_ik_ctrls_grp(sw)
-            if not ik_grp:
-                report["skipped"].append((short_name(sw), "Could not identify unique IK controls group"))
-                continue
+    held = [n for sw in switches for n in (_get_meta_attr(sw, "rtIkCtrl"), _get_meta_attr(sw, "rtPvCtrl"))
+            if n and cmds.objExists(n)]
+    with _controls_at_rest(held):
+        for sw in switches:
+            hips, place = "", None
+            try:
+                bind_joints = [
+                    j for j in _get_meta_attr(sw, "rtBindJoints").split(",")
+                    if j and cmds.objExists(j)
+                ]
+                if not bind_joints:
+                    report["skipped"].append((short_name(sw), "Missing rig metadata"))
+                    continue
+                ik_grp = _find_ik_ctrls_grp(sw)
+                if not ik_grp:
+                    report["skipped"].append((short_name(sw), "Could not identify unique IK controls group"))
+                    continue
 
-            target = resolve_ik_space_target(bind_joints[0], space)
-            hips = _detach_hips_follow(sw)  # put back below, on top of the new space
-            constraints = list(dict.fromkeys(cmds.listConnections(
-                ik_grp, source=True, destination=False, type="parentConstraint"
-            ) or []))
+                target = resolve_ik_space_target(bind_joints[0], space)
+                if space == "parent":
+                    from .arm_follow import make_way
+                    if not make_way(sw):  # the hand steers the shoulder, so it cannot hang on it
+                        report["skipped"].append((short_name(sw), "AutoShoulder is in use on this arm"))
+                        continue
+                if _get_meta_attr(sw, HIPS_FOLLOW_META):
+                    if _hips_follow_base(sw, ik_grp) == (cmds.ls(target, long=True)[0] if target else None):
+                        report["already_ok"].append(short_name(sw))
+                        _add_meta_attr(sw, "rtIkSpace", space)
+                        continue
+                    # FollowHips may hold the controls somewhere else than the old space alone would.
+                    place = cmds.xform(ik_grp, query=True, worldSpace=True, matrix=True)
+                hips = _detach_hips_follow(sw)  # put back below, on top of the new space
+                if not hips and cmds.objExists(_get_meta_attr(sw, "rtIkCtrl") + ".FollowHips"):
+                    hips = _get_meta_attr(sw, HIPS_FOLLOW_META + "Paused")  # the last space was the hips themselves
+                constraints = list(dict.fromkeys(cmds.listConnections(
+                    ik_grp, source=True, destination=False, type="parentConstraint"
+                ) or []))
 
-            already = False
-            for c in constraints:
-                try:
-                    targets = cmds.parentConstraint(c, query=True, targetList=True) or []
-                except Exception:
-                    targets = []
-                if target and short_name(target) in [short_name(t) for t in targets]:
-                    already = True
-                    break
-            if already or (target is None and not constraints):
-                report["already_ok"].append(short_name(sw))
-                _add_meta_attr(sw, "rtIkSpace", space)
-                continue
-            if constraints and not replace_existing:
-                report["skipped"].append(
-                    (short_name(sw), "IK group already follows another space (use replace)")
-                )
-                continue
+                already = False
+                for c in constraints:
+                    try:
+                        targets = cmds.parentConstraint(c, query=True, targetList=True) or []
+                    except Exception:
+                        targets = []
+                    if target and short_name(target) in [short_name(t) for t in targets]:
+                        already = True
+                        break
+                if already or (target is None and not constraints):
+                    report["already_ok"].append(short_name(sw))
+                    _add_meta_attr(sw, "rtIkSpace", space)
+                    continue
+                if constraints and not replace_existing:
+                    report["skipped"].append(
+                        (short_name(sw), "IK group already follows another space (use replace)")
+                    )
+                    continue
 
-            for c in constraints:
-                if cmds.objExists(c):
-                    cmds.delete(c)
-            if target:
-                cmds.parentConstraint(target, ik_grp, maintainOffset=True)
-            _add_meta_attr(sw, "rtIKRootFollow", "1" if target else "0")
-            _add_meta_attr(sw, "rtIkSpace", space if target else "world")
-            report["repaired"].append(short_name(sw))
-        except Exception as exc:
-            report["errors"].append((short_name(sw), str(exc)))
-        finally:
-            if hips:
-                add_hips_follow(sw, hips)
+                for c in constraints:
+                    if cmds.objExists(c):
+                        cmds.delete(c)
+                if place:
+                    cmds.xform(ik_grp, worldSpace=True, matrix=place)
+                if target:
+                    cmds.parentConstraint(target, ik_grp, maintainOffset=True)
+                _add_meta_attr(sw, "rtIKRootFollow", "1" if target else "0")
+                _add_meta_attr(sw, "rtIkSpace", space if target else "world")
+                report["repaired"].append(short_name(sw))
+            except Exception as exc:
+                report["errors"].append((short_name(sw), str(exc)))
+            finally:
+                if hips and cmds.objExists(hips):
+                    # None: the new space is the hips, so there is nothing to blend until it changes again.
+                    followed = add_hips_follow(sw, hips)
+                    _add_meta_attr(sw, HIPS_FOLLOW_META + "Paused", "" if followed else hips)
     return report
 
 
@@ -2960,6 +3662,18 @@ def set_fkik_blend(switch_ctrl, value):
     if not cmds.objExists(switch_ctrl + ".FK_IK_Blend"):
         raise RuntimeError("Switch controller does not exist.")
     cmds.setAttr(switch_ctrl + ".FK_IK_Blend", max(0.0, min(1.0, float(value))))
+
+
+def _shoulder_held(snap):
+    """An automatic shoulder must not move while the arm is matched."""
+    @functools.wraps(snap)
+    def run(switch_ctrl, *args, **kwargs):
+        from .arm_follow import shoulder_held
+        if not cmds.objExists(switch_ctrl):
+            return snap(switch_ctrl, *args, **kwargs)
+        with shoulder_held(switch_ctrl):
+            return snap(switch_ctrl, *args, **kwargs)
+    return run
 
 
 def _set_ctrl_world_rotation(ctrl, rot_rows):
@@ -3026,6 +3740,7 @@ def _reach_fk_end_to_ik(fk_ctrls, fk_joints, ik_joints):
 
 
 @undoable
+@_shoulder_held
 def snap_fk_to_ik(switch_ctrl, set_blend_to_fk=True):
     if not cmds.objExists(switch_ctrl):
         raise RuntimeError("Switch controller not found.")
@@ -3065,6 +3780,7 @@ def snap_fk_to_ik(switch_ctrl, set_blend_to_fk=True):
 
 
 @undoable
+@_shoulder_held
 def snap_ik_to_fk(switch_ctrl, set_blend_to_ik=True):
     if not cmds.objExists(switch_ctrl):
         raise RuntimeError("Switch controller not found.")
@@ -3104,9 +3820,17 @@ def snap_ik_to_fk(switch_ctrl, set_blend_to_ik=True):
             except Exception:
                 pass
             # Position: the pivot sits on the ground, so translate by the ankle error.
-            # Two passes absorb the small re-solve of the IK chain.
-            for _ in range(2):
+            # Measure the IK target first: on a heel raised high the leg is stretched straight
+            # for a moment, and the solved ankle would hide most of the distance.
+            handle = _get_meta_attr(switch_ctrl, "rtIkHandle")
+            if handle and cmds.objExists(handle):
+                delta = sub(world_pos(fk_joints[2]), world_pos(handle))
+                cmds.xform(ik_ctrl, ws=True, t=add(world_pos(ik_ctrl), delta))
+            # A few passes absorb the small re-solve of the IK chain (soft IK, stretch).
+            for _ in range(8):
                 delta = sub(world_pos(fk_joints[2]), world_pos(ik_joints[2]))
+                if vlen(delta) < 1e-5:
+                    break
                 cmds.xform(ik_ctrl, ws=True, t=add(world_pos(ik_ctrl), delta))
         else:
             cmds.matchTransform(ik_ctrl, fk_joints[2], position=True, rotation=False)

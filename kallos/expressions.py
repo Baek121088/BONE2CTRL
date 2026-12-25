@@ -516,7 +516,7 @@ def drivers(bs):
         for t in face.get_blendshape_targets(src):
             if t not in result:
                 result[t] = face._resolve_writable_driver(src, t)
-    masters = c.ls("*.rtRoles", o=True, l=True) or []
+    masters = face.board_masters(bs)
     if len(masters) == 1:
         for k in ("BothBlink", "JawInput"):
             if c.objExists(masters[0] + "." + k):
@@ -588,7 +588,7 @@ def library(hand=False, node=None):
     base = HAND if hand else {}
     if not hand and node:
         rows = list(mapping(node))
-        masters = c.ls("*.rtRoles", o=True, l=True) or []
+        masters = face.board_masters(node)
         if len(masters) == 1:
             try:
                 m_roles = json.loads(meta(masters[0], "rtRoles", "{}") or "{}")

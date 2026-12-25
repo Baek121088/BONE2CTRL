@@ -48,6 +48,7 @@ QPushButton#Primary { background-color: #5285a6; color: #ffffff; font-weight: bo
 QPushButton#Primary:hover { background-color: #5d93b6; }
 QPushButton#Primary:pressed { background-color: #44718f; }
 QPushButton#Danger { color: #f08c8c; }
+QPushButton#Primary:disabled, QPushButton#Danger:disabled { background-color: #4e4e4e; color: #858585; }
 QLabel#BetaBadge { background-color: #5285a6; color: #ffffff; font-weight: bold; border-radius: 3px; padding: 1px 7px; }
 QLabel#ExperimentalTag { background-color: #7a5a1c; color: #ffd479; font-weight: bold; border-radius: 3px; padding: 1px 7px; }
 QPushButton[accent="true"] { background-color: #5285a6; color: #ffffff; font-weight: bold; }
@@ -101,6 +102,7 @@ QPushButton#Primary:hover { background-color: %(accent_hi)s; }
 QPushButton#Primary:pressed { background-color: %(accent_lo)s; }
 QPushButton#Danger { color: %(danger)s; }
 QPushButton#Danger:hover { background-color: #6a4b4b; }
+QPushButton#Primary:disabled, QPushButton#Danger:disabled { background-color: #4e4e4e; color: %(text_off)s; border-color: #3a3a3a; }
 
 /* Spinner / edit fields */
 QLineEdit, QPlainTextEdit, QTextEdit, QAbstractSpinBox, QComboBox {
@@ -123,6 +125,7 @@ QAbstractSpinBox::down-button { subcontrol-position: bottom right; }
 QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover { background-color: %(accent)s; }
 QAbstractSpinBox::up-arrow { image: url(%(icon_up)s); width: 7px; height: 5px; }
 QAbstractSpinBox::down-arrow { image: url(%(icon_down)s); width: 7px; height: 5px; }
+QComboBox[ask="true"] { border: 1px solid #e0a040; color: #ffc870; }
 QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: top right; width: 16px; background-color: #505050; border-left: 1px solid %(line)s; }
 QComboBox::down-arrow { image: url(%(icon_down)s); width: 8px; height: 5px; }
 QComboBox QAbstractItemView { background-color: #363636; border: 1px solid %(line)s; selection-background-color: %(accent)s; selection-color: #ffffff; outline: 0; }

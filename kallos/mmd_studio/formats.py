@@ -33,9 +33,10 @@ KNOWN = {
 }
 
 FILE_FILTER = ';;'.join([
-    'All supported (*.pmx *.pmd *.x *.vrm *.vrma *.glb *.gltf *.fbx *.obj *.usd *.usda *.usdc *.usdz *.abc *.dae *.dxf *.ma *.mb)',
+    'All supported (*.uemodel *.pmx *.pmd *.x *.vrm *.vrma *.glb *.gltf *.fbx *.obj *.usd *.usda *.usdc *.usdz *.abc *.dae *.dxf *.ma *.mb)',
     'MMD (*.pmx *.pmd *.x)',
     'VRM / glTF (*.vrm *.vrma *.glb *.gltf)',
+    'Unreal UEModel (*.uemodel)',
     'FBX (*.fbx)',
     'OBJ (*.obj)',
     'USD (*.usd *.usda *.usdc *.usdz)',

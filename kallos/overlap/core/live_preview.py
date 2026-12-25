@@ -85,6 +85,10 @@ def ensure_solver_plugin_loaded() -> bool:
     candidate = os.path.normpath(os.path.join(this_dir, "..", "plug-ins", PLUGIN_FILENAME))
     if not os.path.isfile(candidate):
         candidate = os.path.normpath(os.path.join(this_dir, "..", "..", "..", "plug-ins", PLUGIN_FILENAME))
+    if os.path.isfile(candidate):
+        from ... import plain_paths
+
+        candidate = plain_paths.plugin(candidate)
 
     if cmds.pluginInfo(PLUGIN_FILENAME, query=True, loaded=True):
         # Attempt clean hot-upgrade ONLY when safe (never force-unload, which poisons Maya's node type!)

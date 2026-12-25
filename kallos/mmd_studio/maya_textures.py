@@ -115,4 +115,7 @@ def audit(repair=False, roots=(), cache_dir=None, ascii_cache=True, nodes=None):
             issues.append('image_decode_failed')
         rows.append(dict(node=node, original=original, status=result.status, path=current,
                          reason=result.reason, issues=issues))
+    if repair:
+        from .. import char_light
+        char_light.refresh()
     return rows
