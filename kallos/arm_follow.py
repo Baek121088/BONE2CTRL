@@ -21,7 +21,7 @@ from maya import cmds
 from . import character
 from .character import bone_name
 from .i18n import T
-from .math_utils import get_str_attr, parent_of, short_name, undoable, unique_name, world_matrix, rot3
+from .math_utils import get_str_attr, parent_of, resolve_path, short_name, undoable, unique_name, world_matrix, rot3
 from .stretch_layer import paused, _Rest
 
 GLOBAL, AUTO = "Global", "AutoShoulder"
@@ -128,7 +128,7 @@ def _main_of(switch, bone):
 
     pose = _RestPose(bone)
     for rig in character.rigs_of(pose.line):
-        main = _long(get_str_attr(rig, "rtQuickRigMain", ""))
+        main = _long(resolve_path(get_str_attr(rig, "rtQuickRigMain", "")))
         if main and main != rig:
             return main, _m(main + ".parentMatrix[0]")
     if pose.top != _long(limb_rig.find_hips_joint() or ""):

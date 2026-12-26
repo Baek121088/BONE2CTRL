@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import asdict, dataclass, field
 from typing import Dict, List, Optional, Tuple
 
@@ -66,6 +67,7 @@ class OverlapSettings:
     loop_enabled: bool = False
     loop_preroll_passes: int = 2
     loop_blend_frames: int = 4
+    lead_in: bool = True               # Play the motion before the range first, so it does not start from rest
 
     # Baking
     bake_target: str = BakeTarget.NEW_LAYER_OVERRIDE.value
@@ -258,6 +260,39 @@ BUILTIN_PRESETS: Dict[str, Dict] = {
         ramp_points=[[0.0, 0.12], [0.4, 0.42], [0.75, 0.82], [1.0, 1.0]],
     ).to_dict(),
 }
+
+
+# What a preset changes in the window. Bake target, colliders, wind arrow, floor, axes ... stay as they are.
+PRESET_FIELDS = (
+    "solver_mode", "amplitude", "softness", "stiffness", "damping", "inertia", "twist_scale", "stretch",
+    "cone_limit_deg", "teleport_guard", "overlap_rotation", "overlap_translation", "ramp_points",
+    "gravity", "wind_strength", "wind_frequency", "wind_turbulence",
+)
+
+_PRESET_NAMES_CJK = {
+    "Hair — Long Silky": ("長いストレートヘア", "柔顺长直发"),
+    "Hair — Short Snappy": ("短く弾むヘア", "利落短发"),
+    "Tail — Heavy Feline": ("重い尻尾", "厚重的尾巴"),
+    "Tail — Light Fluffy": ("軽くて弾む尻尾", "轻盈有弹性的尾巴"),
+    "Cape / Cloak": ("マント · 布", "披风 · 布料"),
+    "Ears — Floppy": ("垂れ耳", "垂耳"),
+    "Antenna / Springy Prop": ("アンテナ · 弾む小物", "天线 · 弹性道具"),
+    "Belly / Fat Jiggle": ("筋肉 · 脂肪の揺れ", "肌肉 · 脂肪抖动"),
+    "Surface Muscle / Cheek Jiggle": ("表面の筋肉 · 頬の揺れ", "表层肌肉 · 脸颊抖动"),
+    "Cloth Hem / Sleeve Flutter": ("すそ · 袖の揺れ", "衣摆 · 袖子飘动"),
+    "Cartoon Snappy": ("カートゥーン高速アクション", "卡通快速动作"),
+    "Game Run Cycle Loop": ("ゲームの走りループ", "游戏跑步循环"),
+}
+
+
+def preset_label(name: str, lang: str) -> str:
+    """A built-in preset in the language of the window. User presets keep their name."""
+    match = re.match(r"^(.*?) \((.*)\)$", name) if name in BUILTIN_PRESETS else None
+    if not match:
+        return name
+    en, ko = match.groups()
+    ja, zh = _PRESET_NAMES_CJK.get(en, (en, en))
+    return {"ko": ko, "ja": ja, "zh": zh}.get(lang, en)
 
 
 class PresetManager:

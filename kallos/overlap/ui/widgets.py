@@ -666,6 +666,27 @@ class FalloffRampWidget(QtWidgets.QWidget):
             )
 
 
+class WrapLabel(QtWidgets.QLabel):
+    """A word-wrapped label that always gets the height its lines need, also inside nested boxes."""
+
+    def __init__(self, text: str = "", parent: Optional[QtWidgets.QWidget] = None) -> None:
+        super().__init__(text, parent)
+        self.setWordWrap(True)
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        self._fit()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit()
+
+    def _fit(self) -> None:
+        height = max(0, self.heightForWidth(self.width()))
+        if height != self.minimumHeight():
+            self.setMinimumHeight(height)
+
+
 class StatusBanner(QtWidgets.QFrame):
     """Maya-style compact status bar with progress bar."""
 
@@ -682,8 +703,7 @@ class StatusBanner(QtWidgets.QFrame):
 
         self.icon_label = QtWidgets.QLabel("●", self)
         self.icon_label.setFixedWidth(12)
-        self.text_label = QtWidgets.QLabel("", self)
-        self.text_label.setWordWrap(True)
+        self.text_label = WrapLabel("", self)
 
         top.addWidget(self.icon_label)
         top.addWidget(self.text_label, 1)

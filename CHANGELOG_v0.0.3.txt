@@ -1,5 +1,59 @@
 BONE2CTRL Beta v0.0.3
 =====================
+Apex Overlap · 무엇이 움직이는지 보이고, 어떤 상황에서도 맞게 (4 애니메이트 > Apex Overlap)
+컨트롤러를 선택하면 굽기 전에 움직일 것, 고정된 것, 빠지는 것과 그 이유(잠김, 컨스트레인, 팔다리가 IK 상태 등)를 보여 줍니다.
+항상 지금 선택한 컨트롤러에 적용합니다. 예전 선택이 남아 있지 않습니다. 메쉬나 카메라를 고르면 알려 줍니다.
+머리, 목, 손과 발 IK 컨트롤러에서 오류가 나던 문제를 고쳤습니다. 뼈나 가이드에는 키를 넣지 않습니다.
+양손이나 양발처럼 서로 다른 컨트롤러를 함께 고르면 각자 따로 움직입니다. 발 IK를 골라도 발 롤 축은 흔들리지 않습니다.
+움직임이 하나도 없으면 완료 대신 그 사실을 알려 줍니다.
+한 가닥을 다시 구워도 다른 가닥의 오버랩이 사라지지 않습니다. 가닥마다 설정을 바꿔 차례로 구울 수 있습니다.
+기본 애니메이션에 여러 번 구워도 오버랩이 겹쳐 쌓이지 않습니다. 구운 키를 직접 고쳤다면 고친 키를 원본으로 삼고 알려 줍니다.
+일부 구간만 구우면 구간 밖은 원래 애니메이션 그대로이고, 앞뒤 1/3초에 걸쳐 부드럽게 이어집니다.
+루프로 구우면 다음 사이클도 똑같이 반복됩니다.
+30, 60fps 씬에서도 24fps와 같은 세기로 움직입니다. 그래서 30, 60fps에서는 전보다 강하게 보입니다. 24fps에서의 세기는 그대로입니다.
+시작 프레임이 멈춘 자세에서 시작하지 않고 그 앞의 움직임을 이어받습니다. '베이크 고급 옵션'에서 끌 수 있습니다.
+충돌이 관절뿐 아니라 뼈 중간에도 적용됩니다. Z-up 씬에서 중력과 바닥이 Z를 따릅니다.
+아주 작은 본, 빠른 돌진, 스트레치와 이동을 함께 켠 경우, 음수 스케일로 뒤집은 컨트롤러의 잘못된 움직임을 고쳤습니다.
+일부 축만 잠긴 컨트롤러와 축별 세기를 바꾼 경우, 그 아래 컨트롤러가 실제 위치를 따라갑니다.
+빠른 프리셋 12개를 고르고, 내 설정을 저장하고 지울 수 있습니다. 베이크 대상이나 충돌체는 바뀌지 않습니다.
+
+모션 캡처 · RGBMoCap으로 보내고 동작을 컨트롤러로 가져오기 (4 애니메이트 > 모션 캡처)
+'RGBMoCap용으로 내보내기'가 캐릭터를 RGBMoCap이 읽는 FBX로 저장합니다. 본 이름은 파일 안에서만 바뀌고 씬은 그대로입니다.
+척추 본이 하나 모자란 MMD 모델은 파일에만 보조 본을 넣어 RGBMoCap이 받아들이게 합니다.
+'동작을 컨트롤러로 옮기기'가 그 동작을 컨트롤러의 키로 바꿉니다. 이어서 손으로 고칠 수 있습니다.
+FK와 IK, 손가락에 모두 들어갑니다. 동작 앞뒤의 키는 남고, 실행 취소 한 번으로 모두 되돌립니다.
+다른 캐릭터로 만든 동작도 다리 길이에 맞춰 옮깁니다.
+
+정리한 뒤의 메인 컨트롤러
+'정리'로 묶은 뒤에도 메인 컨트롤러 선택과 팔의 Global / Auto Shoulder 추가가 메인 컨트롤러를 찾습니다.
+
+Apex Overlap: shows what will move, and is right in more situations (4 Animate > Apex Overlap)
+Selecting controls shows, before you bake, what will move, what stays fixed and what is left out and why (locked, constrained, limb in IK ...).
+It always works on the controls that are selected now, not on an earlier selection. Picking a mesh or a camera says so.
+Head, neck, hand and foot IK controls no longer give an error. Bones and guides do not get keys.
+Controls that do not belong together, such as both hands or both feet, move on their own. A foot IK control leaves the foot roll pivots alone.
+When nothing moves, the tool says that instead of reporting success.
+Baking one strand again no longer takes the overlap off the others, so strands can be baked one after another with their own settings.
+Baking several times on the base animation no longer adds up. If you edited the baked keys, those count as the original, and the tool tells you.
+Baking part of the shot leaves the rest as it was, with a smooth transition of 1/3 second on both sides.
+A loop repeats exactly in the following cycles.
+Scenes at 30 and 60 fps move as strongly as at 24 fps, so they look stronger than before. The strength at 24 fps is unchanged.
+The first frame carries on the motion before it instead of starting from rest. This can be switched off under Advanced Bake.
+Collision works along the whole bone, not only at the joints. In Z-up scenes gravity and the floor use Z.
+Wrong motion was fixed for very small bones, fast dashes, stretch together with translation, and controls mirrored with negative scale.
+When some axes are locked or have their own strength, the controls below follow the real position.
+Pick one of 12 quick presets, or save and delete your own. The bake target and colliders are not touched.
+
+Motion capture: send the character to RGBMoCap and bring the motion back (4 Animate > Motion Capture)
+Export for RGBMoCap writes the character as an FBX that RGBMoCap reads. Bone names change in the file only, not in the scene.
+MMD models with one spine bone too few get a helper bone in the file, so that RGBMoCap accepts them.
+Put the motion on the controls turns that motion into keys on the controls, so you can go on editing it by hand.
+FK, IK and the fingers all get it. Keys before and after the motion stay, and one undo takes it all back.
+Motion made with another character is fitted to the length of the legs.
+
+Main control after Organize
+Selecting the main control, and adding Global / Auto Shoulder to an arm, find the main control again after Organize.
+
 페이스 보드 · 모프를 움직이는 부위 옆에 배치 (2 리그 > 얼굴)
 모프마다 얼굴의 어디가 어느 쪽으로 움직이는지 잽니다. 눈썹, 눈, 입, 볼, 이·혀를 구분하고 그 부위 바로 옆에 놓습니다.
 오른쪽에 길게 쌓이던 기타 슬라이더 칸이 없어졌습니다.

@@ -11,7 +11,8 @@ Handles:
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Optional, Sequence, Tuple
+from dataclasses import dataclass
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from ._np_compat import np
 
@@ -112,11 +113,11 @@ def _is_animatable_control(node: str, preferred_archetype: Optional[str] = None)
             return False
 
     # If we started from a curve control or joint, NEVER hijack traversal onto a polygon mesh!
-    if preferred_archetype in ("curve_ctrl", "locator"):
-        if arch in ("curve_ctrl", "locator"):
-            return True
-        if arch == "mesh":
-            return False
+    # Bones, guides and helper groups below the last control are not part of the strand either.
+    if preferred_archetype == "curve_ctrl":
+        return arch == "curve_ctrl"
+    elif preferred_archetype == "locator":
+        return arch in ("curve_ctrl", "locator")
     elif preferred_archetype == "joint":
         return arch == "joint"
     elif preferred_archetype == "mesh":
@@ -189,13 +190,18 @@ def _find_chain_children(
         return candidates
 
     # Fallback: check outgoing constraint connections (for detached constraint-chained rigs)
-    conns = cmds.listConnections(node, source=False, destination=True, type="constraint") or []
-    for con in conns:
-        targets = cmds.listConnections(f"{con}.constraintRotateX", source=False, destination=True) or []
-        for tgt in targets:
-            long_tgt = (cmds.ls(tgt, long=True) or [tgt])[0]
-            if long_tgt != node and long_tgt not in visited and _is_animatable_control(long_tgt, preferred_archetype):
-                return [long_tgt]
+    for con in dict.fromkeys(cmds.listConnections(node, source=False, destination=True, type="constraint") or []):
+        # A pointConstraint drives translation only, an aim / orientConstraint rotation only
+        for out in ("constraintRotateX", "constraintTranslateX"):
+            if not cmds.attributeQuery(out, node=con, exists=True):
+                continue
+            for tgt in cmds.listConnections(f"{con}.{out}", source=False, destination=True) or []:
+                long_tgt = (cmds.ls(tgt, long=True) or [tgt])[0]
+                if (
+                    long_tgt != node and long_tgt not in visited
+                    and _is_animatable_control(long_tgt, preferred_archetype)
+                ):
+                    return [long_tgt]
 
     return []
 
@@ -307,8 +313,11 @@ def _walk_branch_chains(root: str, visited: set, preferred_archetype: Optional[s
 
 
 def _preferred_archetype_for(root: str) -> Optional[str]:
+    """What the strand below `root` is made of. A group with controls below it stands for those controls."""
     pref_arch = _node_archetype(root)
-    return None if pref_arch == "group" else pref_arch
+    if pref_arch != "group":
+        return pref_arch
+    return "curve_ctrl" if _find_chain_children(root, set(), "curve_ctrl") else None
 
 
 def _group_selection_by_ancestry(sel: Sequence[str]) -> List[List[str]]:
@@ -333,17 +342,15 @@ def _group_selection_by_ancestry(sel: Sequence[str]) -> List[List[str]]:
     return groups
 
 
-def _unique_selection() -> List[str]:
+def _unique_selection(nodes: Optional[Sequence[str]] = None) -> List[str]:
+    """`nodes` (default: what is selected in Maya) as unique long transform names, in order."""
     import maya.cmds as cmds
 
-    sel = cmds.ls(selection=True, type="transform", long=True) or []
-    seen = set()
-    ordered: List[str] = []
-    for n in sel:
-        if n not in seen:
-            seen.add(n)
-            ordered.append(n)
-    return ordered
+    if nodes is None:
+        found = cmds.ls(selection=True, type="transform", long=True) or []
+    else:
+        found = cmds.ls([n for n in nodes if cmds.objExists(n)] or ["*__none__*"], type="transform", long=True) or []
+    return list(dict.fromkeys(found))
 
 
 def detect_chain_from_selection(auto_expand: bool = True) -> List[str]:
@@ -363,23 +370,28 @@ def detect_chain_from_selection(auto_expand: bool = True) -> List[str]:
     return _walk_single_chain(root, set(), _preferred_archetype_for(root))
 
 
-def detect_chains_from_selection(auto_expand: bool = True, detect_branches: bool = True) -> List[List[str]]:
-    """Resolve one or more chains (e.g. every skirt strand) from the current Maya selection.
+def detect_chains_from_selection(
+    auto_expand: bool = True,
+    detect_branches: bool = True,
+    nodes: Optional[Sequence[str]] = None,
+) -> List[List[str]]:
+    """Resolve one or more chains (e.g. every skirt strand) from the Maya selection, or from `nodes`.
 
     - 1 node + auto_expand: walks down; with `detect_branches` every fork becomes separate strands.
     - Several nodes in one DAG line (A_01, A_02, A_03): that exact chain (legacy behaviour).
     - Several unrelated nodes (skirtA_01, skirtB_01, ...): each one starts its own strand and is
       auto-expanded down. If none of them can expand (detached / constraint-linked rigs), the
-      selection order is used as one chain exactly as before.
+      selection order is used as one chain, unless their bones show that they are separate (two ears).
     - Rows selected across strands (A_01, B_01, A_02, B_02): grouped back into one chain per strand.
     """
-    sel = _unique_selection()
+    sel = _unique_selection(nodes)
     if not sel:
         return []
 
+    ends = _limb_ik_controls() if auto_expand else set()
     if len(sel) == 1:
         root = sel[0]
-        if not auto_expand:
+        if not auto_expand or root in ends:
             return [[root]]
         pref = _preferred_archetype_for(root)
         if detect_branches:
@@ -401,6 +413,9 @@ def detect_chains_from_selection(auto_expand: bool = True, detect_branches: bool
             chains.append(g)
             continue
         root = g[0]
+        if root in ends:
+            chains.append([root])
+            continue
         visited.discard(root)
         pref = _preferred_archetype_for(root)
         if detect_branches:
@@ -408,7 +423,7 @@ def detect_chains_from_selection(auto_expand: bool = True, detect_branches: bool
         else:
             chains.append(_walk_single_chain(root, visited, pref))
 
-    if all(len(c) == 1 for c in chains):
+    if all(len(c) == 1 for c in chains) and not ends.intersection(sel) and not _on_separate_bones(sel):
         # Nothing expands on its own -> detached/constraint-linked rig picked in order (legacy).
         return [sel]
     return chains
@@ -450,27 +465,174 @@ def _is_descendant_of(child: str, potential_ancestor: str) -> bool:
     return child.startswith(prefix)
 
 
-def _channel_writable(node: str, attr: str) -> bool:
-    """Check whether `node.attr` can safely receive keyframes."""
+def _channel_block(node: str, attr: str) -> str:
+    """Why `node.attr` cannot take keys: "locked", "constrained" or "connected". Empty when it can."""
     import maya.cmds as cmds
 
     plug = f"{node}.{attr}"
-    if not cmds.objExists(plug):
-        return False
-    if cmds.getAttr(plug, lock=True):
-        return False
-    # Check incoming connections: animCurves, animBlendNodes, and unitConversion are fine;
-    # constraints or hard rig expressions mean the channel is driven externally.
-    conns = cmds.listConnections(plug, source=True, destination=False, plugs=False) or []
-    for src in conns:
+    if not cmds.objExists(plug) or cmds.getAttr(plug, lock=True):
+        return "locked"
+    sources = cmds.listConnections(plug, source=True, destination=False, skipConversionNodes=True) or []
+    parent = {"r": "rotate", "t": "translate", "s": "scale"}.get(attr[0], "") if len(attr) == 2 else ""
+    if parent:
+        whole = cmds.connectionInfo(f"{node}.{parent}", sourceFromDestination=True)
+        if whole:
+            sources = sources + [whole.split(".", 1)[0]]
+    for src in sources:
         nt = cmds.nodeType(src)
-        if not (
-            nt.startswith("animCurve")
-            or nt.startswith("animBlendNode")
-            or nt in ("pairBlend", "mute", "unitConversion", "apexOverlapSolver", "kallosOverlapSolver")
+        # Curves over time and animation layers belong to the animator. animCurveU* are driven keys.
+        if (
+            nt.startswith(("animCurveT", "animBlendNode"))
+            or nt in ("mute", "apexOverlapSolver", "kallosOverlapSolver")
         ):
-            return False
-    return True
+            continue
+        if nt == "pairBlend":
+            if float(cmds.getAttr(f"{src}.weight")) < 1e-3:
+                continue  # the constraint is switched off
+            return "constrained"
+        return "constrained" if nt.endswith("Constraint") else "connected"
+    return ""
+
+
+def _channel_writable(node: str, attr: str) -> bool:
+    """Check whether `node.attr` can safely receive keyframes."""
+    return not _channel_block(node, attr)
+
+
+# ---------------------------------------------------------------------------
+# What a bake will really do: decided once, shown in the window, used by preview and bake
+# ---------------------------------------------------------------------------
+
+DRIVEN, FIXED, SKIPPED = "driven", "fixed", "skipped"
+
+
+@dataclass
+class PlanEntry:
+    """One controller: it gets overlap, is a fixed anchor, or is left alone for `reason`.
+
+    reason: "locked", "constrained", "connected", "limb_ik" (FK control while the limb is in IK),
+    "limb_fk" (IK control while it is in FK), "mesh" (a skinned body) or "not_control".
+    """
+
+    node: str
+    status: str
+    reason: str = ""
+    partly: str = ""  # driven, but not on every axis: "constrained" or "connected"
+
+
+def _switch_range(plug: str, start_frame: float, end_frame: float) -> Tuple[float, float]:
+    """Lowest and highest value of an animated switch between two frames."""
+    import maya.cmds as cmds
+
+    times = [start_frame, end_frame]
+    times += cmds.keyframe(plug, query=True, timeChange=True, time=(start_frame, end_frame)) or []
+    values = [float(cmds.getAttr(plug, time=t)) for t in times]
+    return min(values), max(values)
+
+
+def _stored_controls(switch: str, attr: str) -> List[str]:
+    """The controls whose names an arm or leg switch keeps. The rig may have been regrouped since."""
+    import maya.cmds as cmds
+
+    if not cmds.attributeQuery(attr, node=switch, exists=True):
+        return []
+    here = switch.split("|")
+
+    def shared(node: str) -> int:
+        count = 0
+        for a, b in zip(node.split("|"), here):
+            if a != b:
+                break
+            count += 1
+        return count
+
+    out = []
+    for name in (cmds.getAttr(f"{switch}.{attr}") or "").split(","):
+        if not name:
+            continue
+        found = cmds.ls(name, long=True) or cmds.ls(name.rsplit("|", 1)[-1], long=True, recursive=True) or []
+        if found:  # two characters: the one closest to this switch
+            out.append(max(found, key=shared))
+    return out
+
+
+def _limb_ik_controls() -> Set[str]:
+    """Hand and foot IK controls. What hangs below them (heel, ball, toe) are pivots of the foot, not a strand."""
+    import maya.cmds as cmds
+
+    switches = cmds.ls("*.rtIkCtrl", objectsOnly=True, long=True, recursive=True) or []
+    return {ctrl for switch in switches for ctrl in _stored_controls(switch, "rtIkCtrl")}
+
+
+def _idle_limb_controls(start_frame: float, end_frame: float) -> Dict[str, str]:
+    """Controls that move nothing, because their arm or leg is in the other FK / IK mode all the time."""
+    import maya.cmds as cmds
+
+    idle: Dict[str, str] = {}
+    for switch in cmds.ls("*.rtFkCtrls", objectsOnly=True, long=True, recursive=True) or []:
+        if not cmds.attributeQuery("FK_IK_Blend", node=switch, exists=True):
+            continue
+        low, high = _switch_range(f"{switch}.FK_IK_Blend", start_frame, end_frame)
+        if low > 0.999:
+            attrs, why = ("rtFkCtrls",), "limb_ik"
+        elif high < 0.001:
+            attrs, why = ("rtIkCtrl", "rtPvCtrl"), "limb_fk"
+        else:
+            continue
+        for attr in attrs:
+            idle.update((ctrl, why) for ctrl in _stored_controls(switch, attr))
+    return idle
+
+
+def _not_a_control(node: str) -> str:
+    """"mesh" for a skinned body, "not_control" for cameras, lights, constraints ..., else empty."""
+    import maya.cmds as cmds
+
+    if _node_archetype(node) == "other":
+        return "not_control"
+    for shape in cmds.listRelatives(node, shapes=True, noIntermediate=True, fullPath=True) or []:
+        nt = cmds.nodeType(shape)
+        if nt == "camera" or "light" in nt.lower():
+            return "not_control"
+        if nt == "mesh" and cmds.ls(cmds.listHistory(shape, pruneDagObjects=True) or [], type="skinCluster"):
+            return "mesh"
+    return ""
+
+
+def plan_chains(
+    chains: Sequence[Sequence[str]],
+    skip_root: bool,
+    rotation: bool,
+    translation: bool,
+    start_frame: float,
+    end_frame: float,
+) -> List[PlanEntry]:
+    """Decide for every controller of `chains` whether it gets overlap, and if not, why."""
+    wanted = (("rx", "ry", "rz") if rotation else ()) + (("tx", "ty", "tz") if translation else ())
+    anchors, movers = set(), []
+    for chain, shared in zip(chains, shared_anchor_flags(chains)):
+        for idx, node in enumerate(chain):
+            if idx == 0 and len(chain) > 1 and (skip_root or shared):
+                anchors.add(node)
+            else:
+                movers.append(node)
+    movers_set = set(movers)
+    idle = _idle_limb_controls(start_frame, end_frame)
+
+    plan: List[PlanEntry] = []
+    for node in flatten_chains(chains):
+        if node not in movers_set:
+            plan.append(PlanEntry(node, FIXED))
+            continue
+        why, partly = _not_a_control(node) or idle.get(node, ""), ""
+        if not why:
+            blocks = [_channel_block(node, a) for a in wanted]
+            if blocks and all(blocks):
+                why = next((b for b in blocks if b != "locked"), "locked")
+            else:  # a locked axis is how the rig was made, nothing to report
+                partly = next((b for b in blocks if b and b != "locked"), "")
+        plan.append(PlanEntry(node, SKIPPED if why else DRIVEN, why, partly))
+    return plan
 
 
 def _get_joint_orient_quat(node: str) -> np.ndarray:
@@ -520,6 +682,17 @@ _OVERRIDE_AXIS_MAP: Dict[str, np.ndarray] = {
 }
 
 
+def _driven_bone(ctrl: str) -> Optional[str]:
+    """The joint that `ctrl` moves, or `ctrl` itself when it is a joint."""
+    import maya.cmds as cmds
+
+    if cmds.nodeType(ctrl) == "joint":
+        return ctrl
+    from ...squash_stretch import driven_joint_of_control
+
+    return driven_joint_of_control(ctrl)
+
+
 def _bone_beyond(ctrl: str) -> Optional[str]:
     """The joint after the one a control drives. The end joint of a strand moves nothing and has no control of its own,
     but it still tells where the last bone points and how long it is."""
@@ -527,11 +700,47 @@ def _bone_beyond(ctrl: str) -> Optional[str]:
 
     if cmds.nodeType(ctrl) == "joint" or not cmds.attributeQuery("rtDrivenJoint", node=ctrl, exists=True):
         return None
-    from ...squash_stretch import driven_joint_of_control
-
-    joint = driven_joint_of_control(ctrl)
+    joint = _driven_bone(ctrl)
     kids = (cmds.listRelatives(joint, children=True, type="joint", fullPath=True) or []) if joint else []
     return kids[0] if len(kids) == 1 else None
+
+
+def _on_separate_bones(nodes: Sequence[str]) -> bool:
+    """True for e.g. two ears: controls whose bones are known and do not follow one another."""
+    import maya.cmds as cmds
+
+    bones = []
+    for node in nodes:
+        if cmds.nodeType(node) == "joint":
+            bone = node if cmds.listRelatives(node, parent=True, type="joint") else None
+        else:
+            bone = _driven_bone(node)
+        if not bone:
+            return False
+        bones.append((cmds.ls(bone, long=True) or [bone])[0])
+    return not all(_is_descendant_of(b, a) for a, b in zip(bones, bones[1:]))
+
+
+def _lone_bone_vector(ctrl: str) -> Optional[np.ndarray]:
+    """World vector along the bone of a control that is a chain of its own (head, hand, foot)."""
+    import maya.cmds as cmds
+
+    joint = _driven_bone(ctrl)
+    if not joint:
+        return None
+
+    def at(node: str) -> np.ndarray:
+        return np.array(cmds.xform(node, q=True, ws=True, t=True), dtype=np.float64)
+
+    kids = cmds.listRelatives(joint, children=True, type="joint", fullPath=True) or []
+    parent = cmds.listRelatives(joint, parent=True, type="joint", fullPath=True) or []
+    if len(kids) == 1:
+        delta = at(kids[0]) - at(joint)
+    elif parent:
+        delta = at(joint) - at(parent[0])  # a head with eyes and hair continues the neck
+    else:
+        return None
+    return delta if float(np.linalg.norm(delta)) > EPS else None
 
 
 def inspect_chain_nodes(
@@ -592,8 +801,12 @@ def inspect_chain_nodes(
             aim_axis = forced_axis.copy() if forced_axis is not None else prev_aim.copy()
             seg_len = prev_len
             end = _bone_beyond(node)
+            delta = None
             if end:
                 delta = np.array(cmds.xform(end, q=True, ws=True, t=True), dtype=np.float64) - world_positions[i]
+            elif count == 1:
+                delta = _lone_bone_vector(node)
+            if delta is not None:
                 length = float(np.linalg.norm(delta))
                 if length > EPS:
                     seg_len = length
@@ -608,7 +821,7 @@ def inspect_chain_nodes(
                 name=node,
                 rotate_order=ro_name,
                 aim_axis=aim_axis,
-                segment_length=max(0.1, seg_len),
+                segment_length=max(1e-4, seg_len),
                 channels=mask,
                 has_parent_in_chain=has_parent_in_chain,
             )

@@ -2,7 +2,7 @@
 
 Design principles:
 - Floating Maya tool window by default (NEVER auto-docks into Maya's sidebar)
-- Zero bloat: no presets clutter, no batch library bloat — just 2 focused tabs:
+- One compact preset row, no batch library — just 2 focused tabs:
     1. `오버랩 · 물리` (`Overlap`): Chain detection (including multi-branch skirts & Ignore 1st),
        Overlap / Physics / Key Offset modes, collapsible Wind & Colliders and Advanced (Aim Axis,
        Per-Axis Scale, Falloff Ramp).
@@ -15,7 +15,8 @@ Design principles:
 from __future__ import annotations
 
 import copy
-from typing import Dict, List, Optional
+from dataclasses import replace
+from typing import Dict, List, Optional, Sequence
 
 from ...qt_compat import QtCore, QtWidgets, enum_int, is_valid, qt_enum, wrapInstance
 
@@ -31,12 +32,18 @@ from ..constants import (
     WORKSPACE_CONTROL_NAME,
 )
 from ..core.baker import (
+    BakeReport,
     bake_attribute_spring,
     bake_chains_overlap,
     get_selected_channelbox_attrs,
+    nothing_to_move,
+    skip_text,
 )
 from ..core.colliders import create_capsule_collider_proxy, create_sphere_collider_proxy
 from ..core.hierarchy import (
+    DRIVEN,
+    FIXED,
+    PlanEntry,
     axis_to_label,
     detect_chains_from_selection,
     flatten_chains,
@@ -61,13 +68,15 @@ from ..core.jiggle_rig import (
 from ..core.live_preview import (
     _read_manifest,
     is_live_preview_active,
+    settings_plan,
+    settle_live_preview,
     start_live_preview_chains,
     stop_live_preview,
     update_live_parameters,
 )
 from ..core.wind import create_wind_arrow_rig, is_wind_rig
 from ..i18n import Translator
-from ..presets import OverlapSettings, RAMP_PRESET_POINTS
+from ..presets import PRESET_FIELDS, OverlapSettings, PresetManager, RAMP_PRESET_POINTS, preset_label
 from ... import ui_undo
 from ...ui_state import InputTracker
 from .theme import build_stylesheet
@@ -81,6 +90,7 @@ from .widgets import (
     SliderSpinRow,
     StatusBanner,
     install_no_wheel_guard,
+    WrapLabel,
 )
 
 
@@ -156,6 +166,10 @@ class ApexOverlapWindow(QtWidgets.QWidget):
 
         self.i18n = Translator(lang=lang)
         self._active_chains: List[List[str]] = []
+        # The selection that `_active_chains` came from, and the one this tool made itself (after a bake)
+        self._capture_sel: List[str] = []
+        self._tool_sel: List[str] = []
+        self._presets = PresetManager()
         self._collider_nodes: List[str] = []
         self._wind_rig_node: str = ""
         self._syncing_ui: bool = False
@@ -167,6 +181,10 @@ class ApexOverlapWindow(QtWidgets.QWidget):
         # Protect EVERY numeric input & dropdown from accidental mouse-wheel edits!
         self._wheel_guard = install_no_wheel_guard(self)
 
+        # The first frame depends on the motion before it: played again a moment after a setting changed
+        self._settle_timer = self._single_shot(300, self._settle_preview)
+        self._follow_timer = self._single_shot(120, self._show_selected_targets)
+
         self._connect_signals()
         self._apply_translations()
         self._update_physics_visibility()
@@ -176,6 +194,48 @@ class ApexOverlapWindow(QtWidgets.QWidget):
         self._try_adopt_initial_selection()
         self._update_live_button_state()
         self.status_banner.set_status(self.i18n.tr("status_ready"), "info")
+        self._selection_job = None
+        self._watch_selection()
+
+    def _single_shot(self, msec: int, slot) -> QtCore.QTimer:
+        timer = QtCore.QTimer(self)
+        timer.setSingleShot(True)
+        timer.setInterval(msec)
+        timer.timeout.connect(slot)
+        return timer
+
+    def _watch_selection(self) -> None:
+        """Show what the selected controllers would do, before anything is baked."""
+        if not _IN_MAYA:
+            return
+        import maya.api.OpenMaya as om
+
+        def changed(*_args) -> None:
+            try:
+                if self.isVisible():
+                    self._follow_timer.start()
+            except RuntimeError:  # the window is gone
+                self.stop()
+
+        self._selection_job = om.MEventMessage.addEventCallback("SelectionChanged", changed)
+
+    def stop(self) -> None:
+        """Called when the window closes for good."""
+        job, self._selection_job = self._selection_job, None
+        if job is not None:
+            import maya.api.OpenMaya as om
+
+            om.MMessage.removeCallback(job)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if getattr(self, "_selection_job", 0) is None:
+            self._watch_selection()
+        self._follow_timer.start()
+
+    def closeEvent(self, event) -> None:
+        self.stop()
+        super().closeEvent(event)
 
     # ------------------------------------------------------------------
     # UI Construction (Clean Overlap Helper-Style 2-Tab Floating Window)
@@ -273,6 +333,8 @@ class ApexOverlapWindow(QtWidgets.QWidget):
         preroll_row.addWidget(self.spin_preroll)
         preroll_row.addSpacing(6)
         preroll_row.addWidget(self.chk_euler_filter, 1)
+        self.chk_lead_in = QtWidgets.QCheckBox(self)
+        self.chk_lead_in.setChecked(True)
 
         simp_row = QtWidgets.QHBoxLayout()
         simp_row.setSpacing(4)
@@ -289,6 +351,7 @@ class ApexOverlapWindow(QtWidgets.QWidget):
         simp_row.addWidget(self.chk_smart_simplify, 1)
         simp_row.addWidget(self.spin_simplify_tol)
 
+        adv_b_lay.addWidget(self.chk_lead_in)
         adv_b_lay.addLayout(preroll_row)
         adv_b_lay.addLayout(simp_row)
 
@@ -337,7 +400,7 @@ class ApexOverlapWindow(QtWidgets.QWidget):
         )
 
     # ------------------------------------------------------------------
-    # Tab 1: Overlap & Physics (Rig Chains — Zero Preset Bloat!)
+    # Tab 1: Overlap & Physics (Rig Chains)
     # ------------------------------------------------------------------
 
     def _build_overlap_tab(self) -> QtWidgets.QWidget:
@@ -362,9 +425,8 @@ class ApexOverlapWindow(QtWidgets.QWidget):
         sel_btns.addWidget(self.btn_select_chain, 1)
         sel_btns.addWidget(self.btn_clear_chain, 1)
 
-        self.lbl_chain_info = QtWidgets.QLabel("", self)
+        self.lbl_chain_info = WrapLabel("", self)
         self.lbl_chain_info.setProperty("role", "hint")
-        self.lbl_chain_info.setWordWrap(True)
 
         self.chk_auto_hierarchy = QtWidgets.QCheckBox(self)
         self.chk_auto_hierarchy.setChecked(True)
@@ -386,6 +448,21 @@ class ApexOverlapWindow(QtWidgets.QWidget):
         sim_lay = QtWidgets.QVBoxLayout(self.sim_panel)
         sim_lay.setContentsMargins(6, 6, 6, 6)
         sim_lay.setSpacing(4)
+
+        preset_row = QtWidgets.QHBoxLayout()
+        preset_row.setSpacing(3)
+        self.lbl_preset = QtWidgets.QLabel(self)
+        self.cmb_preset = NoWheelComboBox(self)
+        self._configure_compact_combo(self.cmb_preset)
+        self.btn_preset_save = QtWidgets.QPushButton(self)
+        self.btn_preset_save.setProperty("variant", "chip")
+        self.btn_preset_delete = QtWidgets.QPushButton(self)
+        self.btn_preset_delete.setProperty("variant", "chip")
+        preset_row.addWidget(self.lbl_preset)
+        preset_row.addWidget(self.cmb_preset, 1)
+        preset_row.addWidget(self.btn_preset_save)
+        preset_row.addWidget(self.btn_preset_delete)
+        sim_lay.addLayout(preset_row)
 
         # Top toggle strip: [v] Rotate  [ ] Trans  |  [ ] Physics Mode
         toggle_row = QtWidgets.QHBoxLayout()
@@ -777,6 +854,10 @@ class ApexOverlapWindow(QtWidgets.QWidget):
         self.btn_select_chain.clicked.connect(self._on_select_chain_in_maya)
         self.btn_clear_chain.clicked.connect(self._step(self._on_clear_chain))
 
+        self.cmb_preset.activated.connect(self._on_preset_chosen)
+        self.btn_preset_save.clicked.connect(self._on_save_preset)
+        self.btn_preset_delete.clicked.connect(self._on_delete_preset)
+
         # Check boxes, lists and number fields
         self._track_inputs()
 
@@ -856,8 +937,9 @@ class ApexOverlapWindow(QtWidgets.QWidget):
         """Every input below follows Ctrl+Z / Ctrl+Y together with a running preview."""
         param, rebuild = self._on_any_param_changed, self._on_structural_option_toggled
         inputs = {
-            "chk_auto_hierarchy": None,
-            "chk_detect_branches": None,
+            "chk_auto_hierarchy": self._on_detect_option_toggled,
+            "chk_detect_branches": self._on_detect_option_toggled,
+            "chk_lead_in": rebuild,
             "chk_skip_root": rebuild,
             "chk_overlap_rot": rebuild,
             "chk_overlap_trans": rebuild,
@@ -903,8 +985,9 @@ class ApexOverlapWindow(QtWidgets.QWidget):
         self._inputs.add(
             page, "ramp", self.ramp_widget.points, lambda pts: self.ramp_widget.set_points(pts, emit=False)
         )
+        self._inputs.add(page, "preset", self._current_preset, self._show_preset, default="")
         # What the buttons captured or created
-        for name in ("_active_chains", "_collider_nodes", "_wind_rig_node"):
+        for name in ("_active_chains", "_capture_sel", "_tool_sel", "_collider_nodes", "_wind_rig_node"):
             self._inputs.add(
                 page,
                 name,
@@ -1015,6 +1098,14 @@ class ApexOverlapWindow(QtWidgets.QWidget):
         self.chk_detect_branches.setToolTip(tr("tip_detect_branches"))
         self.chk_skip_root.setText(tr("chk_skip_root"))
         self._refresh_chain_summary_label()
+        self.lbl_preset.setText(tr("lbl_preset_quick"))
+        self.cmb_preset.setToolTip(tr("tip_preset"))
+        self.btn_preset_save.setText(tr("btn_preset_save"))
+        self.btn_preset_delete.setText(tr("btn_preset_delete"))
+        self._fill_presets(self._current_preset())
+        self.chk_lead_in.setText(tr("chk_lead_in"))
+        self.chk_lead_in.setToolTip(tr("tip_lead_in"))
+        up = self._up_axis()
 
         self.chk_physics_mode.setText(tr("mode_physics"))
         self.chk_physics_mode.setToolTip(tr("mode_physics_desc"))
@@ -1042,9 +1133,9 @@ class ApexOverlapWindow(QtWidgets.QWidget):
         )
         for sld, lk, tk in slider_keys:
             sld.set_label(tr(lk))
-            sld.set_tooltip(tr(tk))
+            sld.set_tooltip(tr(tk, up=up) if tk == "tip_gravity" else tr(tk))
 
-        self.chk_quick_floor.setText(tr("chk_quick_floor"))
+        self.chk_quick_floor.setText(tr("chk_quick_floor", up=up))
         self.chk_overlap_rot.setText(tr("chk_overlap_rot"))
         self.chk_overlap_trans.setText(tr("chk_overlap_trans"))
         self.chk_adaptive_scale.setText(tr("chk_adaptive_scale"))
@@ -1058,7 +1149,7 @@ class ApexOverlapWindow(QtWidgets.QWidget):
         self.btn_link_wind_rig.setText(tr("btn_link_wind_rig"))
         self._refresh_wind_label()
         self.chk_floor_enable.setText(tr("chk_floor_enable"))
-        self.lbl_floor_height.setText(tr("lbl_floor_height"))
+        self.lbl_floor_height.setText(tr("lbl_floor_height", up=up))
         self.sld_col_radius.set_label(tr("lbl_collider_radius"))
         self.sld_col_friction.set_label(tr("lbl_collider_friction"))
         self.btn_add_sphere.setText(tr("btn_add_sphere"))
@@ -1180,6 +1271,7 @@ class ApexOverlapWindow(QtWidgets.QWidget):
             collider_friction=self.sld_col_friction.value(),
             loop_enabled=self.chk_loop_mode.isChecked(),
             loop_preroll_passes=int(self.spin_preroll.value()),
+            lead_in=self.chk_lead_in.isChecked(),
             bake_target=str(self.cmb_bake_target.currentData() or BakeTarget.NEW_LAYER_OVERRIDE.value),
             euler_filter=self.chk_euler_filter.isChecked(),
             create_selection_set=self.chk_create_set.isChecked(),
@@ -1249,6 +1341,7 @@ class ApexOverlapWindow(QtWidgets.QWidget):
 
             self.chk_loop_mode.setChecked(s.loop_enabled)
             self.spin_preroll.setValue(s.loop_preroll_passes)
+            self.chk_lead_in.setChecked(s.lead_in)
             b_idx = self.cmb_bake_target.findData(s.bake_target)
             if b_idx >= 0:
                 self.cmb_bake_target.setCurrentIndex(b_idx)
@@ -1265,6 +1358,76 @@ class ApexOverlapWindow(QtWidgets.QWidget):
 
         self._update_physics_visibility()
         self._on_structural_option_toggled()
+
+    # -- presets ------------------------------------------------------------------------
+    @staticmethod
+    def _up_axis() -> str:
+        try:
+            return "Z" if _maya_cmds.upAxis(query=True, axis=True) == "z" else "Y"
+        except Exception:
+            return "Y"
+
+    def _current_preset(self) -> str:
+        return str(self.cmb_preset.currentData() or "")
+
+    def _show_preset(self, name: str) -> None:
+        self.cmb_preset.blockSignals(True)
+        self.cmb_preset.setCurrentIndex(max(0, self.cmb_preset.findData(name)))
+        self.cmb_preset.blockSignals(False)
+        self.btn_preset_delete.setEnabled(bool(name) and not self._presets.is_builtin(name))
+
+    def _fill_presets(self, current: str) -> None:
+        self.cmb_preset.blockSignals(True)
+        self.cmb_preset.clear()
+        self.cmb_preset.addItem(self.i18n.tr("preset_custom"), "")
+        for name in self._presets.list_all():
+            self.cmb_preset.addItem(preset_label(name, self.i18n.lang), name)
+        self.cmb_preset.blockSignals(False)
+        self._show_preset(current)
+
+    def _on_preset_chosen(self, *_args) -> None:
+        name = self._current_preset()
+        preset = self._presets.get(name) if name else None
+        self._show_preset(name)
+        if preset is None:
+            return
+        now = self.collect_settings()
+        fields = {f: getattr(preset, f) for f in PRESET_FIELDS}
+        if preset.loop_enabled:
+            fields.update(loop_enabled=True, loop_preroll_passes=preset.loop_preroll_passes)
+        # Not part of a preset, and reported as off while physics is off
+        fields.update(wind_rig_node=self._wind_rig_node, floor_enabled=self.chk_floor_enable.isChecked())
+        self.apply_settings(replace(now, **fields))
+        self._show_preset(name)
+
+    def _on_save_preset(self) -> None:
+        current = self._current_preset()
+        name, ok = QtWidgets.QInputDialog.getText(
+            self, self.i18n.tr("btn_preset_save"), self.i18n.tr("preset_ask_name"),
+            text="" if self._presets.is_builtin(current) else current,
+        )
+        name = name.strip()
+        if not ok or not name:
+            return
+        if self._presets.is_builtin(name):
+            name += " 2"  # it would hide the built-in one, and could not be deleted
+        try:
+            self._presets.save_user_preset(name, self.collect_settings())
+        except OSError as exc:
+            self.status_banner.set_status(str(exc), "error")
+            return
+        self._fill_presets(name)
+
+    def _on_delete_preset(self) -> None:
+        name = self._current_preset()
+        if not name or self._presets.is_builtin(name):
+            return
+        ask = QtWidgets.QMessageBox.question(
+            self, self.i18n.tr("btn_preset_delete"), "{}: {}".format(self.i18n.tr("btn_preset_delete"), name))
+        if enum_int(ask) != enum_int(qt_enum(QtWidgets.QMessageBox, "StandardButton", "Yes")):
+            return
+        self._presets.delete_user_preset(name)
+        self._fill_presets("")
 
     def _apply_ramp_preset(self, key: str) -> None:
         pts = RAMP_PRESET_POINTS.get(key)
@@ -1320,43 +1483,61 @@ class ApexOverlapWindow(QtWidgets.QWidget):
             chains = detect_chains_from_selection(
                 auto_expand=True, detect_branches=self.chk_detect_branches.isChecked()
             )
-            if chains:
+            if chains and any(entry.status == DRIVEN for entry in self._plan(chains)):
                 self._active_chains = chains
+                self._capture_sel = self._selected_nodes()
                 self._refresh_chain_summary_label()
         except Exception:
             pass
 
+    def _selected_nodes(self) -> List[str]:
+        """The selection without the tool's own helpers: a collider or wind arrow is not a chain to overlap."""
+        sel = _maya_cmds.ls(selection=True, type="transform", long=True) or []
+        helpers = set(_maya_cmds.ls(self._collider_nodes, long=True) or []) if self._collider_nodes else set()
+        return [n for n in sel if n not in helpers and not is_wind_rig(n)]
+
+    def _targets(self) -> List[List[str]]:
+        """The chains that preview and bake work on for what is selected right now.
+
+        The captured chains stay as long as the selection is the one they came from, the one this tool left
+        behind, or empty. Any other selection means other controllers.
+        """
+        sel = self._selected_nodes()
+        known = (self._capture_sel, self._tool_sel, self._active_chain)
+        chains = self._active_chains
+        if sel and not (chains and any(set(sel) == set(k) for k in known)):
+            chains = detect_chains_from_selection(
+                auto_expand=self.chk_auto_hierarchy.isChecked(),
+                detect_branches=self.chk_detect_branches.isChecked(),
+                nodes=sel,
+            )
+        chains = [[n for n in chain if _maya_cmds.objExists(n)] for chain in chains]
+        return [c for c in chains if c]
+
     def _ensure_chain_from_viewport_or_cache(self) -> bool:
         if not self._require_maya():
             return False
-        sel = _maya_cmds.ls(selection=True, type="transform", long=True) or []
-        # A collider or wind arrow that was just created / moved is still selected: not a chain to overlap
-        helpers = set(_maya_cmds.ls(self._collider_nodes, long=True) or []) if self._collider_nodes else set()
-        sel = [n for n in sel if n not in helpers and not is_wind_rig(n)]
-        if sel:
-            if not self._active_chain or (sel != self._active_chain and sel[0] != self._active_chain[0]):
-                self._capture_chain(auto_expand=self.chk_auto_hierarchy.isChecked(), show_hud=False)
-        elif not self._active_chain:
+        chains = self._targets()
+        if not chains:
+            self._active_chains = []
+            self._refresh_chain_summary_label()
             self.status_banner.set_status(self.i18n.tr("err_no_chain"), "error")
             self._show_viewport_hud(self.i18n.tr("err_no_chain"))
             return False
-
-        self._active_chains = [
-            [n for n in chain if _maya_cmds.objExists(n)] for chain in self._active_chains
-        ]
-        self._active_chains = [c for c in self._active_chains if c]
-        if not self._active_chains:
-            self.status_banner.set_status(self.i18n.tr("err_no_chain"), "error")
-            self._show_viewport_hud(self.i18n.tr("err_no_chain"))
-            return False
+        if chains != self._active_chains:
+            self._active_chains = chains
+            self._capture_sel = self._selected_nodes() or self._capture_sel
+        self._refresh_chain_summary_label()
         return True
 
     def _capture_chain(self, auto_expand: bool, show_hud: bool = True) -> None:
         if not self._require_maya():
             return
-        expand = auto_expand and self.chk_auto_hierarchy.isChecked()
+        self._capture_nodes(self._selected_nodes(), auto_expand and self.chk_auto_hierarchy.isChecked(), show_hud)
+
+    def _capture_nodes(self, nodes: Sequence[str], expand: bool, show_hud: bool) -> None:
         chains = detect_chains_from_selection(
-            auto_expand=expand, detect_branches=self.chk_detect_branches.isChecked()
+            auto_expand=expand, detect_branches=self.chk_detect_branches.isChecked(), nodes=nodes
         )
         if not chains:
             self.status_banner.set_status(self.i18n.tr("err_no_chain"), "error")
@@ -1364,66 +1545,108 @@ class ApexOverlapWindow(QtWidgets.QWidget):
                 self._show_viewport_hud(self.i18n.tr("err_no_chain"))
             return
         self._active_chains = chains
+        self._capture_sel = list(nodes)
         self._on_structural_option_toggled()  # a running preview follows the newly captured chain
-        self.status_banner.set_status(self.lbl_chain_info.text(), "success")
+        usable = any(entry.status == DRIVEN for entry in self._plan(chains))
+        self.status_banner.set_status(self.lbl_chain_info.text(), "success" if usable else "error")
         if show_hud:
             self._show_viewport_hud(self.lbl_chain_info.text())
 
-    def _refresh_chain_summary_label(self) -> None:
-        if not self._active_chains:
-            self.lbl_chain_info.setText(self.i18n.tr("lbl_chain_empty"))
+    def _on_detect_option_toggled(self) -> None:
+        """Look again below the controllers that were picked."""
+        if self._syncing_ui or not _IN_MAYA:
             return
-        if len(self._active_chains) > 1:
-            self._refresh_multi_chain_summary_label()
-            return
-        axis_str = "+X"
-        if _IN_MAYA:
-            try:
-                aim_ov = str(self.cmb_aim_override.currentData() or "auto")
-                infos = inspect_chain_nodes(self._active_chain, aim_axis_override=aim_ov)
-                if infos:
-                    axis_str = axis_to_label(infos[0].aim_axis)
-            except Exception:
-                pass
-        shorts = [n.rsplit("|", 1)[-1] for n in self._active_chain]
-        if self.chk_skip_root.isChecked() and len(shorts) >= 2:
-            active_cnt = len(shorts) - 1
-            preview = (
-                f"[고정]{shorts[0]} → {shorts[1]}..{shorts[-1]}"
-                if len(shorts) > 2
-                else f"[고정]{shorts[0]} → {shorts[1]}"
-            )
-            self.lbl_chain_info.setText(
-                self.i18n.tr("lbl_chain_count_skip", count=len(shorts), chain_preview=preview, active=active_cnt)
-            )
-            return
-        preview = " → ".join(shorts) if len(shorts) <= 2 else f"{shorts[0]} → … → {shorts[-1]}"
-        self.lbl_chain_info.setText(
-            self.i18n.tr("lbl_chain_count", count=len(shorts), chain_preview=preview, axis=axis_str)
+        nodes = [n for n in self._capture_sel if _maya_cmds.objExists(n)]
+        if self._active_chains and nodes:
+            self._capture_nodes(nodes, self.chk_auto_hierarchy.isChecked(), show_hud=False)
+        else:
+            self._refresh_chain_summary_label()
+
+    # -- what will happen, before it happens ----------------------------------------------
+    def _plan(self, chains: Sequence[Sequence[str]]) -> List[PlanEntry]:
+        return settings_plan(
+            chains, self.collect_settings(), float(self.spin_start.value()), float(self.spin_end.value())
         )
 
-    def _refresh_multi_chain_summary_label(self) -> None:
-        chains = self._active_chains
-        anchors = shared_anchor_flags(chains)
-        skip = self.chk_skip_root.isChecked()
-        active = 0
-        heads: List[str] = []
-        for chain, anchored in zip(chains, anchors):
-            first_active = 1 if (anchored or skip) and len(chain) >= 2 else 0
-            active += len(chain) - first_active
-            heads.append(chain[min(first_active, len(chain) - 1)].rsplit("|", 1)[-1])
-        preview = ", ".join(heads[:3]) + (f", … (+{len(heads) - 3})" if len(heads) > 3 else "")
-        fixed = sorted({c[0].rsplit("|", 1)[-1] for c, a in zip(chains, anchors) if a})
-        key = "lbl_multi_chain_anchor" if fixed else "lbl_multi_chain"
-        self.lbl_chain_info.setText(
-            self.i18n.tr(
-                key,
-                chains=len(chains),
-                active=active,
-                chain_preview=preview,
-                anchor=", ".join(fixed[:2]) + ("…" if len(fixed) > 2 else ""),
-            )
-        )
+    def _show_selected_targets(self) -> None:
+        """Describe the current selection. Nothing is captured: that happens on preview or bake."""
+        try:
+            if is_live_preview_active() or _maya_cmds.play(query=True, state=True):
+                return
+            self._refresh_chain_summary_label(self._targets())
+        except Exception:
+            pass
+
+    def _refresh_chain_summary_label(self, chains: Optional[Sequence[Sequence[str]]] = None) -> None:
+        chains = self._active_chains if chains is None else chains
+        if not chains or not _IN_MAYA:
+            self.lbl_chain_info.setText(self.i18n.tr("lbl_chain_empty"))
+            return
+        try:
+            self.lbl_chain_info.setText(self._describe(chains))
+        except Exception as exc:
+            self.lbl_chain_info.setText(str(exc))
+
+    def _describe(self, chains: Sequence[Sequence[str]]) -> str:
+        tr = self.i18n.tr
+
+        def short(node: str) -> str:
+            return node.rsplit("|", 1)[-1]
+
+        chains = [[n for n in chain if _maya_cmds.objExists(n)] for chain in chains]
+        chains = [c for c in chains if c]
+        plan = self._plan(chains)
+        driven = [e.node for e in plan if e.status == DRIVEN]
+        if not driven:
+            return nothing_to_move(plan)
+        moving = set(driven)
+        if len(chains) == 1:
+            names = [short(n) for n in driven]
+            preview = " → ".join(names) if len(names) <= 2 else f"{names[0]} → … → {names[-1]}"
+            aim = str(self.cmb_aim_override.currentData() or "auto")
+            info = {i.name: i for i in inspect_chain_nodes(chains[0], aim_axis_override=aim)}[driven[0]]
+            text = tr("lbl_plan", active=len(driven), chain_preview=preview)
+            text += tr("lbl_plan_axis", axis=axis_to_label(info.aim_axis))
+        else:
+            heads: List[str] = []
+            for chain, shared in zip(chains, shared_anchor_flags(chains)):
+                first = next((n for n in chain[1 if shared and len(chain) > 1 else 0:] if n in moving), "")
+                if first:
+                    heads.append(short(first))
+            preview = ", ".join(heads[:3]) + (f", … (+{len(heads) - 3})" if len(heads) > 3 else "")
+            text = tr("lbl_plan_strands", chains=len(heads), active=len(driven), chain_preview=preview)
+        fixed = [short(e.node) for e in plan if e.status == FIXED]
+        if fixed:
+            names = ", ".join(fixed[:2]) + ("…" if len(fixed) > 2 else "")
+            text += "\n" + tr("lbl_plan_fixed", count=len(fixed), names=names)
+        return text + self._skipped_text(plan, "\n")
+
+    def _skipped_text(self, plan: Sequence[PlanEntry], before: str) -> str:
+        text = ""
+        for attr, key in (("reason", "lbl_plan_skipped"), ("partly", "lbl_plan_partly")):
+            count = sum(1 for e in plan if getattr(e, attr))
+            if count:
+                text += before + self.i18n.tr(key, count=count, why=skip_text(plan, attr=attr))
+        return text
+
+    def _show_report(self, report: BakeReport) -> None:
+        """What a bake did: how many controllers, how far they moved, what was left out."""
+        tr = self.i18n.tr
+        peaks = []
+        if report.max_overlap_deg > 0.01:
+            peaks.append("{:.1f}°".format(report.max_overlap_deg))
+        if report.max_overlap_units > 0.001:
+            peaks.append(tr("peak_move", value=report.max_overlap_units))
+        if not peaks and report.plan:
+            text, level = tr("status_no_motion"), "error"
+        else:
+            text = tr("status_done", count=report.node_count, peak=" / ".join(peaks) or "-", elapsed=report.elapsed_sec)
+            level = "success"
+        text += self._skipped_text(report.plan, " · ")
+        if report.stacked:
+            text += " · " + tr("status_stacked")
+        self.status_banner.set_status(text, level)
+        self._show_viewport_hud(text)
 
     def _on_select_chain_in_maya(self) -> None:
         if not self._require_maya() or not self._active_chain:
@@ -1431,9 +1654,10 @@ class ApexOverlapWindow(QtWidgets.QWidget):
         valid = [n for n in self._active_chain if _maya_cmds.objExists(n)]
         if valid:
             _maya_cmds.select(valid, replace=True)
+            self._tool_sel = valid
 
     def _on_clear_chain(self) -> None:
-        self._active_chains = []
+        self._active_chains, self._capture_sel, self._tool_sel = [], [], []
         self._refresh_chain_summary_label()
 
     def _on_structural_option_toggled(self, *_args) -> None:
@@ -1457,12 +1681,33 @@ class ApexOverlapWindow(QtWidgets.QWidget):
             end_frame=float(self.spin_end.value()),
             collider_nodes=self._collider_nodes,
         )
+        if not count:
+            raise ValueError(nothing_to_move(self._plan(self._active_chains)))
         self._playback_before = _read_manifest().get("playback") or self._playback_before
         return count
+
+    def _settle_preview(self) -> None:
+        """Play the frames before the range again with the new settings."""
+        try:
+            if not is_live_preview_active() or self.chk_loop_mode.isChecked():
+                return  # a loop settles while it plays
+            playing = bool(_maya_cmds.play(query=True, state=True))
+            if playing:
+                _maya_cmds.play(state=False)
+            try:
+                settle_live_preview(
+                    self.collect_settings(), float(self.spin_start.value()), float(self.spin_end.value())
+                )
+            finally:
+                if playing:
+                    _maya_cmds.play(state=True)
+        except Exception as exc:
+            self.status_banner.set_status(str(exc), "error")
 
     def _on_any_param_changed(self, *_args) -> None:
         if self._syncing_ui or not _IN_MAYA or ui_undo.is_restoring():
             return
+        self._show_preset("")
         self._apply_live_update()
 
     def _apply_live_update(self) -> None:
@@ -1471,6 +1716,7 @@ class ApexOverlapWindow(QtWidgets.QWidget):
                 update_live_parameters(
                     self.collect_settings(), float(self.spin_start.value()), float(self.spin_end.value())
                 )
+                self._settle_timer.start()
         except Exception as exc:
             self.status_banner.set_status(str(exc), "error")
 
@@ -1515,12 +1761,11 @@ class ApexOverlapWindow(QtWidgets.QWidget):
     def _on_bake_overlap(self) -> None:
         if not self._require_maya():
             return
-        # While previewing, bake what is being previewed, whatever happens to be selected right now
-        previewing = is_live_preview_active() and bool(self._active_chains)
-        if not previewing and not self._ensure_chain_from_viewport_or_cache():
-            return
-
         try:
+            # While previewing, bake what is being previewed, whatever happens to be selected right now
+            previewing = is_live_preview_active() and bool(self._active_chains)
+            if not previewing and not self._ensure_chain_from_viewport_or_cache():
+                return
             if is_live_preview_active():
                 stop_live_preview()
                 self._update_live_button_state()
@@ -1543,16 +1788,10 @@ class ApexOverlapWindow(QtWidgets.QWidget):
                 self.status_banner.set_progress(None)
                 if report.baked_nodes:
                     _maya_cmds.select(report.baked_nodes, replace=True)
+                    self._tool_sel = list(report.baked_nodes)
             finally:
                 _maya_cmds.undoInfo(closeChunk=True)
-            msg = self.i18n.tr(
-                "status_done",
-                count=report.node_count,
-                peak=report.max_overlap_deg,
-                elapsed=report.elapsed_sec,
-            )
-            self.status_banner.set_status(msg, "success")
-            self._show_viewport_hud(msg)
+            self._show_report(report)
         except Exception as exc:
             self.status_banner.set_progress(None)
             self.status_banner.set_status(str(exc), "error")
@@ -1819,14 +2058,7 @@ class ApexOverlapWindow(QtWidgets.QWidget):
             )
             self.status_banner.set_progress(None)
             _maya_cmds.select(ctrl, replace=True)
-            msg = self.i18n.tr(
-                "status_done",
-                count=report.node_count,
-                peak=report.max_overlap_deg,
-                elapsed=report.elapsed_sec,
-            )
-            self.status_banner.set_status(msg, "success")
-            self._show_viewport_hud(msg)
+            self._show_report(report)
         except Exception as exc:
             self.status_banner.set_progress(None)
             self.status_banner.set_status(str(exc), "error")
@@ -1950,21 +2182,14 @@ class ApexOverlapWindow(QtWidgets.QWidget):
                 end_frame=float(self.spin_end.value()),
             )
             self._update_live_button_state()
-            msg = self.i18n.tr(
-                "status_done",
-                count=report.node_count,
-                peak=report.max_overlap_deg,
-                elapsed=report.elapsed_sec,
-            )
-            self.status_banner.set_status(msg, "success")
-            self._show_viewport_hud(msg)
+            self._show_report(report)
         except Exception as exc:
             self.status_banner.set_status(str(exc), "error")
 
     def _on_apply_stagger(self) -> None:
-        if not self._ensure_chain_from_viewport_or_cache():
-            return
         try:
+            if not self._ensure_chain_from_viewport_or_cache():
+                return
             settings = self.collect_settings()
             settings.solver_mode = SolverMode.STAGGER.value
             report = bake_chains_overlap(
@@ -1975,14 +2200,7 @@ class ApexOverlapWindow(QtWidgets.QWidget):
                 chain_label="Stagger",
             )
             self._update_live_button_state()
-            msg = self.i18n.tr(
-                "status_done",
-                count=report.node_count,
-                peak=report.max_overlap_deg,
-                elapsed=report.elapsed_sec,
-            )
-            self.status_banner.set_status(msg, "success")
-            self._show_viewport_hud(msg)
+            self._show_report(report)
         except Exception as exc:
             self.status_banner.set_status(str(exc), "error")
 

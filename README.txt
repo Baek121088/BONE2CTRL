@@ -104,13 +104,28 @@ TOOLS & WORKFLOW
              Control Library
   3 Finish   Control Style, Organize
   4 Animate  Picker (AI-Assisted Animation Picker), Apex Overlap (Overlap,
-             Spring/Verlet Physics, Colliders & Surface Jiggle)
+             Spring/Verlet Physics, Colliders & Surface Jiggle), Motion Capture (RGBMoCap)
   Top bar    Character, Character light, Quick Start (step-by-step guide), Settings
 
 UNDO / REDO
 -----------
 Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z) undo and redo both Maya scene edits and
 BONE2CTRL slider/field values together. One slider drag records a single undo step.
+
+모션 캡처 (4 애니메이트 > 모션 캡처)
+1. 'RGBMoCap용으로 내보내기'로 캐릭터를 FBX로 저장합니다. 씬의 본 이름, 리그, 포즈는 바뀌지 않습니다. 숨긴 메쉬는 넣지 않습니다.
+2. RGBMoCap에서 그 FBX를 캐릭터로 불러와 동작을 입히고 Export Character (FBX)로 저장합니다.
+3. 캐릭터에 퀵 리그가 있는 씬에서 그 FBX를 고르고 '동작을 컨트롤러로 옮기기'를 누릅니다.
+FK와 IK에 모두 키가 들어가고, 프레임마다 키가 하나씩 생깁니다. 머리카락, 옷, 얼굴은 움직이지 않습니다.
+바이너리 FBX만 읽습니다. 컨트롤러에 구속이나 애니메이션 레이어가 걸려 있으면 먼저 베이크하거나 지우세요.
+
+Motion capture (4 Animate > Motion Capture)
+1. Export for RGBMoCap writes the character as an FBX. Bone names, rig and pose in the scene do not change. Hidden meshes
+   are left out.
+2. In RGBMoCap, load that FBX as the character, apply the motion and save it with Export Character (FBX).
+3. In a scene where the character has its rig from Quick Menu, choose that FBX and press Put the motion on the controls.
+FK and IK both get keys, one on every frame. Hair, cloth and face do not move.
+Only binary FBX files are read. Bake or remove constraints and animation layers on the controls first.
 
 본 이름을 AI로 짓기 (1 준비 > 본 이름)
 1. 'AI 프롬프트 복사'를 누르고 ChatGPT, Claude, Gemini 같은 AI 채팅에 붙여 넣습니다. 이름 규칙은 위에서 고릅니다.

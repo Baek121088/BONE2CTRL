@@ -6149,4 +6149,180 @@ TR.update({  # AI prompt on the bone name page
         "답변이 중간에 잘렸습니다. AI에게 이어서 써 달라고 한 뒤, 그 부분을 복사해 'AI 답변 붙여 넣기'를 다시 누르세요.",
         '回答が途中で切れています。AI に続きを頼み、その部分をコピーして「AI の回答を貼り付け」をもう一度押してください。',
         '回答被截断了。请让 AI 继续，复制后面的部分，再点击一次“粘贴 AI 回答”。'),
+    'Motion Capture': (
+        '모션 캡처',
+        'モーションキャプチャ',
+        '动作捕捉'),
+    'Send the character to a motion capture tool and bring the motion back onto the controls.': (
+        '캐릭터를 모션 캡처 도구로 보내고, 만든 동작을 컨트롤러로 가져옵니다.',
+        'キャラクターをモーションキャプチャツールに渡し、できた動きをコントローラーに取り込みます。',
+        '把角色送到动作捕捉工具，再把动作带回控制器。'),
+    '1. Character to the capture tool': (
+        '1. 캐릭터를 캡처 도구로 보내기',
+        '1. キャラクターをキャプチャツールへ',
+        '1. 把角色送到捕捉工具'),
+    'Writes this character as an FBX for RGBMoCap. The body bones get the Mixamo names it asks for, in the file only: bone names, rig and pose in the scene stay as they are.': (
+        '이 캐릭터를 RGBMoCap용 FBX로 저장합니다. 몸 본은 RGBMoCap이 요구하는 Mixamo 이름으로 파일 안에서만 바뀝니다. 씬의 본 이름, 리그, 포즈는 그대로입니다.',
+        'このキャラクターを RGBMoCap 用の FBX に保存します。体のボーンは、ファイルの中でだけ RGBMoCap が求める Mixamo 名になります。シーンのボーン名、リグ、ポーズは変わりません。',
+        '把这个角色保存为 RGBMoCap 用的 FBX。身体骨骼只在文件里改成它需要的 Mixamo 名称，场景里的骨骼名称、绑定和姿势保持不变。'),
+    'Export for RGBMoCap…': (
+        'RGBMoCap용으로 내보내기…',
+        'RGBMoCap 用に書き出し…',
+        '导出给 RGBMoCap…'),
+    'In RGBMoCap, load this FBX as the character, apply the motion and use Export Character (FBX).': (
+        'RGBMoCap에서 이 FBX를 캐릭터로 불러와 동작을 입힌 뒤 Export Character (FBX)로 저장하세요.',
+        'RGBMoCap でこの FBX をキャラクターとして読み込み、動きを付けてから Export Character (FBX) で保存してください。',
+        '在 RGBMoCap 里把这个 FBX 作为角色载入，套用动作后用 Export Character (FBX) 保存。'),
+    '2. Motion onto the controls': (
+        '2. 동작을 컨트롤러로 옮기기',
+        '2. 動きをコントローラーへ',
+        '2. 把动作放到控制器上'),
+    'Reads the motion from that FBX and sets keys on the controls of this character, so you can go on editing it by hand. Build the rig in Quick Menu first.': (
+        '그 FBX에서 동작을 읽어 이 캐릭터의 컨트롤러에 키를 넣습니다. 이어서 손으로 고칠 수 있습니다. 퀵 메뉴에서 리그를 먼저 만드세요.',
+        'その FBX から動きを読み、このキャラクターのコントローラーにキーを打ちます。続けて手で直せます。先にクイックメニューでリグを作ってください。',
+        '从那个 FBX 读取动作，并在这个角色的控制器上打关键帧，之后可以继续手动修改。请先在快速菜单里创建绑定。'),
+    'Motion FBX': (
+        '동작 FBX',
+        '動きの FBX',
+        '动作 FBX'),
+    'Choose…': (
+        '찾아보기…',
+        '選択…',
+        '选择…'),
+    'Start frame': (
+        '시작 프레임',
+        '開始フレーム',
+        '起始帧'),
+    'Include the fingers': (
+        '손가락 포함',
+        '指も含める',
+        '包括手指'),
+    'Used when the file has finger motion.': (
+        '파일에 손가락 동작이 있을 때 쓰입니다.',
+        'ファイルに指の動きがあるときに使います。',
+        '文件里有手指动作时使用。'),
+    'Put the motion on the controls': (
+        '동작을 컨트롤러로 옮기기',
+        '動きをコントローラーに入れる',
+        '把动作放到控制器上'),
+    'FK and IK both get the motion. FK is exact; in IK, hands and feet are exact and the upper arm may twist a little differently. Keys before and after the motion are kept, and one undo takes it all back.': (
+        'FK와 IK에 모두 동작이 들어갑니다. FK는 원본과 똑같습니다. IK는 손과 발의 위치가 똑같고, 팔이 비틀린 정도는 조금 다를 수 있습니다. 동작 앞뒤의 키는 남고, 실행 취소 한 번으로 모두 되돌립니다.',
+        'FK と IK の両方に動きが入ります。FK は元の動きと同じです。IK は手と足の位置が同じで、腕のねじれは少し違うことがあります。動きの前後のキーは残り、元に戻す 1 回ですべて戻ります。',
+        'FK 和 IK 都会得到动作。FK 与原动作完全一致；IK 的手脚位置一致，手臂的扭转可能略有不同。动作前后的关键帧会保留，撤销一次即可全部还原。'),
+    'Hair, cloth and face are not part of the motion.': (
+        '머리카락, 옷, 얼굴은 이 동작에 들어 있지 않습니다.',
+        '髪、服、顔はこの動きに含まれません。',
+        '头发、衣服和脸不包含在动作里。'),
+    'Exported: {}': (
+        '내보냄: {}',
+        '書き出しました: {}',
+        '已导出：{}'),
+    'helper bones added in the file: {}': (
+        '파일에만 넣은 보조 본: {}',
+        'ファイルにだけ加えた補助ボーン: {}',
+        '只在文件里添加的辅助骨骼：{}'),
+    'Motion in this file: {:.1f} seconds': (
+        '이 파일의 동작: {:.1f}초',
+        'このファイルの動き: {:.1f} 秒',
+        '这个文件的动作：{:.1f} 秒'),
+    'Choose the motion FBX first.': (
+        '동작 FBX를 먼저 고르세요.',
+        '先に動きの FBX を選んでください。',
+        '请先选择动作 FBX。'),
+    'Motion on {} controls · frames {} to {}': (
+        '컨트롤러 {}개에 동작을 넣었습니다 · 프레임 {}~{}',
+        'コントローラー {} 個に動きを入れました · フレーム {}〜{}',
+        '动作已放到 {} 个控制器上 · 第 {} 到 {} 帧'),
+    'not in the file: {}': (
+        '파일에 없는 부위: {}',
+        'ファイルにない部位: {}',
+        '文件里没有：{}'),
+    'only the first take was used': (
+        '첫 번째 테이크만 사용했습니다',
+        '最初のテイクだけを使いました',
+        '只使用了第一个镜头'),
+    'Preparing the character': (
+        '캐릭터 준비 중',
+        'キャラクターを準備中',
+        '正在准备角色'),
+    'Writing the FBX': (
+        'FBX 쓰는 중',
+        'FBX を書き込み中',
+        '正在写入 FBX'),
+    'Naming the bones': (
+        '본 이름 바꾸는 중',
+        'ボーン名を変更中',
+        '正在命名骨骼'),
+    'Reading the motion': (
+        '동작 읽는 중',
+        '動きを読み込み中',
+        '正在读取动作'),
+    'Preparing the controls': (
+        '컨트롤러 준비 중',
+        'コントローラーを準備中',
+        '正在准备控制器'),
+    'Writing the keys': (
+        '키 쓰는 중',
+        'キーを書き込み中',
+        '正在写入关键帧'),
+    'There is no motion in this FBX.': (
+        '이 FBX에는 동작이 없습니다.',
+        'この FBX には動きがありません。',
+        '这个 FBX 里没有动作。'),
+    'There are no bones in this file.': (
+        '이 파일에는 본이 없습니다.',
+        'このファイルにはボーンがありません。',
+        '这个文件里没有骨骼。'),
+    'This FBX was saved as text (ASCII). Save it as a binary FBX and try again.': (
+        '텍스트(ASCII)로 저장된 FBX입니다. 바이너리 FBX로 저장한 뒤 다시 시도하세요.',
+        'テキスト (ASCII) で保存された FBX です。バイナリ FBX で保存してからやり直してください。',
+        '这个 FBX 是以文本（ASCII）保存的。请保存为二进制 FBX 后再试。'),
+    'This file is not an FBX file.': (
+        'FBX 파일이 아닙니다.',
+        'FBX ファイルではありません。',
+        '这不是 FBX 文件。'),
+    'The FBX file is damaged or incomplete.': (
+        'FBX 파일이 손상되었거나 끝까지 저장되지 않았습니다.',
+        'FBX ファイルが壊れているか、途中までしか保存されていません。',
+        'FBX 文件已损坏或不完整。'),
+    'The body bones in this file were not recognised. Use an FBX made from a character that was exported here, or one with Mixamo bone names.': (
+        '이 파일의 몸 본을 알아보지 못했습니다. 여기서 내보낸 캐릭터로 만든 FBX나 Mixamo 본 이름을 쓰는 FBX를 고르세요.',
+        'このファイルの体のボーンを認識できませんでした。ここから書き出したキャラクターで作った FBX か、Mixamo のボーン名の FBX を使ってください。',
+        '无法识别这个文件里的身体骨骼。请使用由这里导出的角色制作的 FBX，或使用 Mixamo 骨骼名称的 FBX。'),
+    'The hips were not found, so the motion cannot be placed.': (
+        '골반을 찾지 못해 동작을 옮길 수 없습니다.',
+        '腰が見つからないため、動きを取り込めません。',
+        '找不到骨盆，无法放置动作。'),
+    'One bone was found for two body parts. Check the bones in Quick Menu.': (
+        '본 하나가 두 부위로 잡혔습니다. 퀵 메뉴에서 본을 확인하세요.',
+        '1 本のボーンが 2 つの部位として見つかりました。クイックメニューでボーンを確認してください。',
+        '一根骨骼被识别为两个部位。请在快速菜单里检查骨骼。'),
+    'No skinned mesh was found on this character.': (
+        '이 캐릭터에서 본에 연결된 메쉬를 찾지 못했습니다.',
+        'このキャラクターにスキンされたメッシュが見つかりません。',
+        '在这个角色上找不到已蒙皮的网格。'),
+    'Maya could not write the FBX.': (
+        'Maya가 FBX를 쓰지 못했습니다.',
+        'Maya が FBX を書き込めませんでした。',
+        'Maya 无法写入 FBX。'),
+    'This character has no controls yet. Build the rig in Quick Menu first.': (
+        '이 캐릭터에는 아직 컨트롤러가 없습니다. 퀵 메뉴에서 리그를 먼저 만드세요.',
+        'このキャラクターにはまだコントローラーがありません。先にクイックメニューでリグを作ってください。',
+        '这个角色还没有控制器。请先在快速菜单里创建绑定。'),
+    'Maya left the bone {} out of the FBX.': (
+        'Maya가 FBX에 {} 본을 넣지 않았습니다.',
+        'Maya が FBX にボーン {} を入れませんでした。',
+        'Maya 没有把骨骼 {} 写入 FBX。'),
+    'These body bones were not found on this character: {}': (
+        '이 캐릭터에서 다음 몸 본을 찾지 못했습니다: {}',
+        'このキャラクターで次の体のボーンが見つかりません: {}',
+        '在这个角色上找不到这些身体骨骼：{}'),
+    '{} is driven by something other than keys (a constraint or an animation layer, for example). Bake or remove that first.': (
+        '{}이(가) 키가 아닌 것(예: 구속, 애니메이션 레이어)으로 움직이고 있습니다. 먼저 베이크하거나 지우세요.',
+        '{} はキー以外のもの (コンストレイントやアニメーションレイヤーなど) で動いています。先にベイクするか外してください。',
+        '{} 由关键帧以外的东西驱动（例如约束或动画层）。请先烘焙或移除。'),
+    'The meshes of this character are hidden. Show them and try again.': (
+        '이 캐릭터의 메쉬가 숨겨져 있습니다. 보이게 한 뒤 다시 시도하세요.',
+        'このキャラクターのメッシュは非表示になっています。表示してからやり直してください。',
+        '这个角色的网格被隐藏了。请显示后再试。'),
 })

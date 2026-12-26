@@ -18,13 +18,12 @@ import json
 import os
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 from ._np_compat import np
 
 from ..constants import (
     ColliderType,
-    DEFAULT_ANIM_LAYER_PREFIX,
     PLUGIN_FILENAME,
     PREVIEW_GROUP_NAME,
     ROTATE_ORDER_TO_INDEX,
@@ -32,13 +31,22 @@ from ..constants import (
     SolverMode,
 )
 from ..presets import OverlapSettings
-from .hierarchy import flatten_chains, inspect_chain_nodes, shared_anchor_flags
+from . import earlier_bakes
+from .hierarchy import (
+    DRIVEN,
+    PlanEntry,
+    _is_descendant_of,
+    flatten_chains,
+    get_maya_fps,
+    inspect_chain_nodes,
+    plan_chains,
+)
 from .math_utils import FalloffRamp
 from ..i18n import msg
 
 
 MANIFEST_ATTR = "apexPreviewManifestJson"
-REQUIRED_PLUGIN_VERSION = "2.3.0"
+REQUIRED_PLUGIN_VERSION = "2.4.0"
 
 _SOLVER_MODE_INDEX = {SolverMode.KINETIC.value: 0, SolverMode.SPRING.value: 1, SolverMode.VERLET.value: 2}
 _COLLIDER_SHAPE_INDEX = {ColliderType.SPHERE.value: 0, ColliderType.CAPSULE.value: 1, ColliderType.MESH.value: 2}
@@ -51,6 +59,9 @@ _SOLVER_OUTPUTS = {
     "tx": "outTranslateX", "ty": "outTranslateY", "tz": "outTranslateZ",
     "sx": "outScaleX", "sy": "outScaleY", "sz": "outScaleZ",
 }
+
+# Played before the range, so it begins in motion. Gravity and wind need longer to come to rest.
+LEAD_IN_SECONDS, LEAD_IN_SECONDS_FORCES = 1.0, 2.0
 
 # Loop mode: passes are repeated until two in a row agree this closely (deg / units)
 LOOP_SETTLE_TOLERANCE = 0.01
@@ -72,8 +83,9 @@ class ChainRecording:
     frames: np.ndarray
     channels: List[RecordedChannel] = field(default_factory=list)
     rotate_orders: Dict[str, str] = field(default_factory=dict)
-    # Earlier ApexOverlap layers of these controllers: muted in the preview, so also after the bake
-    superseded_layers: List[str] = field(default_factory=list)
+    # Channels whose earlier overlap was not heard while recording, so it must not be heard after the bake either
+    replaces: List[str] = field(default_factory=list)
+    plan: List[PlanEntry] = field(default_factory=list)
 
 
 def ensure_solver_plugin_loaded() -> bool:
@@ -150,32 +162,27 @@ def _write_manifest(manifest: Dict) -> None:
     cmds.setAttr(f"{PREVIEW_GROUP_NAME}.{MANIFEST_ATTR}", json.dumps(manifest), type="string")
 
 
-def find_superseded_layers(driven_nodes: Sequence[str]) -> List[str]:
-    """Unmuted ApexOverlap layers of an earlier bake that key any of `driven_nodes`.
+def settings_plan(
+    chains: Sequence[Sequence[str]], settings: OverlapSettings, start_frame: float, end_frame: float
+) -> List[PlanEntry]:
+    """What a preview or bake with these settings does with every controller of `chains`."""
+    return plan_chains(
+        chains, settings.skip_root, settings.overlap_rotation, settings.overlap_translation, start_frame, end_frame
+    )
 
-    Fixed anchors are not in `driven_nodes`: their own earlier bake has to keep playing.
-    """
+
+def replaced_plugs(plan: Sequence[PlanEntry], settings: OverlapSettings) -> List[str]:
+    """The channels a new overlap takes over from an earlier one. Fixed anchors keep theirs."""
     import maya.cmds as cmds
 
-    driven = set(cmds.ls(list(driven_nodes), long=True) or []) if driven_nodes else set()
-    found: List[str] = []
-    for lyr in cmds.ls(type="animLayer") or []:
-        if not lyr.startswith(DEFAULT_ANIM_LAYER_PREFIX) or cmds.animLayer(lyr, query=True, mute=True):
-            continue
-        owners = {a.split(".", 1)[0] for a in cmds.animLayer(lyr, query=True, attribute=True) or []}
-        if owners and driven.intersection(cmds.ls(sorted(owners), long=True) or []):
-            found.append(lyr)
-    return found
-
-
-def driven_chain_nodes(chains: Sequence[Sequence[str]], skip_root: bool) -> List[str]:
-    """Every controller that gets overlap (i.e. without fixed roots / shared fork anchors)."""
-    return flatten_chains(
-        [
-            list(chain)[1:] if (skip_root or anchored) else list(chain)
-            for chain, anchored in zip(chains, shared_anchor_flags(chains))
-        ]
-    )
+    attrs = SCL_ATTRS
+    if settings.overlap_translation:
+        attrs = POS_ATTRS + attrs
+    if settings.overlap_rotation:
+        attrs = ROT_ATTRS + attrs
+    return [
+        f"{e.node}.{a}" for e in plan if e.status == DRIVEN for a in attrs if cmds.objExists(f"{e.node}.{a}")
+    ]
 
 
 def start_live_preview(
@@ -221,17 +228,61 @@ def start_live_preview_chains(
     cmds.playbackOptions(edit=True, playbackSpeed=0)
     cmds.playbackOptions(edit=True, maxPlaybackSpeed=1)
 
-    if settings.loop_enabled:
-        # Show the settled cycle right away instead of a first pass that starts from rest
-        frames = _frame_range(start_frame, end_frame)
-        now = float(cmds.currentTime(query=True))
-        with _undo_paused(), _refresh_suspended():
-            _play_settled(_driven_plugs(manifest, settings), frames, settings)
+    settle_live_preview(settings, start_frame, end_frame)
+    return count
+
+
+def settle_live_preview(settings: OverlapSettings, start_frame: float, end_frame: float) -> None:
+    """Bring a running preview into the state the bake starts from, and back to the current frame.
+
+    Needed after building it and after a setting changed: the first frame depends on the motion before it.
+    """
+    import maya.cmds as cmds
+
+    manifest = _read_manifest()
+    if not manifest.get("solvers") or not (settings.loop_enabled or settings.lead_in):
+        return
+    frames = _frame_range(start_frame, end_frame)
+    now = float(cmds.currentTime(query=True))
+    with _undo_paused(), _refresh_suspended():
+        try:
+            if settings.loop_enabled and len(frames) > 2:
+                # Show the settled cycle right away instead of a first pass that starts from rest
+                _play_settled(_driven_plugs(manifest, settings), frames, settings)
+            else:
+                _play_lead_in(manifest, settings, frames[0])
             for f in frames[frames < now]:
                 cmds.currentTime(float(f), edit=True)
-                _read_plugs([f"{e['node']}.outRotateX" for e in manifest["solvers"]])
+                _read_plugs(_solver_plugs(manifest))
+        finally:
             cmds.currentTime(now, edit=True)
-    return count
+
+
+def _solver_plugs(manifest: Dict) -> List[str]:
+    return [f"{e['node']}.outRotateX" for e in manifest["solvers"]]
+
+
+def _play_lead_in(manifest: Dict, settings: OverlapSettings, start_frame: float) -> None:
+    """Play the frames before the range. Every solver remembers how it arrives at the start frame."""
+    import maya.cmds as cmds
+
+    if settings.loop_enabled or not settings.lead_in:
+        return
+    forces = settings.gravity or settings.wind_strength or settings.wind_rig_node
+    seconds = LEAD_IN_SECONDS_FORCES if forces else LEAD_IN_SECONDS
+    count = max(1, int(round(seconds * get_maya_fps())))
+    solvers = [e["node"] for e in manifest["solvers"]]
+    cmds.currentTime(float(start_frame) - count, edit=True)
+    for solver in solvers:
+        cmds.setAttr(f"{solver}.prerollStart", float(start_frame) - count)
+        cmds.setAttr(f"{solver}.prerolling", True)
+    try:
+        for i in range(count + 1):
+            cmds.currentTime(float(start_frame) - count + i, edit=True)
+            _read_plugs(_solver_plugs(manifest))
+    finally:
+        for solver in solvers:
+            cmds.setAttr(f"{solver}.prerolling", False)
 
 
 def _build_preview_network(
@@ -269,16 +320,16 @@ def _build_preview_network(
         "created_nodes": [],
         "saved_connections": [],   # [{"src": ..., "dst": ...}]
         "saved_values": [],        # [{"plug": ..., "val": ...}]
-        "muted_layers": [],
+        "hidden": [],              # earlier overlap of these channels, see earlier_bakes.hide()
     }
 
+    plan = settings_plan(names, settings, start_frame, end_frame)
+    driven = {entry.node for entry in plan if entry.status == DRIVEN}
     active_count = 0
     try:
-        # Mute any previous ApexOverlap animLayers targeting this chain so Live Preview
-        # never double-overlaps on top of an earlier baked pass (restored cleanly on stop)!
-        for lyr in find_superseded_layers(driven_chain_nodes(names, settings.skip_root)):
-            cmds.animLayer(lyr, edit=True, mute=True)
-            manifest["muted_layers"].append(lyr)
+        # Never overlap on top of an earlier bake of the same channels (restored cleanly on stop).
+        # Every other channel of that bake keeps playing.
+        manifest["hidden"] = earlier_bakes.hide(replaced_plugs(plan, settings))
 
         # Measure bone lengths, aim axes and offsets at the start frame, so the result never
         # depends on which frame the preview (or the bake) happened to be started from.
@@ -288,43 +339,25 @@ def _build_preview_network(
             chain_infos = [
                 inspect_chain_nodes(chain, aim_axis_override=settings.aim_axis_override) for chain in names
             ]
-            rest_offsets = [_measure_rest_offsets(infos) for infos in chain_infos]
         finally:
             cmds.currentTime(now, edit=True)
 
         colliders = _collider_sources(collider_nodes)
-        for infos, offsets, forced_anchor in zip(chain_infos, rest_offsets, shared_anchor_flags(names)):
-            active_count += _build_chain_preview(
-                grp, manifest, infos, offsets, settings, colliders, skip_root=settings.skip_root or forced_anchor
-            )
+        for infos in chain_infos:
+            active_count += _build_chain_preview(grp, manifest, infos, settings, colliders, driven)
 
         _write_manifest(manifest)
         update_live_parameters(settings, start_frame, end_frame)
         # Evaluate once, so every solver starts from the pose at the current frame
-        _read_plugs([f"{e['node']}.outRotateX" for e in manifest["solvers"]])
+        _read_plugs(_solver_plugs(manifest))
     except Exception:
         _write_manifest(manifest)
         stop_live_preview()
         raise
 
+    if not active_count:
+        stop_live_preview()  # nothing to show: do not leave an empty preview running
     return active_count
-
-
-def _measure_rest_offsets(infos: Sequence) -> List[Optional[List[float]]]:
-    """Static offset between each controller's Maya parent and the previous chain controller."""
-    import maya.cmds as cmds
-
-    offsets: List[Optional[List[float]]] = []
-    for idx, info in enumerate(infos):
-        if idx == 0 or not info.has_parent_in_chain:
-            offsets.append(None)
-            continue
-        parent_m = np.asarray(cmds.getAttr(f"{info.name}.parentMatrix[0]"), dtype=np.float64).reshape(4, 4)
-        prev_inv = np.asarray(
-            cmds.getAttr(f"{infos[idx - 1].name}.worldInverseMatrix[0]"), dtype=np.float64
-        ).reshape(4, 4)
-        offsets.append((parent_m @ prev_inv).reshape(16).tolist())
-    return offsets
 
 
 def _collider_sources(collider_nodes: Sequence[str]) -> List[Dict]:
@@ -465,9 +498,10 @@ def record_live_preview(
     import maya.cmds as cmds
 
     frames = _frame_range(start_frame, end_frame)
-    rec = ChainRecording(frames=frames)
     if is_live_preview_active():
         stop_live_preview()
+    rec = ChainRecording(frames=frames, plan=settings_plan(chains, settings, frames[0], frames[-1]))
+    rec.replaces = replaced_plugs(rec.plan, settings)
 
     saved_time = cmds.currentTime(query=True)
     saved_sel = cmds.ls(selection=True, long=True) or []
@@ -476,12 +510,12 @@ def record_live_preview(
             if not _build_preview_network(chains, settings, frames[0], frames[-1], collider_nodes):
                 return rec
             manifest = _read_manifest()
-            rec.superseded_layers = list(manifest["muted_layers"])
             rec.rotate_orders = {e["target_ctrl"]: e["rotate_order"] for e in manifest["solvers"]}
             plugs = _driven_plugs(manifest, settings)
             if settings.loop_enabled and len(frames) > 2:
                 values, source = _play_settled(plugs, frames, settings, progress_cb)
             else:
+                _play_lead_in(manifest, settings, frames[0])
                 values, source = _play_pass(plugs, frames, progress_cb)
         finally:
             stop_live_preview()
@@ -501,27 +535,33 @@ def _build_chain_preview(
     grp: str,
     manifest: Dict,
     infos: Sequence,
-    rest_offsets: Sequence[Optional[List[float]]],
     settings: OverlapSettings,
     colliders: Sequence[Dict],
-    skip_root: bool,
+    driven: Set[str],
 ) -> int:
-    """Create proxy + solver nodes for one chain, recording everything into `manifest`."""
+    """Create proxy + solver nodes for one chain, recording everything into `manifest`.
+
+    Controllers that are not in `driven` keep their own animation. The next one follows them as they really move.
+    """
     import maya.cmds as cmds
 
     ramp = FalloffRamp(settings.normalized_ramp_points())
     ramp_vals = ramp.sample_chain(len(infos))
 
-    prev_solver_node: Optional[str] = None
+    prev: Optional[Tuple[str, str]] = None  # (controller, solver) of the driven controller above
     active_count = 0
-
-    already_driven = {entry.get("target_ctrl", "") for entry in manifest["solvers"]}
+    solver_of = {entry["target_ctrl"]: entry["node"] for entry in manifest["solvers"]}
+    z_up = cmds.upAxis(query=True, axis=True) == "z"
+    lengths = [float(info.segment_length) for info in infos]
+    # Tiny end bones must not whip, but a small character has to move like a large one
+    shortest = min(1.0, 0.25 * sum(lengths) / len(lengths)) if lengths else 1.0
 
     for idx, info in enumerate(infos):
         node = info.name
-        if (idx == 0 and skip_root) or node in already_driven:
-            # Fixed anchor (or a controller another chain's solver already drives)
-            prev_solver_node = None
+        if node in solver_of:
+            prev = (node, solver_of[node])  # already driven as part of another chain
+            continue
+        if node not in driven:
             continue
 
         short = node.rsplit("|", 1)[-1].replace(":", "_")
@@ -561,6 +601,8 @@ def _build_chain_preview(
         if settings.overlap_rotation:
             wanted = ROT_ATTRS + wanted
         drive_attrs = [a for a in wanted if getattr(info.channels, a)]
+        if not all(a in drive_attrs for a in SCL_ATTRS):
+            drive_attrs = [a for a in drive_attrs if a not in SCL_ATTRS]  # no stretch on a locked axis
 
         drive_set = set(drive_attrs)
         for attr in drive_attrs:
@@ -585,17 +627,23 @@ def _build_chain_preview(
         # In Maya 2025, `node.parentMatrix[0]` & `node.parentInverseMatrix[0]` ALREADY include `offsetParentMatrix`!
         parent_inv_plug = f"{node}.parentInverseMatrix[0]"
 
-        # Compose target world matrix: target_proxy.matrix * (parentMatrix or rest_offset * prev_solver.outWorldMatrix)
+        # Compose target world matrix: target_proxy.matrix * the parent as the overlap above leaves it.
+        # Everything between two solvers (offset groups, controllers left out of the chain) is read live.
         mult_mat = cmds.createNode("multMatrix", name=f"apexPrevMult_{short}")
         manifest["created_nodes"].append(mult_mat)
         cmds.connectAttr(f"{target_proxy}.matrix", f"{mult_mat}.matrixIn[0]", force=True)
-
-        if rest_offsets[idx] is not None and prev_solver_node is not None:
-            # Preserve exact static offset between prev_ctrl and node's Maya parent (including OPM / offset groups)!
-            cmds.setAttr(f"{mult_mat}.matrixIn[1]", rest_offsets[idx], type="matrix")
-            cmds.connectAttr(f"{prev_solver_node}.outWorldMatrix", f"{mult_mat}.matrixIn[2]", force=True)
-        else:
-            cmds.connectAttr(f"{node}.parentMatrix[0]", f"{mult_mat}.matrixIn[1]", force=True)
+        cmds.connectAttr(f"{node}.parentMatrix[0]", f"{mult_mat}.matrixIn[1]", force=True)
+        clean_parent_plug = f"{node}.parentMatrix[0]"
+        above = prev if prev and _is_descendant_of(node, prev[0]) else None
+        if above:
+            # Swap the real controller above for its solver result, which has no squash & stretch in it
+            clean = cmds.createNode("multMatrix", name=f"apexPrevParent_{short}")
+            manifest["created_nodes"].append(clean)
+            cmds.connectAttr(f"{node}.parentMatrix[0]", f"{clean}.matrixIn[0]", force=True)
+            for mtx, first in ((mult_mat, 2), (clean, 1)):
+                cmds.connectAttr(f"{above[0]}.worldInverseMatrix[0]", f"{mtx}.matrixIn[{first}]", force=True)
+                cmds.connectAttr(f"{above[1]}.outWorldMatrix", f"{mtx}.matrixIn[{first + 1}]", force=True)
+            clean_parent_plug = f"{clean}.matrixSum"
 
         # 2. Create native Maya 2025 MPxNode (`kallosOverlapSolver`)
         solver = cmds.createNode(SOLVER_NODE_TYPE, name=f"apexPrevSolver_{short}")
@@ -610,7 +658,8 @@ def _build_chain_preview(
                 "proxy": target_proxy,
                 "channels": drive_attrs,
                 "rotate_order": info.rotate_order,
-                "segment_length": max(0.2, float(info.segment_length)),
+                "segment_length": float(info.segment_length),
+                "scale_norm": max(shortest, float(info.segment_length)),
             }
         )
 
@@ -627,7 +676,12 @@ def _build_chain_preview(
         cmds.connectAttr(parent_inv_plug, f"{solver}.parentInverseMatrix", force=True)
         cmds.connectAttr(f"{target_proxy}.matrix", f"{solver}.sourceMatrix", force=True)
         cmds.setAttr(f"{solver}.rotateOrder", ro_idx)
-        cmds.setAttr(f"{solver}.segmentLength", max(0.2, float(info.segment_length)))
+        cmds.connectAttr(clean_parent_plug, f"{solver}.cleanParentMatrix", force=True)
+        if above:
+            cmds.connectAttr(f"{above[1]}.outAxial", f"{solver}.parentAxial", force=True)
+        free = sum(1 << i for i, a in enumerate(ROT_ATTRS + POS_ATTRS) if getattr(info.channels, a))
+        cmds.setAttr(f"{solver}.freeMask", free + (64 if "sx" in drive_attrs else 0))
+        cmds.setAttr(f"{solver}.zUp", z_up)
         cmds.setAttr(
             f"{solver}.aimAxis",
             float(info.aim_axis[0]),
@@ -659,7 +713,7 @@ def _build_chain_preview(
         for attr in drive_attrs:
             cmds.connectAttr(f"{solver}.{_SOLVER_OUTPUTS[attr]}", f"{node}.{attr}", force=True)
 
-        prev_solver_node = solver
+        prev = (node, solver)
         active_count += 1
 
     return active_count
@@ -747,7 +801,10 @@ def update_live_parameters(
         if end_frame is not None:
             cmds.setAttr(f"{solver}.endFrame", float(end_frame))
         seg_l = float(entry.get("segment_length", 5.0))
-        cmds.setAttr(f"{solver}.segmentLength", max(0.2, seg_l if settings.adaptive_scale else 10.0))
+        cmds.setAttr(f"{solver}.segmentLength", seg_l if settings.adaptive_scale else 10.0)
+        cmds.setAttr(
+            f"{solver}.scaleNorm", float(entry.get("scale_norm", seg_l)) if settings.adaptive_scale else 10.0
+        )
         if cmds.attributeQuery("substeps", node=solver, exists=True):
             cmds.setAttr(f"{solver}.substeps", max(2, min(16, int(settings.substeps))))
         if cmds.attributeQuery("axisScale", node=solver, exists=True):
@@ -821,13 +878,8 @@ def stop_live_preview() -> bool:
         except Exception:
             pass
 
-    # 5. Restore any previously muted ApexOverlap layers
-    for lyr in manifest.get("muted_layers", []):
-        if lyr and cmds.objExists(lyr):
-            try:
-                cmds.animLayer(lyr, edit=True, mute=False)
-            except Exception:
-                pass
+    # 5. Let the overlap baked earlier be heard again
+    earlier_bakes.show(manifest.get("hidden", []))
 
     # 6. Give the animator's playback speed back
     if manifest.get("playback"):

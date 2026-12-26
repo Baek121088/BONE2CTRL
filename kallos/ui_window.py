@@ -63,7 +63,7 @@ from . import char_light, layers, ui_undo
 from .ui_ai import AiPanel
 from .ui_character import CharacterBox
 from .ui_state import InputTracker
-from .math_utils import SHAPES, short_name
+from .math_utils import SHAPES, resolve_path, short_name
 from .ui_style import (
     BUTTON_HEIGHT,
     FloatSliderRow,
@@ -111,6 +111,7 @@ NAV = (
     ("4  Animate", (
         ("picker", "Picker", "Animation picker: click buttons to select controls. AI can lay the buttons out for you."),
         ("overlap", "Apex Overlap", "Overlap, spring physics and surface jiggle for tails, hair, cloth and more."),
+        ("mocap", "Motion Capture", "Send the character to a motion capture tool and bring the motion back onto the controls."),
     )),
 )
 
@@ -919,6 +920,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             "organize": (self._build_organizer_page, self._refresh_organizer_scan),
             "picker": (self._build_picker_page, self._open_picker),
             "overlap": (self._build_overlap_page, self._open_overlap),
+            "mocap": (self._build_mocap_page, None),
         }
         self._page_meta = {}
         for _sec, pages in NAV + (("", TOP_PAGES),):
@@ -2378,6 +2380,78 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self.mir_result.setFont(QtGui.QFont("Consolas", 9))
         al.addWidget(self.mir_result, 1)
         return self._page("mirror", n_g, o_g, a_g, "stretch")
+
+    # =========================================================================
+    # Page: Motion capture
+    # =========================================================================
+    def _build_mocap_page(self):
+        e_g, el = self._group(T("1. Character to the capture tool"),
+                              T("Writes this character as an FBX for RGBMoCap. The body bones get the Mixamo names it asks for, "
+                                "in the file only: bone names, rig and pose in the scene stay as they are."))
+        el.addWidget(self._btn(T("Export for RGBMoCap…"), self._mc_export, primary=True))
+        el.addWidget(self._note(T("In RGBMoCap, load this FBX as the character, apply the motion and use Export Character "
+                                  "(FBX).")))
+
+        i_g, il = self._group(T("2. Motion onto the controls"),
+                              T("Reads the motion from that FBX and sets keys on the controls of this character, so you can go "
+                                "on editing it by hand. Build the rig in Quick Menu first."))
+        self.mc_file = QtWidgets.QLineEdit()
+        self.mc_file.setPlaceholderText(T("Motion FBX"))
+        browse = self._btn(T("Choose…"), self._mc_choose)
+        il.addLayout(self._row(self.mc_file, browse, stretches=(3, 1)))
+        self.mc_start = NoWheelSpinBox()
+        self.mc_start.setRange(-100000, 1000000)
+        self.mc_start.setValue(1)
+        f = self._form()
+        f.addRow(T("Start frame"), self.mc_start)
+        il.addLayout(f)
+        self.mc_fingers = self._check(T("Include the fingers"), True, T("Used when the file has finger motion."))
+        il.addWidget(self.mc_fingers)
+        il.addWidget(self._btn(T("Put the motion on the controls"), self._mc_apply, primary=True))
+        il.addWidget(self._note(T("FK and IK both get the motion. FK is exact; in IK, hands and feet are exact and the upper arm "
+                                  "may twist a little differently. Keys before and after the motion are kept, and one undo "
+                                  "takes it all back.")))
+        il.addWidget(self._note(T("Hair, cloth and face are not part of the motion.")))
+        return self._page("mocap", e_g, i_g)
+
+    def _mc_export(self):
+        from . import mocap
+
+        start = os.path.dirname(self.mc_file.text().strip()) or cmds.workspace(q=True, rootDirectory=True) or ""
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, T("Export for RGBMoCap…"), os.path.join(start, "character.fbx"), "FBX (*.fbx)")
+        if not path:
+            return
+        if not path.lower().endswith(".fbx"):
+            path += ".fbx"
+        done = self._with_loading(T("Export for RGBMoCap…"), lambda p: mocap.export_character(path, progress=p))
+        msg = T("Exported: {}").format(os.path.basename(path))
+        if done["added"]:
+            msg += " · " + T("helper bones added in the file: {}").format(", ".join(done["added"]))
+        self._toast(msg)
+
+    def _mc_choose(self):
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, T("Motion FBX"), os.path.dirname(self.mc_file.text().strip()), "FBX (*.fbx)")
+        if path:
+            self.mc_file.setText(path)
+            from . import mocap
+            self._toast(T("Motion in this file: {:.1f} seconds").format(mocap.look(path)["seconds"]))
+
+    def _mc_apply(self):
+        from . import mocap
+
+        path = self.mc_file.text().strip().strip('"')
+        if not os.path.isfile(path):
+            raise RuntimeError(T("Choose the motion FBX first."))
+        done = self._with_loading(T("Put the motion on the controls"), lambda p: mocap.apply(
+            path, start=self.mc_start.value(), fingers=self.mc_fingers.isChecked(), progress=p))
+        msg = T("Motion on {} controls · frames {} to {}").format(done["controls"], done["first"], done["last"])
+        if done["missing"]:
+            msg += " · " + T("not in the file: {}").format(", ".join(done["missing"]))
+        if done["more_layers"]:
+            msg += " · " + T("only the first take was used")
+        self._toast(msg)
 
     # =========================================================================
     # Page: Control style
@@ -4082,7 +4156,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             raise RuntimeError(T("{} has no Quick Rig.").format(character.label(character.meant())))
         mains = []
         for r in rigs:
-            m = quick_rig._read(r, "rtQuickRigMain")
+            m = resolve_path(quick_rig._read(r, "rtQuickRigMain"))
             mains.append(m if (m and cmds.objExists(m)) else r)
         cmds.select(mains, replace=True)
 
