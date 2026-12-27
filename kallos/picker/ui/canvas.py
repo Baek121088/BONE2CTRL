@@ -11,6 +11,7 @@ from kallos.qt_compat import (
     QtWidgets,
     event_global_pos,
     event_pos,
+    enum_int,
     exec_qt,
     qt_enum,
     text_width,
@@ -18,6 +19,7 @@ from kallos.qt_compat import (
 
 from kallos.picker.i18n import t
 
+from kallos.picker.core.layout import FEET
 from kallos.picker.core.models import (
     BackgroundLayer,
     PickerButtonData,
@@ -32,6 +34,20 @@ from kallos.picker.ui.shapes import build_shape_path, paint_shape_accent
 
 MIN_ZOOM = 0.55
 MAX_ZOOM = 4.50
+# Where the text goes when the middle of a shape is not the middle of its box, in parts of the width and height
+_TEXT_AT = {"hand_ik_r": (0.0, 0.10), "hand_ik_l": (0.0, 0.10), "toe_arc_l": (-0.17, -0.40), "toe_arc_r": (0.17, -0.40),
+            "ball_pad": (0.0, -0.07), "heel_cup": (0.0, 0.08), "foot_edge_l": (-0.10, 0.0), "foot_edge_r": (0.10, 0.0)}
+
+
+def _fit(font: QtGui.QFont, text: str, width: float) -> QtGui.QFont:
+    """A label that is a little too long gets smaller letters rather than an ellipsis."""
+    size = font.pixelSize()
+    while size > 7 and text_width(QtGui.QFontMetrics(font), text) > width:
+        size -= 1
+        font.setPixelSize(size)
+    return font
+_NOTHING = {"hands": "This character has no hand controllers.", FEET: "This character has no controllers of its own for "
+            "the heel, ball or toes."}
 
 
 def _contrast_text_color(bg_hex: str) -> QtGui.QColor:
@@ -71,6 +87,7 @@ class PickerCanvas(QtWidgets.QWidget):
     edit_button_requested = QtCore.Signal(str)  # button_id
     assign_selection_to_button_requested = QtCore.Signal(str)  # button_id
     assign_selection_to_slot_requested = QtCore.Signal(str)  # slot_id
+    entered = QtCore.Signal()  # the mouse came to the picker
     limb_mode_toggle_requested = QtCore.Signal(str)  # limb_group: arm_r|arm_l|leg_r|leg_l
     ai_assign_requested = QtCore.Signal()
     zoom_changed = QtCore.Signal(float)
@@ -90,6 +107,8 @@ class PickerCanvas(QtWidgets.QWidget):
         self._show_template_guides: bool = True
         self._button_opacity: float = 0.90  # 0.15 .. 1.00 (vivid by default, user-adjustable)
         self._selected_button_ids: Set[str] = set()
+        self._absent: Set[str] = set()
+        self._all_absent = False
         self._hovered_button_id: Optional[str] = None
         self._hovered_slot_id: Optional[str] = None
 
@@ -172,7 +191,16 @@ class PickerCanvas(QtWidgets.QWidget):
     def _section_buttons(self) -> List[PickerButtonData]:
         if not self._page:
             return []
-        return self._page.buttons_for_section(self._active_section)
+        rows = self._page.buttons_for_section(self._active_section)
+        if self._absent and not self._all_absent:
+            rows = [b for b in rows if b.is_custom or b.button_id not in self._absent]
+        return rows
+
+    def set_absent(self, button_ids: Set[str], everything: bool) -> None:
+        """Buttons whose controllers are not in the scene: not shown, or all faint when it is another scene."""
+        if (button_ids, everything) != (self._absent, self._all_absent):
+            self._absent, self._all_absent = set(button_ids), everything
+            self.update()
 
     def _display_label_for_item(
         self, label: str, shape: str, limb_group: str
@@ -411,7 +439,7 @@ class PickerCanvas(QtWidgets.QWidget):
             sec = self._preset_def.get_section(self._active_section)
             if sec and sec.canvas_aspect > 0:
                 return sec.canvas_aspect
-        if self._active_section == "hands":
+        if self._active_section in ("hands", FEET):
             return 1.38
         return 0.80
 
@@ -507,14 +535,20 @@ class PickerCanvas(QtWidgets.QWidget):
                 return btn
         return None
 
+    def _guides_on(self) -> bool:
+        """Empty slots only show where the user fills them by hand. On a page that was filled from the scene an empty
+        slot means that the character has no such controller."""
+        return self._show_template_guides and not (self._page is not None and self._page.auto_filled)
+
     def _unassigned_slots(self) -> List[PresetSlotDefinition]:
-        if not self._show_template_guides or not self._preset_def or not self._page:
+        if not self._guides_on() or not self._preset_def or not self._page:
             return []
         used = {b.slot_id for b in self._page.buttons if b.slot_id}
         return [
             s
             for s in self._preset_def.slots
             if s.section == self._active_section
+            and not s.optional
             and s.slot_id not in used
             and self._page.is_visible_for_limb_mode(s.limb_group, s.limb_mode)
         ]
@@ -570,9 +604,29 @@ class PickerCanvas(QtWidgets.QWidget):
             painter.restore()
 
         if self._page:
+            self._paint_nothing(painter)
             self._paint_hud_badges(painter)
 
         painter.end()
+
+    def _paint_nothing(self, painter: QtGui.QPainter) -> None:
+        """A page that the scene has nothing for says so, instead of being a silent picture."""
+        text = _NOTHING.get(self._active_section)
+        if not text or not self._page.auto_filled or self._section_buttons():
+            return
+        painter.save()
+        painter.setFont(_ui_font(9))
+        fm = QtGui.QFontMetrics(painter.font())
+        w = min(self.width() - 40.0, text_width(fm, t(text)) + 32.0)
+        box = QtCore.QRectF((self.width() - w) / 2, self.height() / 2 - 22, w, 44)
+        painter.setBrush(QtGui.QColor(30, 30, 30, 225))
+        painter.setPen(QtGui.QPen(QtGui.QColor("#525252"), 1))
+        painter.drawRoundedRect(box, 6, 6)
+        painter.setPen(QtGui.QColor("#D8D8D8"))
+        flags = enum_int(qt_enum(QtCore.Qt, "AlignmentFlag", "AlignCenter")) | \
+            enum_int(qt_enum(QtCore.Qt, "TextFlag", "TextWordWrap"))
+        painter.drawText(box.adjusted(10, 2, -10, -2), flags, t(text))
+        painter.restore()
 
     def _paint_background_layers(self, painter: QtGui.QPainter) -> None:
         canvas_r = self.image_rect()
@@ -608,7 +662,7 @@ class PickerCanvas(QtWidgets.QWidget):
                 painter.setFont(font)
                 painter.setPen(QtGui.QColor("#B8B8B8"))
                 cap_rect = QtCore.QRectF(lx, target_rect.bottom() + 4 * self._zoom, lw, 20 * self._zoom)
-                painter.drawText(cap_rect, qt_enum(QtCore.Qt, "AlignmentFlag", "AlignCenter"), layer.label)
+                painter.drawText(cap_rect, qt_enum(QtCore.Qt, "AlignmentFlag", "AlignCenter"), t(layer.label))
                 painter.restore()
 
     def _paint_ik_guides(self, painter: QtGui.QPainter) -> None:
@@ -618,7 +672,7 @@ class PickerCanvas(QtWidgets.QWidget):
 
         # Collect positions only for limbs currently in IK display mode
         pos_by_slot: Dict[str, Tuple[float, float]] = {}
-        if self._show_template_guides and self._preset_def:
+        if self._guides_on() and self._preset_def:
             for slot in self._preset_def.slots:
                 if (
                     slot.section == "body"
@@ -768,15 +822,15 @@ class PickerCanvas(QtWidgets.QWidget):
         base_pt = 7.2 if is_finger else (7.0 if min(w, h) < 26 else 7.8)
         font = _ui_font(max(6, int(round(base_pt * scale_boost))))
         font.setWeight(qt_enum(QtGui.QFont, "Weight", "DemiBold"))
-        painter.setFont(font)
+        text_w = max(w, h * 0.95) if (abs(slot.rotation) > 25 and not is_finger) else max(w, 24.0)
+        painter.setFont(_fit(font, disp_label, text_w - 2))
 
         text_col = _contrast_text_color(base.name()) if fill_alpha > 110 else QtGui.QColor("#F0F0F0")
         text_col.setAlpha(text_alpha)
         painter.setPen(text_col)
-        text_w = max(w, h * 0.95) if (abs(slot.rotation) > 25 and not is_finger) else max(w, 24.0)
-        y_off = h * 0.10 if slot.shape in ("hand_ik_r", "hand_ik_l") else 0.0
+        dx, dy = _TEXT_AT.get(slot.shape, (0.0, 0.0))
         painter.drawText(
-            QtCore.QRectF(-text_w * 0.5, -h * 0.5 + y_off, text_w, h),
+            QtCore.QRectF(-text_w * 0.5 + dx * w, -h * 0.5 + dy * h, text_w, h),
             qt_enum(QtCore.Qt, "AlignmentFlag", "AlignCenter"),
             disp_label,
         )
@@ -804,7 +858,7 @@ class PickerCanvas(QtWidgets.QWidget):
             top_col = base_color.lighter(110)
             bot_col = base_color.darker(114)
 
-        op = self._button_opacity
+        op = self._button_opacity * (0.35 if btn.button_id in self._absent else 1.0)
         base_alpha = int(round(255 * op))
         alpha = min(255, base_alpha + 25) if (is_selected or is_hovered or is_dragging) else base_alpha
         top_col.setAlpha(alpha)
@@ -862,18 +916,18 @@ class PickerCanvas(QtWidgets.QWidget):
         base_pt = 7.4 if is_finger else (7.0 if min(w, h) < 26 else 8.0)
         font = _ui_font(max(6, int(round(base_pt * scale_boost))))
         font.setWeight(qt_enum(QtGui.QFont, "Weight", "DemiBold"))
-        painter.setFont(font)
+        label_box_w = max(w, h * 0.95) if (abs(btn.rotation) > 25 and not is_finger) else max(w, 24.0)
+        painter.setFont(_fit(font, disp_label, label_box_w - 2))
         text_col = _contrast_text_color(base_color.name()) if alpha > 125 else QtGui.QColor("#F5F5F5")
         text_col.setAlpha(min(255, int(round(255 * max(0.55, op)))))
         painter.setPen(text_col)
 
-        label_box_w = max(w, h * 0.95) if (abs(btn.rotation) > 25 and not is_finger) else max(w, 24.0)
         elided = QtGui.QFontMetrics(font).elidedText(
             disp_label, qt_enum(QtCore.Qt, "TextElideMode", "ElideRight"), int(label_box_w - 2)
         )
-        y_off = h * 0.10 if btn.shape in ("hand_ik_r", "hand_ik_l") else 0.0
+        dx, dy = _TEXT_AT.get(btn.shape, (0.0, 0.0))
         painter.drawText(
-            QtCore.QRectF(-label_box_w * 0.5, -h * 0.5 + y_off, label_box_w, h),
+            QtCore.QRectF(-label_box_w * 0.5 + dx * w, -h * 0.5 + dy * h, label_box_w, h),
             qt_enum(QtCore.Qt, "AlignmentFlag", "AlignCenter"),
             elided,
         )
@@ -982,6 +1036,10 @@ class PickerCanvas(QtWidgets.QWidget):
 
         super().mousePressEvent(event)
 
+    def enterEvent(self, event) -> None:
+        self.entered.emit()
+        super().enterEvent(event)
+
     def mouseMoveEvent(self, event: QtGui.QMouseEvent) -> None:
         pos = event_pos(event)
 
@@ -1026,13 +1084,15 @@ class PickerCanvas(QtWidgets.QWidget):
             new_hover_slot = slot.slot_id if slot else None
             if slot is not None:
                 self.setToolTip(
-                    t("Preset Slot: {label}\n{description}\nUse AI Assign, or Right-Click to assign Maya selection manually.",
+                    t("Preset Slot: {label}\n{description}\nUse Auto Assign, or Right-Click to assign Maya selection manually.",
                       label=slot.label, description=slot.description)
                 )
             else:
                 self.setToolTip("")
         else:
             ctrl_summary = ", ".join(hit_btn.controls) if hit_btn.controls else t("(Unassigned)")
+            if hit_btn.button_id in self._absent:
+                ctrl_summary += "  " + t("(not in this scene)")
             self.setToolTip(
                 t("{label}\nControls: {controls}\nF: Frame Zoom | Ctrl+Drag: Move | Double-Click: Edit | Right-Click: Menu",
                   label=hit_btn.label, controls=ctrl_summary)
@@ -1168,12 +1228,12 @@ class PickerCanvas(QtWidgets.QWidget):
             menu.addSeparator()
 
         act_create = menu.addAction(t("Create Custom Button Here  (Ctrl+Alt+Click)"))
-        act_ai = menu.addAction(t("AI Auto-Assign..."))
+        act_ai = menu.addAction(t("Auto Assign"))
         menu.addSeparator()
         act_reset_view = menu.addAction(t("Reset Zoom / Frame All  (A)"))
         act_guides = menu.addAction(t("Show Unassigned Preset Guides"))
         act_guides.setCheckable(True)
-        act_guides.setChecked(self._show_template_guides)
+        act_guides.setChecked(self._guides_on())
 
         chosen = exec_qt(menu, event_global_pos(event))
         if act_slot_toggle is not None and chosen == act_slot_toggle:
@@ -1188,6 +1248,8 @@ class PickerCanvas(QtWidgets.QWidget):
         elif chosen == act_reset_view:
             self.reset_view()
         elif chosen == act_guides:
+            if act_guides.isChecked() and self._page is not None:
+                self._page.auto_filled = False
             self.set_show_template_guides(act_guides.isChecked())
 
     def keyPressEvent(self, event: QtGui.QKeyEvent) -> None:

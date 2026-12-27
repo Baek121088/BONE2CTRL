@@ -20,7 +20,7 @@ import maya.api.OpenMaya as om
 import maya.api.OpenMayaAnim as oma
 import maya.cmds as cmds
 
-from . import maya_textures
+from . import inherit, maya_textures
 from .engine.model import (
     BoneFlags,
     BoneWeight,
@@ -639,8 +639,14 @@ def _build_joints(model: MmdModel, scale: float, root_group: str) -> List[str]:
         if bone.name_en:
             _set_str_attr(j_long, "namae_en", bone.name_en)
 
-    # Wire MMD inherit rotation / translation bones via clean Maya expressions
+    # MMD's inherited bones as Maya expressions
     # (recognized natively by BONE2CTRL's bone_renamer & orient_fk cleanup tools)
+    def _between(src_i, dst_i):
+        """3x3 rows that take a vector from the rest axes of one bone into those of the other (-1: the model)."""
+        a, b = (world_rots[k] if k >= 0 else om.MMatrix.kIdentity for k in (src_i, dst_i))
+        m = a * b.inverse()
+        return [[m.getElement(r, c) for c in range(3)] for r in range(3)]
+
     for i, bone in enumerate(model.bones):
         src_i = bone.inherit_parent_index
         rate = float(bone.inherit_ratio)
@@ -650,20 +656,16 @@ def _build_joints(model: MmdModel, scale: float, root_group: str) -> List[str]:
         src_short = joint_paths[src_i].rsplit("|", 1)[-1]
         lines = []
         if bone.flags & BoneFlags.INHERIT_ROTATION:
-            for ax in "XYZ":
-                lines.append(f"{dst_short}.rotate{ax} = {src_short}.rotate{ax} * {rate:.6f};")
+            lines += inherit.rotation_lines(dst_short, src_short, round(rate, 6), _between(src_i, i))
         if bone.flags & BoneFlags.INHERIT_TRANSLATION:
-            base_t = cmds.getAttr(f"{joint_paths[i]}.translate")[0]
-            src_t = cmds.getAttr(f"{joint_paths[src_i]}.translate")[0]
-            for ax, bt, st in zip("XYZ", base_t, src_t):
-                lines.append(
-                    f"{dst_short}.translate{ax} = {bt:.6f} + ({src_short}.translate{ax} - {st:.6f}) * {rate:.6f};"
-                )
+            lines += inherit.translation_lines(
+                dst_short, src_short, round(rate, 6), cmds.getAttr(f"{joint_paths[i]}.translate")[0],
+                cmds.getAttr(f"{joint_paths[src_i]}.translate")[0], _between(valid_parents[src_i], valid_parents[i]))
         if lines:
             try:
                 cmds.expression(name=f"mmdInherit_{dst_short}", string="\n".join(lines))
-            except Exception:
-                pass
+            except Exception as exc:
+                cmds.warning(f"{dst_short}: inherited movement was not set up: {exc}")
 
     return joint_paths
 

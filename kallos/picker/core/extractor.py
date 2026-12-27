@@ -147,3 +147,25 @@ def extract_visible_controllers(
         visible_controllers=visible,
         hidden_count=hidden_count,
     )
+
+
+def extraction_of_evidence(evidence: Dict[str, Any], root: str = "", with_hidden: bool = False) -> ExtractionResult:
+    """The same list from what the built-in AI has read (rig_reader), without asking the scene again."""
+    rows, seen, hidden = [], set(), 0
+    controls = evidence["controls"]
+    for c in controls:
+        switched = with_hidden and c["why"] == "switch"
+        if not c["vis"] and not switched:
+            hidden += 1
+            continue
+        if c["name"] in seen:
+            continue
+        seen.add(c["name"])
+        rows.append(ControllerInfo(
+            name=c["name"], raw_name=c["raw"], parent=c["above"][-1] if c["above"] else "", world_pos=tuple(c["pos"]),
+            bbox_size=tuple(c["size"]), depth=len(c["above"]), side_hint=_infer_side_hint(c["name"], c["pos"][0]),
+            curve_count=c["shapes"]))
+    if not root:
+        root = evidence.get("root") or (rows[0].name if rows else "")
+    return ExtractionResult(root_controller=root, namespace=evidence.get("namespace", ""), visible_controllers=rows,
+                            hidden_count=hidden)

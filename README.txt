@@ -1,4 +1,4 @@
-BONE2CTRL Beta v0.0.3  |  Autodesk Maya 2022-2027  |  Windows / macOS / Linux
+BONE2CTRL Release v0.0.4  |  Autodesk Maya 2022-2027  |  Windows / macOS / Linux
 =============================================================================
 MMD / VRM / UEModel 캐릭터 리깅 도구 (피커와 Apex Overlap 포함)
 MMD / VRM / UEModel control rig toolbox with a built-in Animation Picker and Apex Overlap.
@@ -22,7 +22,7 @@ MMD / VRM / UEModel control rig toolbox with a built-in Animation Picker and Ape
 - Maya 2022는 기본 Python 3 모드로 켜세요(-pythonver 2 없이).
 
 제거: 문서/maya/<버전>/scripts/BONE2CTRL 폴더와 셸프 버튼을 지웁니다.
-Windows 계정이나 문서 폴더 이름에 한글이 있으면 C:/ProgramData/BONE2CTRL (또는 C:/Users/Public/BONE2CTRL)에도 파일이 있습니다.
+C:/ProgramData/BONE2CTRL (또는 C:/Users/Public/BONE2CTRL)에도 파일이 있을 수 있습니다.
 그 안의 plugins 폴더는 지워도 됩니다. textures 폴더에는 저장한 씬이 쓰는 텍스처가 있으니 남겨 두세요.
 
 
@@ -49,8 +49,7 @@ If it does not install
 
 UNINSTALL
 Delete  Documents/maya/<version>/scripts/BONE2CTRL  and remove the BONE2CTRL shelf button.
-If your Windows account or Documents folder has a name with other than English letters, there are also files in
-C:/ProgramData/BONE2CTRL (or C:/Users/Public/BONE2CTRL), because Maya cannot load plug-ins from such a folder.
+There may also be files in C:/ProgramData/BONE2CTRL (or C:/Users/Public/BONE2CTRL).
 The plugins folder in it can be deleted. Keep the textures folder: your saved scenes use the pictures in it.
 
 
@@ -82,6 +81,9 @@ LAUNCH FROM THE SCRIPT EDITOR (Python)
 먼저 장면을 저장하세요. UEModel 가져오기는 실행 취소할 수 없습니다.
 모델 가져오기에서 같은 캐릭터의 .uemodel 파트를 함께 선택하세요. 기본 배율 1 = 1 cm.
 Materials 및 Textures 폴더는 모델 옆에 유지하세요. 다른 캐릭터와 함께 쓰는 텍스처는 가까운 폴더에서 이름으로 찾습니다.
+경로에 한글·일본어·중국어가 있는 텍스처는 영어 이름의 복사본을 C:/ProgramData/BONE2CTRL에 만들어 씁니다. 원본 파일은 그대로입니다.
+Maya 씬에는 텍스처의 경로만 저장됩니다. 텍스처 폴더를 옮기거나 이름을 바꿔서 파일이 없으면 창 맨 위에 경고가 나옵니다.
+'텍스처 복구'를 누르면 자동으로 찾아 연결합니다. 그래도 남으면 '폴더 선택…'으로 들어 있는 폴더를 알려 주세요.
 모델이나 게임 리소스는 포함하지 않습니다.
 이전 DynAO 연결은 BONE2CTRL을 열 때, 또는 연 상태에서 장면을 불러올 때 자동 복구됩니다. 변경을 유지하려면 장면을 저장하세요.
 Windows x64에는 ZSTD가 들어 있습니다. 다른 OS에서 ZSTD 파일을 열려면 시스템 libzstd가 필요합니다.
@@ -89,6 +91,9 @@ Windows x64에는 ZSTD가 들어 있습니다. 다른 OS에서 ZSTD 파일을 �
 Save first. UEModel import cannot be undone. Select the parts of one character together. Scale 1 = 1 cm.
 Keep Materials and Textures beside the models. Textures shared with another character of the set are looked up by name in the
 folders nearby. No models or game assets are included.
+Textures with other than English letters in their path are used through copies with English names in C:/ProgramData/BONE2CTRL.
+Your own files are not renamed. A Maya scene stores only the paths of its textures. When files are gone from their place, a
+warning appears at the very top of the window: press Recover textures. For the ones that stay missing, use Choose folder…
 Cloth with a lining on the same place becomes a mesh of its own (..._Lined) that is drawn from its front only.
 Of two hairs made for with and without a hat only the fitting one is shown.
 Opening BONE2CTRL or loading a scene while it is open automatically repairs old DynAO connections. Save the scene to keep changes.
@@ -103,7 +108,7 @@ TOOLS & WORKFLOW
              Grip), Spine / Neck & Head, Mirror, Squash & Stretch, Face (Face Board + Morph Sliders),
              Control Library
   3 Finish   Control Style, Organize
-  4 Animate  Picker (AI-Assisted Animation Picker), Apex Overlap (Overlap,
+  4 Animate  Picker (Animation Picker with built-in AI), Apex Overlap (Overlap,
              Spring/Verlet Physics, Colliders & Surface Jiggle), Motion Capture (RGBMoCap)
   Top bar    Character, Character light, Quick Start (step-by-step guide), Settings
 
@@ -111,6 +116,28 @@ UNDO / REDO
 -----------
 Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z) undo and redo both Maya scene edits and
 BONE2CTRL slider/field values together. One slider drag records a single undo step.
+
+피커 (4 애니메이트 > 피커)
+1. '자동 지정'을 누릅니다. 내장 AI가 캐릭터를 찾아 몸, 손, 발 버튼을 만듭니다. 캐릭터가 여럿이면 원하는 캐릭터의 컨트롤러를 먼저 선택하세요.
+2. 잘못된 버튼은 맞는 컨트롤러를 선택한 뒤 그 버튼을 오른쪽 클릭해 지정합니다. 다음부터 그 리그에서 기억합니다.
+만든 피커는 씬마다 자동으로 보존됩니다. 창이나 Maya를 껐다가 다시 열어도, 씬을 저장하지 않았어도 그 씬의 피커가 그대로 나옵니다. 씬을 저장하면 씬 파일에도 들어가 다른 컴퓨터에서도 열립니다. 이름이 없는 새 씬은 씬을 저장해야 남습니다.
+씬에 없는 컨트롤러의 버튼은 숨깁니다. Hip, 두 번째 목, 척추 개수, 발가락 버튼은 리그에 있을 때만 나옵니다. 맞는 자리가 없는 컨트롤러는 '추가' 탭에 모읍니다.
+확신도와 근거, 옵션은 AI 메뉴 > 'AI 지정'에 있습니다. 챗봇, API, 로컬 에이전트도 AI 메뉴에 있으며 꼭 쓸 필요는 없습니다.
+내장 AI는 이 컴퓨터에서만 실행되고 아무것도 보내지 않습니다. 직접 고친 내용은 사용자 폴더의 .arugs/learned_rigs.json에 저장하며, 'AI 지정' 창에서 지울 수 있습니다.
+두 다리로 선 캐릭터용입니다. 네발 동물, 소품, 이름에 뜻이 없는 리그는 비는 버튼이 많습니다. 채운 뒤 한 번 확인하세요.
+마우스를 뷰포트로 옮기면 Maya 창이 피커 앞으로 오고 단축키가 바로 먹습니다. 피커 창은 위치도 모습도 그대로입니다. 보이는 부분에 마우스를 올리면 다시 앞으로 옵니다. 완전히 가려졌을 때는 작은 '피커' 탭에 마우스를 올리세요. 피커 설정에서 끌 수 있습니다(Windows).
+AI 어시스턴트에서 '피커도 함께 만들기'를 켜면 리그가 끝난 뒤 피커도 만듭니다. 저장하지 않은 다른 캐릭터의 피커가 열려 있으면 .arugs/backup에 보관합니다.
+
+Picker (4 Animate > Picker)
+1. Press Auto Assign. The built-in AI finds the character and makes the buttons for body, hands and feet. With several characters, select a controller of the one you want first.
+2. For a wrong button, select the right controller, then right-click the button and assign it. This is remembered for that rig.
+The picker you made is kept with each scene by itself. Close the window or Maya, even without saving the scene, and it is there again with that scene. When the scene is saved, the picker is in the scene file too and opens on another computer. A new scene without a name has to be saved first.
+Buttons of controllers that are not in the scene are hidden. Hip, a second neck, the number of spine buttons and the toes appear only when the rig has them. Controllers without a fitting place go to the More tab.
+How sure it is of each button, the reasons and the options are in AI menu > AI Assign. The chatbot, API and local agent ways are in the AI menu too; you do not need them.
+The built-in AI runs only on this computer and sends nothing. Your corrections are kept in .arugs/learned_rigs.json in your user folder. The AI Assign window can clear them.
+It is made for characters on two legs. Four-legged animals, props and rigs with meaningless names keep many empty places. Look over the result once.
+Move the mouse onto the viewport: Maya's window comes in front of the picker and the hot keys work at once. The picker keeps its place and its look. Move the mouse to the part that still shows and it is in front again. When it is covered completely, use the small Picker tab. You can switch this off in the picker settings (Windows).
+With Make the picker too in AI Assistance, the picker is made after the rig. An unsaved picker of another character is kept in .arugs/backup.
 
 모션 캡처 (4 애니메이트 > 모션 캡처)
 1. 'RGBMoCap용으로 내보내기'로 캐릭터를 FBX로 저장합니다. 씬의 본 이름, 리그, 포즈는 바뀌지 않습니다. 숨긴 메쉬는 넣지 않습니다.
@@ -168,9 +195,17 @@ Several characters / animated characters
 Click the body or a bone of the character, then press 1-Click Build. The rig does not play keys that were on the bones.
 They are kept, and come back with Remove Quick Rig.
 
+Bones with unusual names
+The names are read first, and the shape of the skeleton when they say nothing. Press Detect whole character on the Quick Menu page and check the list, then press 1-Click Build.
+When a part is missing, name the bones first: 1 Prepare > Bone Names (also with a chatbot), or AI Assistance with an API key or a CLI.
+
 여러 캐릭터 / 애니메이션이 있는 캐릭터
 캐릭터의 몸이나 뼈를 클릭한 뒤 원클릭 빌드를 누르세요. 뼈에 있던 키는 리그에서 재생되지 않습니다.
 키는 보관되며, 퀵 리그 제거를 누르면 돌아옵니다.
+
+뼈 이름이 낯선 캐릭터
+먼저 뼈 이름을 읽고, 이름으로 알 수 없으면 뼈대의 모양을 봅니다. 퀵 메뉴에서 '전체 캐릭터 자동 감지'를 눌러 목록을 확인한 뒤 원클릭 빌드를 누르세요.
+빠진 부위가 있으면 이름을 먼저 지으세요. 1 준비 > 본 이름(챗봇도 가능), 또는 API 키나 CLI를 쓰는 AI 어시스턴트가 있습니다.
 
 Squash & Stretch (page 2 Rig > Squash & Stretch) - the whole body, in the style of Rigify
 1. Build the rig, tick the parts (or select a control, a bone, a tail or a hair chain) and press Add.

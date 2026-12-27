@@ -1,19 +1,23 @@
-"""Dialogs for Arugs: AI Auto-Assign (API / CLI / Chatbot), Manual Button Editor, Settings, Preset Save, About."""
+"""Dialogs for Arugs: AI Auto-Assign (Built-in / API / CLI / Chatbot), Manual Button Editor, Settings, Preset Save, About."""
 
 from __future__ import annotations
 
-from typing import Callable, Dict, List, Optional
+import time
+from typing import Any, Callable, Dict, List, Optional
 
 from kallos.qt_compat import QtCore, QtGui, QtWidgets, maya_runtime_label, qt_enum
 
 from kallos.picker import __title__, __version__
-from kallos.picker.ai.api_client import APIConfig, PROVIDER_DEFAULTS, call_llm_api
+from kallos.picker.ai import autofill, builtin
+from kallos.picker.ai.api_client import APIConfig, PROVIDER_DEFAULTS, call_llm_api, usable_model
 from kallos.picker.ai.cli_agent import CLI_AGENTS, detect_available_cli_agents, run_cli_agent
+from kallos.picker.ai.learning import Memory
 from kallos.picker.ai.prompt_builder import SYSTEM_PROMPT, build_chatbot_prompt, build_user_prompt
 from kallos.picker.ai.response_parser import parse_ai_assignments
 from kallos.picker.core.extractor import ExtractionResult, extract_visible_controllers
+from kallos.picker.core.layout import TOE_WORD
 from kallos.picker.core.maya_bridge import BaseMayaBackend
-from kallos.picker.core.models import PickerButtonData, PresetDefinition
+from kallos.picker.core.models import PickerButtonData, PresetDefinition, PresetSlotDefinition
 from kallos.picker.core.presets import PresetRegistry
 from kallos.picker.core.storage import SessionStore
 from kallos.picker.ui.shapes import SHAPE_OPTIONS
@@ -207,8 +211,21 @@ class ButtonEditorDialog(QtWidgets.QDialog):
         return self._button
 
 
+# Tabs of the AI window, by name: the callers must not depend on their order
+AI_TABS = ("builtin", "api", "cli", "chatbot")
+
+WHY = {
+    "name": "name",
+    "drives": "what it moves",
+    "place": "position",
+    "order": "place in the chain",
+    "mark": "BONE2CTRL rig",
+    "memory": "your correction",
+}
+
+
 class AIAssignDialog(QtWidgets.QDialog):
-    """Unified AI workflow dialog supporting API Key Agent, Local CLI Agent, and Chatbot Mode."""
+    """AI window: Built-in AI (offline), API Key Agent, Local CLI Agent, and Chatbot Mode."""
 
     def __init__(
         self,
@@ -217,8 +234,10 @@ class AIAssignDialog(QtWidgets.QDialog):
         session_store: SessionStore,
         active_preset_id: str,
         initial_root: str = "",
-        initial_tab: int = 0,  # 0=API Key, 1=Local CLI, 2=Chatbot
+        initial_tab: str = "builtin",  # one of AI_TABS
         parent: Optional[QtWidgets.QWidget] = None,
+        apply_builtin: Optional[Callable[[Dict[str, Any], ExtractionResult], int]] = None,
+        memory: Optional[Memory] = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(t("BONE2CTRL Picker — AI Auto-Assign"))
@@ -231,6 +250,9 @@ class AIAssignDialog(QtWidgets.QDialog):
         self._active_preset_id = active_preset_id
         self._extraction: Optional[ExtractionResult] = None
         self._worker: Optional[_AIWorkerThread] = None
+        self._apply_builtin = apply_builtin
+        self._memory = memory if memory is not None else Memory(session_store.config_dir)
+        self._root_typed = False
 
         # Output populated when user succeeds
         self.parsed_assignments: Optional[Dict[str, Dict[str, List[str]]]] = None
@@ -239,13 +261,14 @@ class AIAssignDialog(QtWidgets.QDialog):
         root_layout = QtWidgets.QVBoxLayout(self)
 
         # ---- Step 1: Root & Extraction Bar ----
-        extract_group = QtWidgets.QGroupBox(t("1. Extract Visible NURBS Curve Controllers"))
+        extract_group = self.extract_group = QtWidgets.QGroupBox(t("1. Extract Visible NURBS Curve Controllers"))
         extract_layout = QtWidgets.QVBoxLayout(extract_group)
 
         row1 = QtWidgets.QHBoxLayout()
         row1.addWidget(QtWidgets.QLabel(t("Root Controller:")))
         self.root_edit = QtWidgets.QLineEdit(initial_root)
         self.root_edit.setPlaceholderText(t("Select Root controller in Maya or type name..."))
+        self.root_edit.textEdited.connect(lambda text: setattr(self, "_root_typed", bool(text.strip())))
         row1.addWidget(self.root_edit, 1)
 
         self.pick_sel_btn = QtWidgets.QPushButton(t("Use Selection"))
@@ -271,7 +294,7 @@ class AIAssignDialog(QtWidgets.QDialog):
         root_layout.addWidget(extract_group)
 
         # ---- Step 2: Prompt Input ----
-        prompt_group = QtWidgets.QGroupBox(t("2. Prompt Instruction"))
+        prompt_group = self.prompt_group = QtWidgets.QGroupBox(t("2. Prompt Instruction"))
         prompt_layout = QtWidgets.QVBoxLayout(prompt_group)
         self.prompt_edit = QtWidgets.QPlainTextEdit(
             t("Analyze the visible controllers under the selected Root and assign all primary controls "
@@ -283,10 +306,12 @@ class AIAssignDialog(QtWidgets.QDialog):
 
         # ---- Step 3: AI Mode Tabs ----
         self.tabs = QtWidgets.QTabWidget()
+        self.tabs.addTab(self._build_builtin_tab(), t("Built-in AI"))
         self.tabs.addTab(self._build_api_tab(), t("Agent (API Key)"))
         self.tabs.addTab(self._build_cli_tab(), t("Local Agent (Codex / Claude / Antigravity)"))
         self.tabs.addTab(self._build_chatbot_tab(), t("Chatbot Mode (Prompt -> Code)"))
-        self.tabs.setCurrentIndex(max(0, min(2, initial_tab)))
+        self.tabs.setTabToolTip(0, t("Runs on this computer. Nothing is sent over the internet."))
+        self.show_tab(initial_tab)
         root_layout.addWidget(self.tabs, 1)
 
         # ---- Footer Log & Close ----
@@ -306,6 +331,22 @@ class AIAssignDialog(QtWidgets.QDialog):
             sel = self._backend.get_selection()
             if sel:
                 self.root_edit.setText(sel[0])
+        self.tabs.currentChanged.connect(lambda *_: self._tab_changed())
+        self._tab_changed()
+
+    def _tab_changed(self) -> None:
+        """The built-in AI reads the rig itself and takes no written instruction."""
+        own = self.current_tab() == "builtin"
+        self.prompt_group.setVisible(not own)
+        self.extract_btn.setVisible(not own)
+        self.extract_status.setVisible(not own)
+        self.extract_group.setTitle(t("Rig") if own else t("1. Extract Visible NURBS Curve Controllers"))
+        self.root_edit.setPlaceholderText(
+            t("Empty: the AI finds the rig by itself") if own else t("Select Root controller in Maya or type name..."))
+        if own:
+            self.log_label.setText(t("Ready. One click fills the picker; Ctrl+Z takes it back."))
+        elif self._extraction is None:
+            self.log_label.setText(t("Ready. Extract visible controllers first, then run AI or Chatbot mode."))
 
     def _populate_preset_targets(self) -> None:
         self.target_preset_combo.clear()
@@ -331,6 +372,161 @@ class AIAssignDialog(QtWidgets.QDialog):
         p = self._registry.get(data)
         return [p] if p else []
 
+    def _build_builtin_tab(self) -> QtWidgets.QWidget:
+        tab = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(tab)
+
+        info = QtWidgets.QLabel(
+            t("Runs on this computer. Nothing is sent over the internet.") + " "
+            + t("No API key and no other program is needed. It looks at the names, at the joints every controller "
+                "moves, and at its place on the body."))
+        info.setWordWrap(True)
+        info.setProperty("muted", True)
+        layout.addWidget(info)
+
+        self.extras_chk = QtWidgets.QCheckBox(t("Make buttons for controllers without a slot (tab 'More')"))
+        self.extras_chk.setToolTip(t("Extra hip, eye, jaw, tail and prop controllers get buttons on a page of their own."))
+        self.extras_chk.setChecked(bool(self._settings.get("builtin_extras", True)))
+        layout.addWidget(self.extras_chk)
+        self.hidden_chk = QtWidgets.QCheckBox(t("Also fill controllers that an IK/FK switch hides now"))
+        self.hidden_chk.setToolTip(t("Both the IK and the FK buttons work, whatever the rig shows at the moment."))
+        self.hidden_chk.setChecked(bool(self._settings.get("fill_hidden", True)))
+        layout.addWidget(self.hidden_chk)
+
+        self.run_builtin_btn = QtWidgets.QPushButton(t("Fill the Picker"))
+        self.run_builtin_btn.setProperty("accent", True)
+        self.run_builtin_btn.setObjectName("Primary")
+        self.run_builtin_btn.setMinimumHeight(32)
+        self.run_builtin_btn.clicked.connect(self._run_builtin)
+        layout.addWidget(self.run_builtin_btn)
+
+        self.report_label = QtWidgets.QLabel("")
+        self.report_label.setWordWrap(True)
+        self.report_label.hide()
+        layout.addWidget(self.report_label)
+
+        self.report_tree = QtWidgets.QTreeWidget()
+        self.report_tree.setRootIsDecorated(False)
+        self.report_tree.setAlternatingRowColors(True)
+        self.report_tree.setHeaderLabels([t("Button"), t("Controller"), t("Sure"), t("Why")])
+        self.report_tree.setToolTip(t("Click a row to select the controller in Maya. The doubtful ones come first."))
+        self.report_tree.itemClicked.connect(self._select_reported)
+        layout.addWidget(self.report_tree, 1)
+
+        row = QtWidgets.QHBoxLayout()
+        self.memory_label = QtWidgets.QLabel("")
+        self.memory_label.setProperty("muted", True)
+        self.memory_label.setToolTip(
+            t("When you assign a button by hand, the AI remembers it for this rig. The file stays on this computer."))
+        row.addWidget(self.memory_label, 1)
+        self.forget_btn = QtWidgets.QPushButton(t("Forget Corrections"))
+        self.forget_btn.clicked.connect(self._forget_corrections)
+        row.addWidget(self.forget_btn)
+        layout.addLayout(row)
+        self.refresh_memory_label()
+        return tab
+
+    def refresh_memory_label(self) -> None:
+        count = self._memory.count
+        self.memory_label.setText(t("Remembered corrections: {count}", count=count))
+        self.forget_btn.setEnabled(count > 0)
+
+    def _forget_corrections(self) -> None:
+        yes = qt_enum(QtWidgets.QMessageBox, "StandardButton", "Yes")
+        if QtWidgets.QMessageBox.question(
+                self, __title__, t("Forget all {count} corrections? This cannot be undone.",
+                                   count=self._memory.count)) == yes:
+            self._memory.clear()
+            self.refresh_memory_label()
+
+    def _select_reported(self, item: QtWidgets.QTreeWidgetItem, _column: int = 0) -> None:
+        name = item.text(1)
+        if name and self.extraction_result is not None:
+            self._backend.select_controls([name], namespace=self.extraction_result.namespace)
+
+    def _run_builtin(self) -> None:
+        presets = self._selected_target_presets()
+        if not presets:
+            self.log_label.setText(t("Selected preset has no template slots."))
+            return
+        self._session_store.save_settings(
+            {"builtin_extras": self.extras_chk.isChecked(), "fill_hidden": self.hidden_chk.isChecked()})
+        typed, selected = self.root_edit.text().strip(), self._backend.get_selection()
+        # A name that was filled in for an earlier selection counts less than what is selected now
+        roots = [typed] + selected if self._root_typed else selected + [typed]
+        start = time.time()
+        QtWidgets.QApplication.setOverrideCursor(qt_enum(QtCore.Qt, "CursorShape", "WaitCursor"))
+        try:
+            fill = autofill.run(self._backend, presets, roots, self.hidden_chk.isChecked(), self._memory)
+        except Exception as exc:
+            self.log_label.setText(t("Error: {error}", error=exc))
+            return
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+
+        first, extraction = fill.first, fill.extraction
+        self.extraction_result = extraction
+        if not fill.usable:
+            self.report_tree.clear()
+            self.report_label.show()
+            self.report_label.setText("<b>%s</b>" % t("The picker was not changed."))
+            if fill.nothing:
+                self.log_label.setText(t("No visible controllers (curves) were found in the scene."))
+            else:
+                self.log_label.setText(
+                    t("Only {count} controller(s) fit this preset. This does not look like a two-legged character, or "
+                      "its controllers are hidden.", count=fill.best))
+            return
+        self.root_edit.setText(f"{extraction.namespace}:{extraction.root_controller}"
+                               if extraction.namespace else extraction.root_controller)
+        self._root_typed = False
+        more = self._apply_builtin(fill.answers, extraction) if self._apply_builtin is not None else 0
+        self._show_report(first, presets[0], more, time.time() - start)
+
+    def _show_report(self, answer: builtin.Assignment, preset: PresetDefinition, more: int, seconds: float) -> None:
+        label = {s.slot_id: _button_name(s) for s in preset.slots}
+        unsure = set(answer.uncertain)
+        lines = ["<b>%s</b>" % t("{count} buttons filled, {percent}% sure on average ({seconds} s).",
+                                 count=len(answer.slots), percent=int(round(answer.confidence * 100)),
+                                 seconds="%.1f" % seconds)]
+        if more:
+            lines.append(t("{count} more buttons on the 'More' tab.", count=more))
+        if unsure:
+            lines.append(t("{count} doubtful: please check the first rows.", count=len(unsure)))
+        if answer.learned:
+            lines.append(t("{count} from your own corrections.", count=len(answer.learned)))
+        if answer.hidden:
+            lines.append(t("{count} hidden by an IK/FK switch (option above).", count=len(answer.hidden)))
+        self.report_label.setText("<br>".join(lines))
+        self.report_label.show()
+
+        tree = self.report_tree
+        tree.clear()
+        grey = self.palette().brush(qt_enum(QtGui.QPalette, "ColorRole", "Mid"))
+        for sid in sorted(answer.picks, key=lambda s: answer.picks[s].confidence):
+            pick = answer.picks[sid]
+            item = QtWidgets.QTreeWidgetItem([
+                label.get(sid, sid), ", ".join(answer.slots[sid]),
+                "%d%%" % int(round(pick.confidence * 100)), ", ".join(t(WHY[w]) for w in pick.why if w in WHY)])
+            if sid in unsure:
+                item.setForeground(2, QtGui.QBrush(QtGui.QColor("#F0A94A")))
+            tree.addTopLevelItem(item)
+        optional = {s.slot_id for s in preset.slots if s.optional}  # single toes are no gap in a rig without them
+        for sid in answer.empty + answer.unread:
+            if sid in optional and sid not in answer.hidden:
+                continue
+            why = t("hidden now: {name}", name=answer.hidden[sid]) if sid in answer.hidden else \
+                t("the AI cannot read this slot") if sid in answer.unread else t("no controller fits")
+            item = QtWidgets.QTreeWidgetItem([label.get(sid, sid), "", t("empty"), why])
+            for col in range(4):
+                item.setForeground(col, grey)
+            tree.addTopLevelItem(item)
+        for col in range(3):
+            tree.resizeColumnToContents(col)
+        self.refresh_memory_label()
+        self.log_label.setText(t("Done. Wrong button? Select the right controller, right-click the button and assign "
+                                 "it: the AI remembers it for this rig."))
+
     def _build_api_tab(self) -> QtWidgets.QWidget:
         tab = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(tab)
@@ -345,7 +541,8 @@ class AIAssignDialog(QtWidgets.QDialog):
         self.provider_combo.currentIndexChanged.connect(self._on_provider_changed)
         form.addRow(t("Provider:"), self.provider_combo)
 
-        self.model_edit = QtWidgets.QLineEdit(str(self._settings.get("api_model", "gemini-2.5-flash")))
+        self.model_edit = QtWidgets.QLineEdit(usable_model(
+            str(self.provider_combo.currentData()), str(self._settings.get("api_model", ""))))
         form.addRow(t("Model:"), self.model_edit)
 
         key_row = QtWidgets.QHBoxLayout()
@@ -506,7 +703,7 @@ class AIAssignDialog(QtWidgets.QDialog):
         return self._run_extraction()
 
     def _set_busy(self, busy: bool, message: str = "") -> None:
-        for btn in (self.run_api_btn, self.run_cli_btn, self.apply_chatbot_btn, self.extract_btn):
+        for btn in (self.run_builtin_btn, self.run_api_btn, self.run_cli_btn, self.apply_chatbot_btn, self.extract_btn):
             btn.setEnabled(not busy)
         if message:
             self.log_label.setText(message)
@@ -520,8 +717,11 @@ class AIAssignDialog(QtWidgets.QDialog):
         worker.finished.connect(lambda: _ACTIVE_WORKERS.discard(worker))
         worker.start()
 
-    def show_tab(self, index: int) -> None:
-        self.tabs.setCurrentIndex(max(0, min(2, index)))
+    def show_tab(self, name: str) -> None:
+        self.tabs.setCurrentIndex(AI_TABS.index(name) if name in AI_TABS else 0)
+
+    def current_tab(self) -> str:
+        return AI_TABS[max(0, self.tabs.currentIndex())]
 
     def done(self, result: int) -> None:
         # Closed while the AI is still working: its late answer must not reach the picker
@@ -576,7 +776,7 @@ class AIAssignDialog(QtWidgets.QDialog):
         self._save_ai_settings_from_ui()
         agent_id = str(self.cli_combo.currentData())
         custom_cmd = self.cli_custom_edit.text().strip()
-        timeout = int(self._settings.get("cli_timeout_sec", 120))
+        timeout = int(self._settings.get("cli_timeout_sec", 300))
         assert self._extraction is not None
         full_prompt = build_chatbot_prompt(self._extraction, presets, self.prompt_edit.toPlainText())
 
@@ -630,6 +830,19 @@ class AIAssignDialog(QtWidgets.QDialog):
 
     def _handle_ai_error(self, message: str) -> None:
         self._set_busy(False, t("AI Error: {error}", error=message))
+
+
+def _button_name(slot: PresetSlotDefinition) -> str:
+    """The label on the button is short ("2"): say which finger and which side."""
+    sid = slot.slot_id
+    side = {"_l": "L ", "_r": "R "}.get(sid[-2:], "")
+    if side and slot.section == "hands":
+        return side + sid[:-2].replace("_0", " ").replace("_", " ").title()
+    if side and sid.startswith("toe_") and sid[-4:-2].isdigit():
+        return side + TOE_WORD.get(sid.split("_")[1], "").title() + " Toe %d" % int(sid[-4:-2])
+    if sid in ("spine_low", "spine_mid", "spine_up", "spine_top"):
+        return "Spine %d" % (("spine_low", "spine_mid", "spine_up", "spine_top").index(sid) + 1)
+    return slot.label if not side or slot.label.startswith(side) else side + slot.label
 
 
 class SavePresetDialog(QtWidgets.QDialog):
@@ -707,11 +920,18 @@ class SettingsDialog(QtWidgets.QDialog):
         self.guides_chk.setChecked(bool(cfg.get("show_template_guides", True)))
         layout.addWidget(self.guides_chk)
 
+        self.front_chk = QtWidgets.QCheckBox(t("Viewport first: while the mouse is over Maya's viewport, it gets the keyboard and shows in front"))
+        self.front_chk.setToolTip(t("The hot keys work at once. The picker window keeps its place and its look, it is only "
+                                    "behind Maya's window. Move the mouse to the part that still shows, or to the small "
+                                    "Picker tab when nothing shows, and it is in front again."))
+        self.front_chk.setChecked(bool(cfg.get("viewport_to_front", True)))
+        layout.addWidget(self.front_chk)
+
         form = QtWidgets.QFormLayout()
         self.timeout_spin = QtWidgets.QSpinBox()
         self.timeout_spin.setRange(15, 600)
         self.timeout_spin.setSuffix(t(" sec"))
-        self.timeout_spin.setValue(int(cfg.get("cli_timeout_sec", 120)))
+        self.timeout_spin.setValue(int(cfg.get("cli_timeout_sec", 300)))
         form.addRow(t("Local Agent Timeout:"), self.timeout_spin)
         layout.addLayout(form)
 
@@ -729,6 +949,7 @@ class SettingsDialog(QtWidgets.QDialog):
                 "auto_reopen_last_file": self.auto_reopen_chk.isChecked(),
                 "sync_maya_selection": self.sync_sel_chk.isChecked(),
                 "show_template_guides": self.guides_chk.isChecked(),
+                "viewport_to_front": self.front_chk.isChecked(),
                 "cli_timeout_sec": int(self.timeout_spin.value()),
             }
         )

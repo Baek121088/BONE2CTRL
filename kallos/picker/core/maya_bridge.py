@@ -72,6 +72,47 @@ class BaseMayaBackend:
     def collect_curve_nodes(self, root_controller: str) -> List[RawCurveNode]:
         raise NotImplementedError
 
+    def read_rig(self, roots: List[str]) -> Dict[str, Any]:
+        """Evidence for the built-in AI (rig_reader): the character of `roots`, or the main one of the scene."""
+        from kallos.picker.core.rig_reader import evidence_of_nodes
+
+        for root in roots:
+            try:
+                return evidence_of_nodes(self.collect_curve_nodes(root))
+            except ValueError:
+                continue
+        return evidence_of_nodes([])
+
+    def rig_marks(self, control: str) -> List[int]:
+        """Numbers that recognise the rig of this control again."""
+        return self.read_rig([control])["marks"]
+
+    def missing_controls(self, controls: Any, namespace: str = "") -> set:
+        """Those of `controls` that are not in the scene."""
+        return set()
+
+    def read_scene_note(self, key: str) -> str:
+        """A text kept in the scene file, or ""."""
+        return ""
+
+    def write_scene_note(self, key: str, text: str) -> None:
+        pass
+
+    def watch_scene(self, before: Callable[[], None], leaving: Callable[[], None], opened: Callable[[], None],
+                    saved: Callable[[], None]) -> List[Any]:
+        """before a scene is saved, before it is left, after another one was opened, after it was saved."""
+        return []
+
+    def unwatch_scene(self, watches: List[Any]) -> None:
+        pass
+
+    def panel_under_mouse(self) -> str:
+        """The viewport below the mouse, or ""."""
+        return ""
+
+    def focus_panel(self, panel: str) -> None:
+        pass
+
     def register_selection_callback(self, callback: Callable[[], None]) -> Optional[int]:
         return None
 
@@ -131,6 +172,50 @@ class Maya2025Backend(BaseMayaBackend):
         else:
             cmds.select(resolved, replace=True)
         return resolved
+
+    def missing_controls(self, controls: Any, namespace: str = "") -> set:
+        return {c for c in controls if self._resolve_with_namespace(c, namespace) is None}
+
+    def read_scene_note(self, key: str) -> str:
+        try:
+            return "".join(self.cmds.fileInfo(key, query=True) or [])
+        except Exception:
+            return ""
+
+    def write_scene_note(self, key: str, text: str) -> None:
+        state = self.cmds.undoInfo(query=True, state=True)
+        try:
+            self.cmds.undoInfo(stateWithoutFlush=False)  # it is no step of the animator
+            self.cmds.fileInfo(key, text)
+        except Exception:
+            pass
+        finally:
+            self.cmds.undoInfo(stateWithoutFlush=state)
+
+    def watch_scene(self, before: Callable[[], None], leaving: Callable[[], None], opened: Callable[[], None],
+                    saved: Callable[[], None]) -> List[Any]:
+        import maya.api.OpenMaya as om
+
+        def safe(call):
+            def run(*_args):
+                try:
+                    call()
+                except Exception as exc:  # opening and saving a scene must never fail because of the picker
+                    print("BONE2CTRL picker: %s" % exc)
+            return run
+
+        m = om.MSceneMessage
+        return [m.addCallback(kind, safe(call)) for kind, call in (
+            (m.kBeforeSave, before), (m.kBeforeNew, leaving), (m.kBeforeOpen, leaving),
+            (m.kAfterNew, opened), (m.kAfterOpen, opened), (m.kAfterSave, saved))]
+
+    def unwatch_scene(self, watches: List[Any]) -> None:
+        import maya.api.OpenMaya as om
+        for w in watches:
+            try:
+                om.MMessage.removeCallback(w)
+            except Exception:
+                pass
 
     def clear_selection(self) -> None:
         self.cmds.select(clear=True)
@@ -289,6 +374,29 @@ class Maya2025Backend(BaseMayaBackend):
             )
         return results
 
+    def read_rig(self, roots: List[str]) -> Dict[str, Any]:
+        from kallos.picker.core.rig_reader import read_rig
+
+        return read_rig([r for r in roots if r and self.cmds.objExists(r)])
+
+    def rig_marks(self, control: str) -> List[int]:
+        from kallos.picker.core.rig_reader import rig_marks
+
+        return rig_marks(control)
+
+    def panel_under_mouse(self) -> str:
+        try:
+            panel = self.cmds.getPanel(underPointer=True) or ""
+            return panel if panel and self.cmds.getPanel(typeOf=panel) == "modelPanel" else ""
+        except Exception:
+            return ""
+
+    def focus_panel(self, panel: str) -> None:
+        try:
+            self.cmds.setFocus(panel)
+        except Exception:
+            pass
+
     def register_selection_callback(self, callback: Callable[[], None]) -> Optional[int]:
         try:
             return int(self.cmds.scriptJob(event=["SelectionChanged", callback], protected=True))
@@ -388,6 +496,11 @@ class MockMayaBackend(BaseMayaBackend):
         if not matched:
             raise ValueError(f"Root controller not found in mock scene: {root_controller!r}")
         return matched
+
+    def read_rig(self, roots: List[str]) -> Dict[str, Any]:
+        from kallos.picker.core.rig_reader import evidence_of_nodes
+
+        return evidence_of_nodes(self._nodes)
 
 
 _DEFAULT_BACKEND: Optional[BaseMayaBackend] = None

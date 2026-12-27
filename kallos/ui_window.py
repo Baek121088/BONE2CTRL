@@ -22,6 +22,7 @@ import json
 import os
 
 from maya import cmds
+import maya.api.OpenMaya as om
 import maya.OpenMayaUI as omui
 from .qt_compat import (
     QShortcut,
@@ -41,6 +42,7 @@ from . import (
     arm_follow,
     as_support,
     bone_renamer,
+    bone_sense,
     ctrl_library,
     facial_ai,
     face_scene,
@@ -60,6 +62,7 @@ from . import (
 )
 from .i18n import T, language
 from . import char_light, layers, ui_undo
+from .mmd_studio import texture_recovery
 from .ui_ai import AiPanel
 from .ui_character import CharacterBox
 from .ui_state import InputTracker
@@ -80,8 +83,8 @@ from .ui_style import (
 
 WIN_NAME = "kallosWindow"
 PRODUCT = "BONE2CTRL"
-VERSION = "0.0.3"
-VERSION_LABEL = "Beta v0.0.3"
+VERSION = "0.0.4"
+VERSION_LABEL = "Release v0.0.4"
 _WINDOW = {"ref": None}
 
 
@@ -135,7 +138,7 @@ QUICK_STEPS = (
     ("spine", "Rig spine, neck & head", "Press Detect waist, spine & head, then Build (Neck = circle, Head = cube)."),
     ("face", "Add facial controls", "Build the face board from the model's morphs."),
     ("organize", "Organize", "Group everything under one master group."),
-    ("picker", "Animate with the picker", "Open Picker, pick the root control and let AI Assign lay out the buttons."),
+    ("picker", "Animate with the picker", "Open Picker, select a control and press Auto Assign: the buttons are made at once."),
 )
 
 
@@ -451,6 +454,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self.go(start if start in self._nav_row else "ai")
         char_light.listener = self._sync_light
         self._sync_light()
+        self._sync_textures()
         self._fit_width()
 
     def _fit_width(self):
@@ -476,6 +480,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self.ai.close_down()
         if char_light.listener == self._sync_light:
             char_light.listener = None
+        self._stop_texture_alert()
         foot_guide.restore_view()
         watcher = getattr(self, '_ue_scene_repair', None)
         if watcher is not None:
@@ -700,6 +705,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
 
     def _after_scene_undo(self):
         """Maya's undo / redo changed the scene: show what it looks like now."""
+        self._textures_soon()
         self.character_box.sync_soon()
         if QtWidgets.QApplication.mouseButtons() != qt_enum(QtCore.Qt, "MouseButton", "NoButton"):
             return
@@ -711,7 +717,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         fn = {"limbs": self._refresh_fkik_lists, "spine": self._refresh_spine_list,
               "organize": self._refresh_organizer_scan, "face": self._sync_face_after_undo,
               "quick": self._fg_refresh, "stretch": self._fs_refresh}.get(key)
-        with self._inputs.quiet():
+        with self._inputs.quiet(), character.same_people(self._run(self.character_box.people)):
             if fn:
                 self._run(fn)
             if key == "bones" or self._restored_names is not None:
@@ -850,12 +856,14 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         root.setContentsMargins(8, 8, 8, 6)
         root.setSpacing(6)
 
+        root.addWidget(self._build_texture_alert())
+
         head = QtWidgets.QHBoxLayout()
         t_lbl = QtWidgets.QLabel(PRODUCT)
         t_lbl.setObjectName("Title")
         v_lbl = QtWidgets.QLabel(VERSION_LABEL)
         v_lbl.setObjectName("BetaBadge")
-        v_lbl.setToolTip(T("Beta version: please report problems."))
+        v_lbl.setToolTip("BONE2CTRL " + VERSION_LABEL)
         head.addWidget(t_lbl)
         head.addWidget(v_lbl)
         head.addSpacing(10)
@@ -965,6 +973,107 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self.character_box.changed.connect(lambda: self._run(self._character_changed))
         self.character_box.chosen.connect(lambda: self._run(self._character_chosen))
 
+    # =========================================================================
+    # Warning at the very top: textures without a file
+    # =========================================================================
+    def _build_texture_alert(self):
+        bar = QtWidgets.QFrame()
+        bar.setObjectName("TextureAlert")
+        row = QtWidgets.QHBoxLayout(bar)
+        row.setContentsMargins(10, 5, 6, 5)
+        row.setSpacing(6)
+        self._alert_lbl = QtWidgets.QLabel()
+        self._alert_lbl.setWordWrap(True)
+        row.addWidget(self._alert_lbl, 1)
+        self._alert_fix = QtWidgets.QPushButton(T("Recover textures"))
+        self._alert_fix.setObjectName("Primary")
+        self._alert_fix.setToolTip(T("Searches the disks of this computer for the files, also when they were moved, renamed, "
+                                     "translated or left in a .zip, and connects them. Your files are not changed."))
+        self._alert_fix.clicked.connect(lambda _=False: self._act(self._recover_textures))
+        self._alert_folder = QtWidgets.QPushButton(T("Choose folder…"))
+        self._alert_folder.setToolTip(T("Search in a folder you choose, for example on a network drive."))
+        self._alert_folder.clicked.connect(lambda _=False: self._act(self._recover_textures_in))
+        for b in (self._alert_fix, self._alert_folder):
+            b.setMinimumHeight(BUTTON_HEIGHT)
+            row.addWidget(b)
+            self._ai_waits += (b,)
+        bar.hide()
+        self._alert = bar
+        self._alert_tried = ()  # nodes that a search did not find
+        self._alert_timer = QtCore.QTimer(self)
+        self._alert_timer.setSingleShot(True)
+        self._alert_timer.setInterval(250)
+        self._alert_timer.timeout.connect(self._sync_textures)
+        known = set(om.MEventMessage.getEventNames())
+        self._alert_ids = [om.MEventMessage.addEventCallback(e, self._textures_soon)
+                           for e in ("SceneOpened", "NewSceneOpened", "SceneImported") if e in known]
+        texture_recovery.listener = self._textures_soon
+        return bar
+
+    def _textures_soon(self, *_args):
+        try:
+            self._alert_timer.start()
+        except RuntimeError:
+            self._stop_texture_alert()  # the window is gone
+
+    def _stop_texture_alert(self):
+        ids, self._alert_ids = self._alert_ids, []
+        for i in ids:
+            om.MMessage.removeCallback(i)
+        if texture_recovery.listener == self._textures_soon:
+            texture_recovery.listener = None
+
+    def _sync_textures(self):
+        try:
+            lost = texture_recovery.missing()
+        except RuntimeError:
+            return  # a scene is being loaded: its event comes after this
+        self._alert.setVisible(bool(lost))
+        if not lost:
+            self._alert_tried = ()
+            return
+        names = [os.path.basename(path.replace("\\", "/")) or node for node, path in lost]
+        tried = {node for node, _path in lost} <= set(self._alert_tried)
+        self._alert_lbl.setText("⚠  " + (
+            T("{} textures were not found on this computer. Choose the folder they are in, or export them again.") if tried
+            else T("{} textures are missing: their files were moved, renamed or deleted.")).format(len(lost)))
+        self._alert_lbl.setToolTip("\n".join(names[:25]) + ("\n…" if len(names) > 25 else ""))
+
+    def _recover_textures_in(self):
+        folder = QtWidgets.QFileDialog.getExistingDirectory(self, T("Folder with the textures"))
+        if folder:
+            self._recover_textures((folder,))
+
+    def _recover_textures(self, roots=()):
+        box = QtWidgets.QProgressDialog(T("Searching for the textures…"), T("Stop"), 0, 100, self)
+        box.setWindowTitle(T("Recover textures"))
+        box.setWindowModality(qt_enum(QtCore.Qt, "WindowModality", "WindowModal"))
+        box.setMinimumDuration(400)
+        box.setMinimumWidth(460)
+        box.setAutoReset(False)
+
+        def progress(folder, share):
+            box.setValue(int(share * 99))
+            box.setLabelText(T("Searching for the textures…") + "\n" + (folder if len(folder) < 64 else "…" + folder[-62:]))
+            QtWidgets.QApplication.processEvents()
+            return not box.wasCanceled()
+
+        try:
+            report = texture_recovery.recover(roots=roots, progress=progress)
+        finally:
+            box.close()
+            box.deleteLater()
+        if not report["cancelled"]:
+            self._alert_tried = [node for node, _name in report["left"]]
+        self._sync_textures()
+        text = T("Textures recovered: {} · still missing: {}").format(len(report["fixed"]), len(report["left"]))
+        if report["locked"]:
+            text += " · " + T("locked: {}").format(len(report["locked"]))
+        if report["fixed"]:
+            text += " · " + T("Save the scene to keep this.")
+        self._toast(text)
+        return report
+
     def _page_key(self):
         return self._shown
 
@@ -991,6 +1100,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         if event.type() == qt_enum(QtCore.QEvent, "Type", "ActivationChange") and hasattr(self, "character_box"):
             self.character_box.sync_soon()
             self._sync_light()
+            self._textures_soon()
 
     def go(self, key):
         row = self._nav_row.get(key)
@@ -1262,6 +1372,12 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             return win
 
         self._mount("picker", factory)
+
+    def make_picker(self, joint):
+        """Buttons for one character, made by the picker's built-in AI. `joint` is the id or name of one of its nodes."""
+        self._open_picker()
+        node = (cmds.ls(joint, long=True) or [""])[0] if joint else ""
+        return self._embedded["picker"].auto_assign(roots=[node] if node else [], quiet=True, keep_other=True)
 
     def _build_overlap_page(self):
         return self._embed_host("overlap")
@@ -2860,6 +2976,8 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self.ai_json_edit.setPlainText(json.dumps(mapping, ensure_ascii=False, indent=2))
         label = "Advanced Skeleton" if is_as else T("Standard")
         text = T("[{}] Suggested names for {} bones. Check the table, then apply.").format(label, len(mapping))
+        if bone_sense.by_shape():
+            text += "  " + T("The old names say nothing, so the body was read from its shape.")
         asked = bone_renamer.prompt_records(self._bone_records, preset, is_as and self.as_include_secondary.isChecked())
         left = sum(len(rows) for rows in ai_tools._foreign(asked, mapping).values())
         if left:
@@ -4156,7 +4274,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             raise RuntimeError(T("{} has no Quick Rig.").format(character.label(character.meant())))
         mains = []
         for r in rigs:
-            m = resolve_path(quick_rig._read(r, "rtQuickRigMain"))
+            m = resolve_path(quick_rig._read(r, "rtQuickRigMain"), r)
             mains.append(m if (m and cmds.objExists(m)) else r)
         cmds.select(mains, replace=True)
 

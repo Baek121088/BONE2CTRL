@@ -133,14 +133,17 @@ class SessionStore:
             "auto_reopen_last_file": True,
             "api_provider": "gemini",  # gemini | openai | anthropic | openai_compatible
             "api_key": "",
-            "api_model": "gemini-2.5-flash",
+            "api_model": "gemini-3.8-flash",
             "api_base_url": "",
             "cli_agent": "codex",  # codex | claude | antigravity | custom
             "cli_custom_command": "",
-            "cli_timeout_sec": 120,
+            "cli_timeout_sec": 300,
             "show_template_guides": True,
             "sync_maya_selection": True,
             "button_opacity": 0.90,
+            "builtin_extras": True,  # built-in AI: also make buttons for controllers without a slot
+            "fill_hidden": True,  # built-in AI: also fill controllers hidden by an IK / FK switch
+            "viewport_to_front": True,
         }
 
     def load_settings(self) -> Dict[str, Any]:

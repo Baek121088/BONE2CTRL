@@ -16,6 +16,7 @@ SHAPE_OPTIONS: List[Tuple[str, str]] = [
     ("Chest Plate", "chest_shield"),
     ("Spine Segment", "spine_band"),
     ("Pelvis / COG Shield", "pelvis_basin"),
+    ("COG Belt", "cog_belt"),
     ("Limb Capsule (FK Bone)", "limb_capsule"),
     ("IK Hand Cuff (Right)", "hand_ik_r"),
     ("IK Hand Cuff (Left)", "hand_ik_l"),
@@ -26,6 +27,12 @@ SHAPE_OPTIONS: List[Tuple[str, str]] = [
     ("IK Foot Sole (Left)", "foot_ik_l"),
     ("Toe Wedge (Right)", "toe_wedge_r"),
     ("Toe Wedge (Left)", "toe_wedge_l"),
+    ("Toe Tip Arc (Left)", "toe_arc_l"),
+    ("Toe Tip Arc (Right)", "toe_arc_r"),
+    ("Ball Pad", "ball_pad"),
+    ("Foot Edge (bulge left)", "foot_edge_l"),
+    ("Foot Edge (bulge right)", "foot_edge_r"),
+    ("Heel Cup", "heel_cup"),
     ("Pole Vector Aim (Right)", "pole_target_r"),
     ("Pole Vector Aim (Left)", "pole_target_l"),
     ("Pole Vector Diamond", "pole_target"),
@@ -141,6 +148,69 @@ def build_shape_path(shape: str, w: float, h: float) -> QtGui.QPainterPath:
         path.quadTo(0.0, hh * 1.04, -hw * 0.44, hh * 0.84)
         path.lineTo(-hw * 0.94, hh * 0.14)
         path.quadTo(-hw * 1.04, -hh * 0.58, -hw * 0.92, -hh * 0.86)
+        path.closeSubpath()
+        return path
+
+    if shape == "cog_belt":
+        # Wide belt with pointed ends: it reaches past the waist, since it carries the whole body
+        path.moveTo(-hw * 0.84, -hh * 0.82)
+        path.quadTo(0.0, -hh * 1.06, hw * 0.84, -hh * 0.82)
+        path.quadTo(hw * 0.93, -hh * 0.62, hw * 1.00, 0.0)
+        path.quadTo(hw * 0.93, hh * 0.62, hw * 0.84, hh * 0.82)
+        path.quadTo(0.0, hh * 1.06, -hw * 0.84, hh * 0.82)
+        path.quadTo(-hw * 0.93, hh * 0.62, -hw * 1.00, 0.0)
+        path.quadTo(-hw * 0.93, -hh * 0.62, -hw * 0.84, -hh * 0.82)
+        path.closeSubpath()
+        return path
+
+    if shape in ("toe_arc_l", "toe_arc_r"):
+        # Band in front of the toes, from the big toe (high) down to the little one
+        s = 1.0 if shape == "toe_arc_l" else -1.0
+
+        def p(x: float, y: float) -> QtCore.QPointF:
+            return QtCore.QPointF(s * x * hw, y * hh)
+
+        path.moveTo(p(-1.00, -0.42))
+        path.cubicTo(p(-0.94, -0.86), p(-0.70, -1.00), p(-0.42, -0.99))
+        path.cubicTo(p(0.22, -0.98), p(0.74, -0.30), p(0.985, 0.72))
+        path.cubicTo(p(1.03, 0.96), p(0.90, 1.06), p(0.80, 0.90))
+        path.cubicTo(p(0.52, 0.08), p(0.12, -0.60), p(-0.44, -0.60))
+        path.cubicTo(p(-0.62, -0.60), p(-0.74, -0.52), p(-0.80, -0.34))
+        path.cubicTo(p(-0.86, -0.18), p(-1.02, -0.22), p(-1.00, -0.42))
+        path.closeSubpath()
+        return path
+
+    if shape == "ball_pad":
+        # Pad across the ball of the foot, following the line of the toe knuckles
+        path.moveTo(-hw * 0.80, -hh * 0.60)
+        path.cubicTo(-hw * 0.36, -hh * 1.04, hw * 0.36, -hh * 1.04, hw * 0.80, -hh * 0.60)
+        path.cubicTo(hw * 1.06, -hh * 0.36, hw * 1.06, hh * 0.72, hw * 0.78, hh * 0.92)
+        path.cubicTo(hw * 0.40, hh * 0.58, -hw * 0.40, hh * 0.58, -hw * 0.78, hh * 0.92)
+        path.cubicTo(-hw * 1.06, hh * 0.72, -hw * 1.06, -hh * 0.36, -hw * 0.80, -hh * 0.60)
+        path.closeSubpath()
+        return path
+
+    if shape in ("foot_edge_l", "foot_edge_r"):
+        # Rail along the side of the foot, for the tilt over that edge
+        s = -1.0 if shape == "foot_edge_l" else 1.0
+        path.moveTo(-s * hw * 0.42, -hh * 0.94)
+        path.quadTo(s * hw * 0.30, -hh * 1.04, s * hw * 0.62, -hh * 0.66)
+        path.cubicTo(s * hw * 1.02, -hh * 0.24, s * hw * 1.02, hh * 0.24, s * hw * 0.62, hh * 0.66)
+        path.quadTo(s * hw * 0.30, hh * 1.04, -s * hw * 0.42, hh * 0.94)
+        path.quadTo(-s * hw * 0.92, hh * 0.84, -s * hw * 0.78, hh * 0.52)
+        path.cubicTo(-s * hw * 0.48, hh * 0.18, -s * hw * 0.48, -hh * 0.18, -s * hw * 0.78, -hh * 0.52)
+        path.quadTo(-s * hw * 0.92, -hh * 0.84, -s * hw * 0.42, -hh * 0.94)
+        path.closeSubpath()
+        return path
+
+    if shape == "heel_cup":
+        # Heel seen from above: flat towards the ankle, round at the back
+        path.moveTo(-hw * 0.80, -hh * 0.84)
+        path.quadTo(0.0, -hh * 0.52, hw * 0.80, -hh * 0.84)
+        path.quadTo(hw * 1.02, -hh * 0.82, hw * 0.99, -hh * 0.30)
+        path.cubicTo(hw * 0.92, hh * 0.52, hw * 0.52, hh, 0.0, hh)
+        path.cubicTo(-hw * 0.52, hh, -hw * 0.92, hh * 0.52, -hw * 0.99, -hh * 0.30)
+        path.quadTo(-hw * 1.02, -hh * 0.82, -hw * 0.80, -hh * 0.84)
         path.closeSubpath()
         return path
 
@@ -298,6 +368,31 @@ def paint_shape_accent(
         painter.setPen(pen)
         y_sole = hh * 0.58
         painter.drawLine(QtCore.QPointF(-hw * 0.76, y_sole), QtCore.QPointF(hw * 0.80, y_sole))
+
+    elif shape == "cog_belt":
+        # A small ring mark at both ends
+        painter.setPen(QtGui.QPen(accent_color, 1.0))
+        r = min(w, h) * 0.13
+        painter.drawEllipse(QtCore.QPointF(-hw * 0.76, 0.0), r, r)
+        painter.drawEllipse(QtCore.QPointF(hw * 0.76, 0.0), r, r)
+
+    elif shape == "heel_cup":
+        # The pad of the heel
+        painter.setPen(QtGui.QPen(accent_color, 1.1))
+        arc = QtGui.QPainterPath()
+        arc.moveTo(-hw * 0.70, hh * 0.02)
+        arc.cubicTo(-hw * 0.56, hh * 0.56, -hw * 0.30, hh * 0.74, 0.0, hh * 0.74)
+        arc.cubicTo(hw * 0.30, hh * 0.74, hw * 0.56, hh * 0.56, hw * 0.70, hh * 0.02)
+        painter.drawPath(arc)
+
+    elif shape in ("foot_edge_l", "foot_edge_r"):
+        # Line along the outer edge
+        s = -1.0 if shape == "foot_edge_l" else 1.0
+        painter.setPen(QtGui.QPen(accent_color, 1.1))
+        arc = QtGui.QPainterPath()
+        arc.moveTo(s * hw * 0.42, -hh * 0.62)
+        arc.cubicTo(s * hw * 0.72, -hh * 0.22, s * hw * 0.72, hh * 0.22, s * hw * 0.42, hh * 0.62)
+        painter.drawPath(arc)
 
     elif shape == "pelvis_basin":
         # Subtle belt accent across top of COG/pelvis shield

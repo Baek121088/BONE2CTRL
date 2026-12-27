@@ -63,6 +63,7 @@ def import_any(path, *args, **kwargs):
     if formats.is_vrm(path) or formats.extension(path) == '.uemodel':
         # These imports are not undoable, so what is done to their materials must not stay behind in the undo queue.
         result = _import_any(path, *args, **kwargs)
+        _look_nearby(kwargs)
         undo = cmds.undoInfo(q=True, state=True)
         cmds.undoInfo(stateWithoutFlush=False)
         try:
@@ -73,10 +74,22 @@ def import_any(path, *args, **kwargs):
     cmds.undoInfo(openChunk=True, chunkName='MMD Studio Import')  # import and light are one Ctrl+Z
     try:
         result = _import_any(path, *args, **kwargs)
+        _look_nearby(kwargs)
         char_light.after_import(before)
         return result
     finally:
         cmds.undoInfo(closeChunk=True)
+
+def _look_nearby(options):
+    """Textures the model names in another way than its files are called, or that are in the folder next to it."""
+    from maya import cmds
+    from . import texture_recovery
+    try:
+        texture_recovery.recover(roots=options.get('roots') or (), far=False, seconds=8.0)
+        texture_recovery.tell()
+    except Exception as exc:  # the character is there: do not lose it because of a picture
+        cmds.warning('BONE2CTRL: {}'.format(exc))
+
 
 def _import_any(path, scale=1.0, split=False, morphs=True, joints=True, material=1,
                 roots=(), cache_dir=None, ascii_cache=True, legacy_encoding='cp932', progress=None,

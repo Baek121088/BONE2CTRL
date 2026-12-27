@@ -187,7 +187,7 @@ class _Body(object):
 
     def main(self):
         for rig in character.rigs_of(self.joints):
-            node = resolve_path(get_str_attr(rig, "rtQuickRigMain", ""))  # Organize moves the rig
+            node = resolve_path(get_str_attr(rig, "rtQuickRigMain", ""), rig)  # Organize moves the rig
             if node and node != rig and cmds.objExists(node):
                 return node
         return None
@@ -872,7 +872,7 @@ def _apply(path, start, fingers, tell, joints):
                 cmds.xform(goal, ws=True, t=world_pos(pv))
                 tie(goal, pv, move=True, turn=False)
                 keyed.append((goal, None, [w * pole.length() for w in ways]))
-                held += [("{}.{}".format(pv, a), 0.0) for a in ("PoleTwist", "Pin")]
+                held += [("{}.{}".format(pv, a), 0.0) for a in ("PoleTwist", "Pin", "KneeGuard", "UpperTwist", "LowerTwist")]
                 held.append((sw + ".AutoShoulder", 0.0))
                 shoulder = owner.get(body.roles.get("LeftShoulder" if character.side_sign(bones[0]) >= 0 else "RightShoulder"))
                 if shoulder:

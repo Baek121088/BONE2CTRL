@@ -334,6 +334,10 @@ class AiPanel(QtWidgets.QGroupBox):
         self.wish.setPlaceholderText(T("Anything special? (optional)  For example: start the arms in IK, let the skirt "
                                        "follow the legs"))
         lay.addWidget(self.wish)
+        self.picker = b._check(T("Make the picker too"), bool(self.memory.get("picker", False)), T(
+            "When the rig is finished, the built-in AI of the picker makes the buttons for body, hands and feet. This part "
+            "runs on this computer and costs nothing."))
+        lay.addWidget(self.picker)
         self.start_btn = b._btn(T("Start"), self._start, primary=True)
         self.stop_btn = b._btn(T("Stop"), self.stop, danger=True)
         self.stop_btn.setMinimumHeight(self.start_btn.minimumHeight())
@@ -363,6 +367,9 @@ class AiPanel(QtWidgets.QGroupBox):
         v.addWidget(self.bar)
         self.log = Log()
         v.addWidget(self.log)
+        self.picker_btn = b._btn(T("Open the picker"), lambda: b.go("picker"))
+        self.picker_btn.hide()
+        v.addWidget(self.picker_btn)
         self.thoughts = b._check(T("Show what the AI is thinking"), bool(self.memory.get("thoughts", False)))
         v.addWidget(self.thoughts)
         self.more = QtWidgets.QLineEdit()
@@ -382,6 +389,7 @@ class AiPanel(QtWidgets.QGroupBox):
         self.url.editingFinished.connect(self._url_changed)
         self.refresh.clicked.connect(lambda *_a: self.look())
         self.thoughts.toggled.connect(lambda *_a: self._remember())
+        self.picker.toggled.connect(lambda *_a: self._remember())
         self.more.returnPressed.connect(self.more_btn.click)
 
     @staticmethod
@@ -535,6 +543,7 @@ class AiPanel(QtWidgets.QGroupBox):
     def _remember(self):
         m = self.memory
         m["provider"], m["url"], m["thoughts"] = self.backend.key, self.url.text().strip(), self.thoughts.isChecked()
+        m["picker"] = self.picker.isChecked()
         m["models"] = dict(m.get("models") or {}, **{self.backend.key: self.model_id()})
         m["efforts"] = dict(m.get("efforts") or {}, **{self.backend.key: self.effort.currentData() or ""})
         settings.set_value("ai", dict(m))
@@ -691,6 +700,7 @@ class AiPanel(QtWidgets.QGroupBox):
         self.log.begin()
         self.view.show()
         self.more_row.hide()
+        self.picker_btn.hide()
         self._show_running(True)
         self.busy.emit(True)
         self._clock.start()
@@ -714,7 +724,7 @@ class AiPanel(QtWidgets.QGroupBox):
 
     def _show_running(self, on):
         for w in (self.provider, self.model, self.effort, self.refresh, self.url_row, self.key_row, self.file, self.browse,
-                  self.wish, self.start_btn):
+                  self.wish, self.picker, self.start_btn):
             w.setEnabled(not on)
         self.stop_btn.setEnabled(on)
         self.now.setVisible(on)
@@ -787,6 +797,8 @@ class AiPanel(QtWidgets.QGroupBox):
                 self.log.line((T("Still open: {}").format(" · ".join(left)), "run"))
             elif check.get("passed"):
                 self.log.line((T("Final check: {} tests, no problems").format(len(check["passed"])), "done"))
+            if self.picker.isChecked():
+                self._make_picker()
             self.box._toast(T("The AI is done.") if not left else T("The AI is done. Some points are still open."))
         elif r["stopped"]:
             self._summary = r["summary"] or "The user stopped the run."
@@ -803,6 +815,22 @@ class AiPanel(QtWidgets.QGroupBox):
                     self.backend.title), "dim"))
             self.box._toast(T("The AI could not finish the job."))
         self.more_row.show()
+
+    def _make_picker(self):
+        """The rig is done: its buttons as well. Whatever goes wrong here leaves the rig alone."""
+        self.log.line((T("Making the picker…"), "run"))
+        QtWidgets.QApplication.processEvents(qt_enum(QtCore.QEventLoop, "ProcessEventsFlag", "ExcludeUserInputEvents"))
+        try:
+            got = self.box.make_picker(self.job_character)
+        except Exception as exc:
+            got = {"buttons": 0, "message": str(exc)}
+        if got.get("kept"):
+            self.log.line((T("Your unsaved picker was kept here: {}").format(got["kept"]), "note"))
+        if not got["buttons"]:
+            self.log.line(("✘  " + T("The picker could not be made: {}").format(got["message"]), "failed"))
+            return
+        self.log.line(("✔  " + T("Picker: {}").format(got["message"]), "done"))
+        self.picker_btn.show()
 
     def _ended(self):
         self._clock.stop()

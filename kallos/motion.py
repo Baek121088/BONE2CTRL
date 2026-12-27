@@ -92,6 +92,25 @@ def roll_curve(foot, source, prefix):
     return choice + ".output"
 
 
+def _rolled(sw, axis):
+    """Where the elbow or knee of a straight FK limb points: the way the IK bends now, turned like the FK bone."""
+    fk, ik = [meta(sw, k).split(",")[0] for k in ("rtFkJoints", "rtIkJoints")]
+    if not (fk and ik and c.objExists(fk) and c.objExists(ik)):
+        return None
+    joints = [MVector(pos(j)) for j in meta(sw, "rtIkJoints").split(",")[:3]]
+    line = (joints[2] - joints[0]).normal()
+    from .limb_rig import knee_stand_in
+
+    out = MVector(pos(knee_stand_in(meta(sw, "rtPvCtrl")))) - joints[0]
+    out -= line * (line * out)
+    if out.length() < 1e-5:
+        return None
+    # The pole lies in the plane the IK bones bend in, so this direction is fixed to the upper bone.
+    turned = out.normal().rotateBy(rot(matrix(ik)).inverse() * rot(matrix(fk)))
+    turned -= axis * (axis * turned)
+    return turned.normal() if turned.length() > 0.2 else None
+
+
 def pole(sw, pts, use_previous=True, hint=None):
     pv = meta(sw, "rtPvCtrl")
     start, mid, end = map(MVector, pts)
@@ -108,8 +127,13 @@ def pole(sw, pts, use_previous=True, hint=None):
     default = MVector(0, 0, 1 if kind == "leg" else -1).rotateBy(rot(matrix(ref)))
     # Near extension retain the existing bend plane. A real FK bend must win.
     options = [MVector(hint)] if hint else []
-    if use_previous and bend.length() < length * 0.003:
-        options.append(prev)
+    if use_previous and bend.length() < length * 0.012:  # below 3 degrees the bones say more than the bend does
+        rolled = _rolled(sw, axis)
+        if rolled:
+            real = min(1.0, max(0.0, bend.length() / length - 0.003) / 0.009)
+            options.append(bend.normal() * real + rolled * (1.0 - real))
+        elif bend.length() < length * 0.003:
+            options.append(prev)
     options.extend([bend, default, MVector.kYaxisVector, MVector.kXaxisVector])
     direction = next(project(v).normal() for v in options if project(v).length() > 1e-7)
     scale = c.getAttr(pv + ".PoleDistance") if c.objExists(pv + ".PoleDistance") else 1
@@ -132,7 +156,7 @@ def match(sw, to_ik, mode):
     controls = [(sw, ["FK_IK_Blend"])]
     controls.extend((n, TR + ["Length"]) for n in meta(sw, "rtFkCtrls").split(","))
     controls.extend(
-        [(pv, TR[:3] + ["Pin", "PoleTwist"]), (foot, TR + ROLL + ["UpperLength", "LowerLength", "Softness"])]
+        [(pv, TR[:3] + ["Pin", "PoleTwist", "KneeGuard", "UpperTwist", "LowerTwist"]), (foot, TR + ROLL + ["UpperLength", "LowerLength", "Softness"])]
     )
     controls.extend((n, TR[3:]) for n in pivots(foot).values())
     if to_ik and space_lock(foot):
@@ -160,10 +184,11 @@ def match(sw, to_ik, mode):
         for n, attrs in controls:
             key(n, attrs, step=n == sw)
     pairs = list(zip(fk, ik))
+    goals = [MMatrix(limb.flat(limb.compose(r, [0.0, 0.0, 0.0]))) for r in limb.ik_bone_rows(sw, ik)]
     error = max((MVector(pos(a)) - MVector(pos(b))).length() for a, b in pairs)
     angle = max(
-        math.degrees(2 * math.acos(min(1, abs((rot(matrix(a)).inverse() * rot(matrix(b))).w))))
-        for a, b in pairs
+        math.degrees(2 * math.acos(min(1, abs((rot(matrix(a)).inverse() * rot(b)).w))))
+        for a, b in zip(fk, goals)
     )
     report = "Δ %.4f   /   %.2f°" % (error, angle)
     if error > 0.01 or angle > 1:
@@ -550,17 +575,17 @@ def twist_setup(driver, joints, axis, weights=None):
     if len(weights) != len(joints) or any(not 0 <= v <= 1 for v in weights):
         raise ValueError("One ratio per helper, 0–1.")
     src = driver + channel
-    delta = c.createNode("addDoubleLinear", n="kallosTwistDelta#")
+    delta = c.createNode(limb.node_kind("addDoubleLinear"), n="kallosTwistDelta#")
     c.connectAttr(src, delta + ".input1")
     c.setAttr(delta + ".input2", -c.getAttr(delta + ".input1"))
     for j, p, w in zip(joints, plugs, weights):
         if not c.objExists(j + ".TwistRatio"):
             c.addAttr(j, ln="TwistRatio", at="double", min=0, max=1, dv=w, k=True)
         c.setAttr(j + ".TwistRatio", w)
-        mult = c.createNode("multDoubleLinear", n="kallosTwistRatio#")
+        mult = c.createNode(limb.node_kind("multDoubleLinear"), n="kallosTwistRatio#")
         c.connectAttr(delta + ".output", mult + ".input1")
         c.connectAttr(j + ".TwistRatio", mult + ".input2")
-        offset = c.createNode("addDoubleLinear", n="kallosTwistRest#")
+        offset = c.createNode(limb.node_kind("addDoubleLinear"), n="kallosTwistRest#")
         c.connectAttr(p, offset + ".input2")
         rest = c.getAttr(offset + ".input2")
         c.disconnectAttr(p, offset + ".input2")

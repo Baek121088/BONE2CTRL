@@ -13,9 +13,10 @@ from maya import cmds
 import maya.api.OpenMaya as om
 
 from .i18n import T
-from .math_utils import get_str_attr, short_name, top_joint_ancestor, unique_name
+from .math_utils import get_str_attr, nodes_with_attr, resolve_path, resolve_path_list, short_name, top_joint_ancestor, unique_name
 
 _SCOPE = None
+_PEOPLE = None  # what find() returned, while nothing can change the scene
 _PICKED = None  # top joint of the character chosen in the window
 _COPY_SUFFIX = re.compile(r"_?\d+")
 _CHANNELS = [a + x for a in ("translate", "rotate") for x in ("", "X", "Y", "Z")]
@@ -31,6 +32,7 @@ class _Scope(object):
         self.center = None
         self.skinned = None
         self.handles = None
+        self.kept = {}  # what other modules worked out about these joints
 
 
 def _copy_suffix(joints):
@@ -162,6 +164,19 @@ def skinned_cache(compute):
     return _SCOPE.skinned
 
 
+def scope_get(key):
+    return _SCOPE.kept.get(key) if _SCOPE is not None else None
+
+
+def scope_cache(key, compute):
+    """compute(), done once per character while a tool works on it."""
+    if _SCOPE is None or _SCOPE.handles is not None:
+        return compute()
+    if key not in _SCOPE.kept:
+        _SCOPE.kept[key] = compute()
+    return _SCOPE.kept[key]
+
+
 def bone_name(joint):
     """Short name as the model file had it: without a namespace or the ending of a second copy."""
     name = short_name(joint)
@@ -213,7 +228,7 @@ def _influences(cluster):
 
 
 def _rig_groups():
-    return [n for n in cmds.ls("*.rtQuickRig", "*:*.rtQuickRig", objectsOnly=True, long=True) or []]
+    return nodes_with_attr("rtQuickRig")
 
 
 def _looks_like_character(joints, worn):
@@ -233,10 +248,29 @@ def _looks_like_character(joints, worn):
         _SCOPE = outer
 
 
+def having(attr):
+    """Transforms with this attribute, in the order of the scene. Asking every node takes a second in a big scene."""
+    hit = set(nodes_with_attr(attr))
+    return [n for n in cmds.ls(type="transform", long=True) or [] if n in hit] if hit else []
+
+
+@contextlib.contextmanager
+def same_people(people):
+    """The scene does not change in here: find() is this and does not have to look again."""
+    global _PEOPLE
+    outer, _PEOPLE = _PEOPLE, people
+    try:
+        yield
+    finally:
+        _PEOPLE = outer
+
+
 def find():
     """[[joint, ...], ...]: the bones of each character. One entry when the scene is not ambiguous."""
     from . import limb_rig
 
+    if _PEOPLE:
+        return [list(p) for p in _PEOPLE]
     inside = tuple(g + "|" for g in _rig_groups())
     joints = [j for j in cmds.ls(type="joint", long=True) or []
               if not limb_rig._is_rig_internal_joint(j) and not (inside and j.startswith(inside))]
@@ -283,7 +317,7 @@ def rig_root(rig):
         hit = cmds.listConnections(rig + ".rtQuickRigRootNode", source=True, destination=False) or []
         if hit:
             return cmds.ls(hit[0], long=True)[0]
-    path = get_str_attr(rig, "rtQuickRigRoot")
+    path = resolve_path(get_str_attr(rig, "rtQuickRigRoot"), rig)
     return cmds.ls(path, long=True)[0] if path and len(cmds.ls(path) or []) == 1 else None
 
 
@@ -311,7 +345,7 @@ def _joints_meant(node, depth=0):
     for attr in ("rtBindJoints", "rtSpineJoints"):  # rigs built part by part
         for owner in cmds.ls("*." + attr, "*:*." + attr, objectsOnly=True, long=True) or []:
             if owner.startswith(top + "|"):
-                hits = [j for j in get_str_attr(owner, attr).split(",") if j and cmds.objExists(j)]
+                hits = [j for j in resolve_path_list(get_str_attr(owner, attr), owner) if cmds.objExists(j)]
                 if hits:
                     return cmds.ls(hits[0], long=True)
     out = []

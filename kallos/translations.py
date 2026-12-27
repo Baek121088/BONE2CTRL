@@ -126,18 +126,18 @@ TR = {
         '검색 폴더',
         '検索フォルダー',
         '搜索文件夹'),
-    'Empty = Windows temp folder / needs an ASCII path': (
-        '비우면 Windows 임시 폴더 / ASCII 경로 필요',
-        '空欄 = Windows 一時フォルダー / ASCII パスが必要',
-        '留空 = Windows 临时文件夹 / 需要 ASCII 路径'),
+    'Empty = automatic folder that stays / English letters only': (
+        '비우면 지워지지 않는 폴더 자동 사용 / 영문 경로만',
+        '空欄 = 消えないフォルダーを自動使用 / 英字パスのみ',
+        '留空 = 自动使用不会被清理的文件夹 / 仅限英文路径'),
     'Cache folder': (
         '캐시 폴더',
         'キャッシュフォルダー',
         '缓存文件夹'),
-    'Link non-ASCII paths through a verified ASCII cache': (
-        '비 ASCII 경로를 검증된 ASCII 캐시로 연결',
-        '非 ASCII パスを検証済み ASCII キャッシュ経由でリンク',
-        '通过已验证的 ASCII 缓存链接非 ASCII 路径'),
+    'Use copies with English names for textures with other letters in their path': (
+        '한글·일본어·중국어 이름의 텍스처는 영어 이름 복사본으로 연결',
+        '日本語・中国語・韓国語名のテクスチャは英語名のコピーを使う',
+        '中文、日文、韩文名称的贴图使用英文名称的副本'),
     'Import into Maya': (
         'Maya로 가져오기',
         'Maya に読み込む',
@@ -2849,10 +2849,38 @@ TR.update({
         '피커로 애니메이션',
         'ピッカーでアニメーション',
         '用拾取器做动画'),
-    'Open Picker, pick the root control and let AI Assign lay out the buttons.': (
-        '피커를 열고 루트 컨트롤러를 선택한 뒤 AI Assign으로 버튼을 배치합니다.',
-        'ピッカーを開き、ルートコントローラーを選んで AI Assign でボタンを配置します。',
-        '打开拾取器，选择根控制器，然后用 AI Assign 排列按钮。'),
+    'Open Picker, select a control and press Auto Assign: the buttons are made at once.': (
+        '피커를 열고 컨트롤러를 하나 선택한 뒤 자동 지정을 누르면 버튼이 바로 만들어집니다.',
+        'ピッカーを開き、コントローラーを 1 つ選んで自動割り当てを押すと、ボタンがすぐに作られます。',
+        '打开拾取器，选择一个控制器，然后按自动分配，按钮会立即生成。'),
+    'Make the picker too': (
+        '피커도 함께 만들기',
+        'ピッカーも一緒に作る',
+        '同时制作拾取器'),
+    'When the rig is finished, the built-in AI of the picker makes the buttons for body, hands and feet. This part runs on this computer and costs nothing.': (
+        '리그가 끝나면 피커의 내장 AI가 몸, 손, 발 버튼까지 만듭니다. 이 작업은 이 컴퓨터에서 돌아가고 비용이 들지 않습니다.',
+        'リグが完成すると、ピッカーの内蔵 AI が体・手・足のボタンも作ります。この作業はこのパソコンで動き、費用はかかりません。',
+        '绑定完成后，拾取器的内置 AI 会接着制作身体、手和脚的按钮。这一步在本机运行，不产生费用。'),
+    'Making the picker…': (
+        '피커를 만드는 중…',
+        'ピッカーを作成中…',
+        '正在制作拾取器…'),
+    'Picker: {}': (
+        '피커: {}',
+        'ピッカー: {}',
+        '拾取器: {}'),
+    'Your unsaved picker was kept here: {}': (
+        '저장하지 않은 기존 피커는 여기에 보관했습니다: {}',
+        '保存していなかったピッカーはここに保管しました: {}',
+        '未保存的拾取器已保存在此处: {}'),
+    'The picker could not be made: {}': (
+        '피커를 만들지 못했습니다: {}',
+        'ピッカーを作成できませんでした: {}',
+        '无法制作拾取器: {}'),
+    'Open the picker': (
+        '피커 열기',
+        'ピッカーを開く',
+        '打开拾取器'),
     'Experimental': (
         '실험적 기능',
         '実験的機能',
@@ -2861,10 +2889,6 @@ TR.update({
         '실험적 기능입니다: 이후 버전에서 결과가 달라질 수 있습니다.',
         '実験的機能です: 今後のバージョンで結果が変わる可能性があります。',
         '实验性功能：结果可能会在后续版本中改变。'),
-    'Beta version: please report problems.': (
-        '베타 버전입니다: 문제가 있으면 알려 주세요.',
-        'ベータ版です: 問題があればお知らせください。',
-        '测试版：如有问题请反馈。'),
     'BONE2CTRL turns an MMD / VRM model into an animation-ready Maya rig. Do the steps in order; each one has its own page in the menu on the left. Hover over any button to see what it does.': (
         'BONE2CTRL은 MMD / VRM 모델을 애니메이션용 Maya 리그로 바꿔 줍니다. 단계를 순서대로 진행하세요. 각 단계는 왼쪽 메뉴에 자기 페이지가 있습니다. 버튼 위에 마우스를 올리면 설명이 나옵니다.',
         'BONE2CTRL は MMD / VRM モデルをアニメーション用の Maya リグに変換します。手順を順番に進めてください。各手順は左のメニューにページがあります。ボタンにマウスを乗せると説明が表示されます。',
@@ -6325,4 +6349,63 @@ TR.update({  # AI prompt on the bone name page
         '이 캐릭터의 메쉬가 숨겨져 있습니다. 보이게 한 뒤 다시 시도하세요.',
         'このキャラクターのメッシュは非表示になっています。表示してからやり直してください。',
         '这个角色的网格被隐藏了。请显示后再试。'),
+    'Recover textures': (
+        '텍스처 복구',
+        'テクスチャを復旧',
+        '恢复贴图'),
+    'Searches the disks of this computer for the files, also when they were moved, renamed, translated or left in a .zip, and connects them. Your files are not changed.': (
+        '이 컴퓨터의 디스크에서 파일을 찾아 연결합니다. 옮겼거나, 이름을 바꾸거나 번역했거나, .zip 안에 있어도 찾습니다. 원본 파일은 바뀌지 않습니다.',
+        'このコンピューターのディスクからファイルを探してつなぎます。移動、改名、翻訳したものや .zip の中のものも探します。元のファイルは変わりません。',
+        '在本机磁盘中查找文件并重新连接。移动、改名、翻译过或仍在 .zip 中的也能找到。原文件不会改变。'),
+    'Choose folder…': (
+        '폴더 선택…',
+        'フォルダーを選択…',
+        '选择文件夹…'),
+    'Search in a folder you choose, for example on a network drive.': (
+        '직접 고른 폴더에서 찾습니다. 네트워크 드라이브에 있을 때 쓰세요.',
+        '選んだフォルダーの中を探します。ネットワークドライブにある場合などに使います。',
+        '在所选文件夹中查找，例如网络驱动器。'),
+    '{} textures were not found on this computer. Choose the folder they are in, or export them again.': (
+        '텍스처 {}개를 이 컴퓨터에서 찾지 못했습니다. 들어 있는 폴더를 고르거나 다시 내보내세요.',
+        'テクスチャ {} 個がこのコンピューターで見つかりません。入っているフォルダーを選ぶか、書き出し直してください。',
+        '在本机找不到 {} 张贴图。请选择所在的文件夹，或重新导出。'),
+    '{} textures are missing: their files were moved, renamed or deleted.': (
+        '텍스처 {}개가 누락되었습니다. 파일을 옮겼거나, 이름을 바꿨거나, 지웠습니다.',
+        'テクスチャ {} 個が見つかりません。ファイルが移動、改名、または削除されています。',
+        '缺少 {} 张贴图：文件已被移动、改名或删除。'),
+    'Folder with the textures': (
+        '텍스처가 있는 폴더',
+        'テクスチャのあるフォルダー',
+        '贴图所在的文件夹'),
+    'Searching for the textures…': (
+        '텍스처를 찾는 중…',
+        'テクスチャを探しています…',
+        '正在查找贴图…'),
+    'Textures recovered: {} · still missing: {}': (
+        '복구한 텍스처: {} · 아직 없는 텍스처: {}',
+        '復旧したテクスチャ: {} · 見つからないもの: {}',
+        '已恢复贴图：{} · 仍缺少：{}'),
+    'locked: {}': (
+        '잠김: {}',
+        'ロック中: {}',
+        '已锁定：{}'),
+    'Save the scene to keep this.': (
+        '유지하려면 씬을 저장하세요.',
+        '保つにはシーンを保存してください。',
+        '请保存场景以保留。'),
+})
+
+TR.update({  # bones read from the shape
+    'The bone names say nothing, so the body was read from its shape. Check the list above.': (
+        '본 이름만으로는 알 수 없어 뼈대 모양으로 몸을 인식했습니다. 위 목록이 맞는지 확인하세요.',
+        'ボーン名からは分からないため、骨格の形から体を認識しました。上の一覧を確認してください。',
+        '无法从骨骼名称判断，已根据骨架形状识别身体。请检查上面的列表。'),
+    'The old names say nothing, so the body was read from its shape.': (
+        '원래 이름만으로는 알 수 없어 뼈대 모양으로 몸을 인식했습니다.',
+        '元の名前からは分からないため、骨格の形から体を認識しました。',
+        '无法从原名称判断，已根据骨架形状识别身体。'),
+    'Something is missing? Name the bones first: Bone Names → Auto-suggest names or Copy AI prompt (any chatbot). AI Assistance can do it for you with an API key or a CLI.': (
+        '빠진 부위가 있나요? 본 이름을 먼저 정리하세요. 본 이름 → 이름 자동 제안 또는 AI 프롬프트 복사(아무 챗봇). AI 어시스턴트에서 API 키나 CLI로 맡길 수도 있습니다.',
+        '見つからない部位がありますか？先にボーン名を整えてください。ボーン名 → 名前を自動提案、または AI プロンプトをコピー（どのチャットボットでも可）。AI アシスタントに API キーや CLI で任せることもできます。',
+        '有部位没找到？请先整理骨骼名称：骨骼名称 → 自动建议名称，或复制 AI 提示词（任意聊天机器人）。也可以用 API 密钥或 CLI 交给 AI 助手。'),
 })

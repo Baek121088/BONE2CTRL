@@ -196,6 +196,21 @@ QCheckBox {
     color: #E2E2E2;
 }
 
+QTreeWidget {
+    background-color: #393939;
+    alternate-background-color: #3F3F3F;
+    color: #E2E2E2;
+    border: 1px solid #2B2B2B;
+}
+
+QHeaderView::section {
+    background-color: #4A4A4A;
+    color: #E2E2E2;
+    border: none;
+    border-right: 1px solid #2B2B2B;
+    padding: 3px 6px;
+}
+
 QSlider::groove:horizontal {
     height: 4px;
     background: #2B2B2B;

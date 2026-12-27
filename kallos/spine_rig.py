@@ -22,9 +22,11 @@ import math
 from maya import cmds
 import maya.api.OpenMaya as om
 
-from . import limb_rig as lr
+from . import bone_sense, limb_rig as lr
 from .math_utils import (
+    in_root_namespace,
     add,
+    cross,
     dist,
     dot,
     make_curve,
@@ -58,6 +60,7 @@ _CHEST_NAMES = ("upperchest", "chest", "chest_m", "spine3", "spine2", "spine_03"
                 "jouhanshin3", "jouhanshin2", "jouhanshin", "upperbody2", "upperbody")
 _PELVIS_NAMAE = ("下半身",)
 _PELVIS_NAMES = ("pelvis", "pelvis_m", "hips", "hip", "root_m", "kahanshin", "lowerbody")
+_NECK_NAMES = ("neck", "neck_m", "kubi", "neck_01", "j_bip_c_neck")
 _NECK_TOKENS = ("neck", "kubi", "首", "颈", "脖子")
 _HEAD_TOKENS = ("head", "atama", "頭", "头")
 _HEAD_END_TOKENS = ("headend", "head_end", "headtip", "head_tip", "頭先", "头顶")
@@ -174,6 +177,11 @@ def _find_neck(chest, arm_starts=()):
         score -= abs(p[0] - p_c[0]) / unit * 6.0
         if score > best_score:
             best, best_score = k, score
+    if best and bone_name(best).lower() not in _NECK_NAMES and _joint_namae(best) not in ("首", "颈"):
+        # A collar or a necklace may look like a neck
+        better = bone_sense.below("neck", chest)
+        if better and not any(a and (a == better or a.startswith(better + "|")) for a in arm_starts):
+            return better
     return best
 
 
@@ -229,6 +237,9 @@ def _find_head(neck=None, chest=None):
                 best, best_score = k, score
         if exact:
             return min(exact)[2]
+        better = bone_sense.below("head", anchor)
+        if better and bone_name(better).lower().replace("_", "") not in ("cmhead", "headcm"):
+            return better
         if best and best_score > -10.0:
             return best
 
@@ -415,7 +426,8 @@ def _axis_info(joint, direction):
     f = max(range(3), key=lambda i: abs(dots[i]))
     fwd_enum = f * 2 + (0 if dots[f] >= 0 else 1)  # +X 0, -X 1, +Y 2, -Y 3, +Z 4, -Z 5
     rest = [i for i in range(3) if i != f]
-    u = max(rest, key=lambda i: abs(axes[i][2]))  # local axis closest to world front/back
+    # The local axis closest to left/right: a bow, the most common bend, leaves it alone
+    u = max(rest, key=lambda i: abs(axes[i][0]))
     up_enum = {1: 0, 2: 3, 0: 6}[u]  # Positive Y 0, Positive Z 3, Positive X 6
     return fwd_enum, up_enum, axes[u], u
 
@@ -671,20 +683,242 @@ def _setup_chest_space(name, chest_ctrl, chest_space, space_a, waist, sys_grp, c
     for c in (cmds.pointConstraint(waist, pos_space, maintainOffset=False)[0],
               cmds.orientConstraint(space_a, pos_space, maintainOffset=False)[0]):
         cmds.parent(c, cons_grp)
-    sc = cmds.parentConstraint(pos_space, waist, chest_space, maintainOffset=True)[0]
+    # Only the direction is blended, at the waist: halfway between two places of the chest is close to the hips
+    # when they are far apart, and the spine folded.
+    turn = cmds.ls(cmds.group(empty=True, name=unique_name(name + "_HipsTurn_space"), parent=sys_grp), long=True)[0]
+    cmds.matchTransform(turn, pos_space, position=True, rotation=True)
+    sc = cmds.parentConstraint(pos_space, waist, turn, maintainOffset=True)[0]
     w = cmds.parentConstraint(sc, q=True, weightAliasList=True)
     rev = cmds.createNode("reverse", name=unique_name(name + "_followHips_rev"))
-    cmds.connectAttr(chest_ctrl + ".FollowHips", rev + ".inputX", force=True)
+    share = lr.steady_share(name + "_chest", chest_ctrl + ".FollowHips", pos_space, waist,
+                            ends=((0.0, 0.0), (0.3, 1.0)))  # with the hips: a chest that stays folds the spine back on itself
+    cmds.connectAttr(share, rev + ".inputX", force=True)
     cmds.connectAttr(rev + ".outputX", "{}.{}".format(sc, w[0]), force=True)
-    cmds.connectAttr(chest_ctrl + ".FollowHips", "{}.{}".format(sc, w[1]), force=True)
+    cmds.connectAttr(share, "{}.{}".format(sc, w[1]), force=True)
     cmds.setAttr(sc + ".interpType", 2)
     cmds.parent(sc, cons_grp)
+    cmds.parent(cmds.parentConstraint(turn, chest_space, maintainOffset=True)[0], cons_grp)
     return pos_space
 
 
 # ---------------------------------------------------------------------------
 # Pelvis: the buttocks without the spine
 # ---------------------------------------------------------------------------
+_LOWEST_CHEST = 0.35  # of the spine's length, right above the hips
+_FLOOR_FALL = 1.6     # how much lower the floor is per length to the front or the side
+_FLOOR_SOFT = 0.15    # the chest slows down this far above the floor
+_HALF_TURN = 150.0    # from here on a bone gives back its share of a turn, so that 180 degrees has one pose only
+
+
+def _chest_floor(name, chest_ctrl, chains_grp, p_base, p_chest):
+    """Keep the end of the spine curve above its start, so a chest pushed down hard does not turn the spine over.
+
+    The spine bones only turn, they do not get shorter: below this height the pose looks the same, but a curve that
+    ends under its start makes every bone, and all that hangs on it, flip. Further in front of or beside the hips
+    the floor is lower, so a bow is left alone. Returns the group that marks the end, one that leans with the
+    line between the two, and the plug that says how much the curve does.
+    """
+    if dist(p_base, p_chest) < 1e-3:
+        return None, None, None
+
+    def node(kind, what):
+        return cmds.createNode(kind, name=unique_name("{}_chestFloor_{}".format(name, what)), skipSelect=True)
+
+    lr.ensure_matrix_nodes()
+    low = cmds.ls(cmds.group(empty=True, name=unique_name(name + "_IK_chest_low"), parent=chains_grp), long=True)[0]
+    cmds.xform(low, ws=True, t=p_base)
+    base = cmds.getAttr(low + ".translate")[0]
+    cmds.xform(low, ws=True, t=p_chest)
+    top = cmds.getAttr(low + ".translate")[0]
+    length = dist(base, top)
+    axis = norm(sub(top, base))
+
+    mm, parts = node("multMatrix", "place"), node("decomposeMatrix", "parts")
+    space, zero3 = lr.rot3(world_matrix(chains_grp)), [0.0, 0.0, 0.0]
+    was = lr.mat_mul([norm(r) for r in lr.rot3(world_matrix(chest_ctrl))], lr.transpose3(space))
+    cmds.setAttr(mm + ".matrixIn[0]", lr.flat(lr.compose(lr.transpose3(was), zero3)), type="matrix")
+    cmds.connectAttr(chest_ctrl + ".worldMatrix[0]", mm + ".matrixIn[1]")
+    cmds.connectAttr(chains_grp + ".worldInverseMatrix[0]", mm + ".matrixIn[2]")
+    cmds.connectAttr(mm + ".matrixSum", parts + ".inputMatrix")
+    # The chest's rotation shapes the end of the curve. Past 90 degrees it does so less and less: a chest turned
+    # upside down made the bone below it point down, where it has no steady direction.
+    tilt = node("pairBlend", "tilt")
+    cmds.setAttr(tilt + ".rotInterpolation", 1)  # quaternions
+    cmds.connectAttr(parts + ".outputRotate", tilt + ".inRotate2")
+    cmds.connectAttr(parts + ".outputQuatW", lr.share_curve(name + "_chestFloor", 1.0, 90.0, tilt + ".weight", goal=0.0))
+    height = node("vectorProduct", "height")
+    cmds.connectAttr(parts + ".outputTranslate", height + ".input1")
+    cmds.setAttr(height + ".input2", *[a / length for a in axis], type="double3")
+    # How far the chest is from the line through the spine.
+    foot, line = node("multiplyDivide", "foot"), node("plusMinusAverage", "line")
+    cmds.setAttr(foot + ".input2", *[a * length for a in axis], type="double3")
+    for x in "XYZ":
+        cmds.connectAttr(height + ".outputX", foot + ".input1" + x)
+    off = [b - a * dot(base, axis) for a, b in zip(axis, base)]
+    cmds.connectAttr(foot + ".output", line + ".input3D[0]")
+    cmds.setAttr(line + ".input3D[1]", *off, type="double3")
+    aside = node("distanceBetween", "aside")
+    cmds.connectAttr(parts + ".outputTranslate", aside + ".point1")
+    cmds.connectAttr(line + ".output3D", aside + ".point2")
+
+    def curve(what, keys, before, after):
+        c = node("animCurveUU", what)
+        for x, y in keys:
+            cmds.setKeyframe(c, float=x, value=y, inTangentType="spline", outTangentType="spline")
+        cmds.setAttr(c + ".preInfinity", before)
+        cmds.setAttr(c + ".postInfinity", after)
+        return c
+
+    # The floor: _LOWEST_CHEST at the hips, lower the further out the chest is, and level right at the line.
+    floor = curve("floor", [(r * length, _LOWEST_CHEST - _FLOOR_FALL * (math.sqrt(r * r + 0.04) - 0.2))
+                            for r in (0.0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.6, 0.8, 1.0, 1.5, 2.0, 3.0, 4.0)], 1, 1)
+    for r in (0.0,):
+        cmds.keyTangent(floor, edit=True, float=(r, r), inTangentType="flat", outTangentType="flat")
+    cmds.connectAttr(aside + ".distance", floor + ".input")
+    over = node("plusMinusAverage", "over")  # height above the floor
+    cmds.setAttr(over + ".operation", 2)
+    cmds.connectAttr(height + ".outputX", over + ".input1D[0]")
+    cmds.connectAttr(floor + ".output", over + ".input1D[1]")
+    cmds.setAttr(over + ".input1D[2]", dot(base, axis) / length)
+    # what is missing up to the floor: nothing from `soft` above it, all of it from `soft` below it
+    soft, steps = _FLOOR_SOFT, 12
+    keys = [(-soft + 2.0 * soft * i / steps, (soft - (-soft + 2.0 * soft * i / steps)) ** 2 / (4.0 * soft))
+            for i in range(steps + 1)]
+    amount = curve("lift", [(-soft - 10.0, soft + 10.0)] + keys, 1, 0)
+    cmds.keyTangent(amount, edit=True, float=(-soft - 10.0, -soft - 10.0), outTangentType="linear", inTangentType="linear")
+    cmds.keyTangent(amount, edit=True, float=(-soft, -soft), inTangentType="linear")
+    cmds.keyTangent(amount, edit=True, float=(soft, soft), inTangentType="flat", outTangentType="flat")
+    cmds.connectAttr(over + ".output1D", amount + ".input")
+    push, place = node("multiplyDivide", "push"), node("plusMinusAverage", "end")
+    cmds.setAttr(push + ".input2", *[a * length for a in axis], type="double3")
+    for x in "XYZ":
+        cmds.connectAttr(amount + ".output", push + ".input1" + x)
+    cmds.connectAttr(parts + ".outputTranslate", place + ".input3D[0]")
+    cmds.connectAttr(push + ".output", place + ".input3D[1]")
+    cmds.connectAttr(place + ".output3D", low + ".translate")
+    # From 95 degrees on, the whole curve leans with the line from the hips to the chest. With its ends still upright
+    # it made a hook there, and the bones jumped from one side of the hook to the other.
+    lean, near = node("angleBetween", "lean"), node("vectorProduct", "leanCos")
+    way = node("plusMinusAverage", "leanWay")
+    cmds.setAttr(way + ".operation", 2)
+    cmds.connectAttr(place + ".output3D", way + ".input3D[0]")
+    cmds.setAttr(way + ".input3D[1]", *base, type="double3")
+    cmds.setAttr(lean + ".vector1", *axis, type="double3")
+    cmds.connectAttr(way + ".output3D", lean + ".vector2")
+    cmds.setAttr(near + ".normalizeOutput", 1)
+    cmds.setAttr(near + ".input1", *axis, type="double3")
+    cmds.connectAttr(way + ".output3D", near + ".input2")
+    how = curve("leanShare", [(math.cos(math.radians(130.0 - 35.0 * i / 8.0)), 1.0 - (3.0 - 2.0 * i / 8.0) * (i / 8.0) ** 2)
+                              for i in range(9)], 0, 0)
+    cmds.keyTangent(how, edit=True, index=(0, 0), inTangentType="flat", outTangentType="flat")
+    cmds.keyTangent(how, edit=True, index=(8, 8), inTangentType="flat", outTangentType="flat")
+    cmds.connectAttr(near + ".outputX", how + ".input")
+    end = node("pairBlend", "endTurn")
+    cmds.setAttr(end + ".rotInterpolation", 1)
+    cmds.connectAttr(tilt + ".outRotate", end + ".inRotate1")
+    cmds.connectAttr(lean + ".euler", end + ".inRotate2")
+    cmds.connectAttr(how + ".output", end + ".weight")
+    cmds.connectAttr(end + ".outRotate", low + ".rotate")
+    bow = cmds.ls(cmds.group(empty=True, name=unique_name(name + "_IK_lean"), parent=chains_grp), long=True)[0]
+    cmds.xform(bow, ws=True, t=p_base)
+    cmds.connectAttr(lean + ".euler", bow + ".rotate")
+    return low, bow, how + ".output"
+
+
+def _lean(name, driver, bow, share, cons_grp):
+    """Let a driver joint of the curve lean with it, see _chest_floor."""
+    holder = cmds.group(empty=True, name=unique_name(short_name(driver) + "_lean"), parent=parent_of(driver))
+    cmds.xform(holder, ws=True, t=world_pos(driver))
+    stay = cmds.duplicate(holder, name=unique_name(short_name(driver) + "_stay"), parentOnly=True)[0]
+    con = cmds.orientConstraint(stay, bow, holder, maintainOffset=True)[0]
+    cmds.setAttr(con + ".interpType", 2)
+    own, turned = cmds.orientConstraint(con, q=True, weightAliasList=True)
+    rev = cmds.createNode("reverse", name=unique_name(name + "_leanRev"), skipSelect=True)
+    cmds.connectAttr(share, rev + ".inputX")
+    cmds.connectAttr(rev + ".outputX", "{}.{}".format(con, own), force=True)
+    cmds.connectAttr(share, "{}.{}".format(con, turned), force=True)
+    cmds.parent(con, cons_grp)
+    return cmds.ls(cmds.parent(driver, holder)[0], long=True)[0]
+
+
+def _bone_turns(name, spine, ik_joints, ik_tip, chest_ctrl, mid_ctrl, chains_grp, p_base, p_chest):
+    """Groups that carry the IK rotation of every spine bone but the chest, which has its control.
+
+    A bone swings the short way from its rest direction to that of the solver's bone and takes its share of the
+    chest's turn about the spine. Bending the chest is no turn: that is read from the quaternion. The control
+    in the middle has three channels per bone on top, 0 by default; FK to IK writes what the curve cannot do.
+    """
+    if len(spine) < 2:
+        return []
+
+    def node(kind, what):
+        return cmds.createNode(kind, name=unique_name("{}_{}".format(name, what)), skipSelect=True)
+
+    def group(what, parent, rows):
+        g = cmds.ls(cmds.group(empty=True, name=unique_name("{}_{}".format(name, what)), parent=parent), long=True)[0]
+        lr._set_ctrl_world_rotation(g, rows)
+        return g
+
+    lr.ensure_matrix_nodes()
+    space = lr.rot3(world_matrix(chains_grp))
+    aim = cmds.group(empty=True, name=unique_name(name + "_chestTurn"), parent=chains_grp)
+    cmds.xform(aim, ws=True, t=p_base)
+    made = []
+    turned = lr.swing_frame(name + "_chestTurn", cmds.ls(aim, long=True)[0], chest_ctrl, p_chest, with_turn=True, created=made)
+    turn_parts = cmds.listConnections(turned + ".rotate", source=True, destination=False)[0]
+    # A chest that hangs upside down has no turn about the spine: any angle fits. From 120 degrees of bending on the
+    # bones take less of it. The squares of W and Y add up to the squared cosine of half the bend.
+    squares = [n for n in made if n.split("|")[-1].split(":")[-1].startswith(name + "_chestTurn_turnParts") and
+               cmds.nodeType(n) == "multiplyDivide"][0]
+    upright, trust = node("plusMinusAverage", "chestTurn_upright"), node("animCurveUU", "chestTurn_trust")
+    for i, a in enumerate("XY"):
+        cmds.connectAttr(squares + ".output" + a, "{}.input1D[{}]".format(upright, i))
+    for w, v in ((0.0, 0.0), (0.25, 1.0)):
+        cmds.setKeyframe(trust, float=w, value=v, inTangentType="flat", outTangentType="flat")
+    cmds.connectAttr(upright + ".output1D", trust + ".input")
+    out = []
+    for k, (bone, joint) in enumerate(zip(spine[:-1], ik_joints[:-1])):
+        what = "bone{}".format(k + 1)
+        follow = ik_joints[k + 1] if k + 1 < len(ik_joints) else ik_tip
+        way = norm(sub(world_pos(follow), world_pos(joint)))
+        here = node("multMatrix", what + "_place")
+        cmds.connectAttr(joint + ".worldMatrix[0]", here + ".matrixIn[0]")
+        cmds.connectAttr(chains_grp + ".worldInverseMatrix[0]", here + ".matrixIn[1]")
+        now = node("vectorProduct", what + "_way")
+        cmds.setAttr(now + ".operation", 3)
+        cmds.setAttr(now + ".input1", *[dot(way, r) for r in lr.rot3(world_matrix(joint))], type="double3")
+        cmds.connectAttr(here + ".matrixSum", now + ".matrix")
+        swing = node("angleBetween", what + "_swing")
+        rest = [dot(way, r) for r in space]
+        cmds.setAttr(swing + ".vector1", *rest, type="double3")
+        cmds.connectAttr(now + ".output", swing + ".vector2")
+        swung = group(what + "_swing", chains_grp, space)
+        cmds.connectAttr(swing + ".euler", swung + ".rotate")
+        z = norm(cross([1.0, 0.0, 0.0] if abs(way[0]) < 0.8 else [0.0, 0.0, 1.0], way))
+        frame = group(what + "_frame", swung, [norm(cross(way, z)), way, z])
+        twist = group(what + "_twist", frame, lr.rot3(world_matrix(frame)))
+        share = k / float(len(spine) - 1)
+        if share > 0.0:
+            part = node("pairBlend", what + "_share")
+            cmds.setAttr(part + ".rotInterpolation", 1)  # quaternions
+            cmds.connectAttr(turned + ".rotate", part + ".inRotate2")
+            taken = node("multiplyDivide", what + "_taken")
+            cmds.connectAttr(turn_parts + ".outputQuatW", lr.share_curve(name + "_" + what, share, _HALF_TURN, taken + ".input1X"))
+            cmds.connectAttr(trust + ".output", taken + ".input2X")
+            cmds.connectAttr(taken + ".outputX", part + ".weight")
+            cmds.connectAttr(part + ".outRotate", twist + ".rotate")
+        hold = group(what + "_hold", twist, lr.rot3(world_matrix(bone)))
+        own = group(what + "_IK_turn", hold, lr.rot3(world_matrix(bone)))
+        if mid_ctrl:
+            for a in "XYZ":
+                attr = "Bone{}{}".format(k + 1, a)
+                cmds.addAttr(mid_ctrl, longName=attr, niceName="Bone {} {}".format(k + 1, a), attributeType="doubleAngle",
+                             defaultValue=0.0, keyable=True)
+                cmds.connectAttr("{}.{}".format(mid_ctrl, attr), "{}.rotate{}".format(own, a))
+        out.append(own)
+    return out
+
+
 def _find_pelvis(waist, chest):
     """(bone that carries both legs, thigh bones). The bone is `waist` itself on most skeletons and a
     bone beside the spine on MMD ones. (None, []) without legs."""
@@ -818,6 +1052,7 @@ def add_pelvis_ctrl(sw):
 @undoable
 @sort_after
 @paused()
+@in_root_namespace
 def build_spine_rig(
     waist,
     chest,
@@ -986,11 +1221,18 @@ def build_spine_rig(
     cmds.addAttr(chest_ctrl, longName="FollowHips", attributeType="double", minValue=0.0, maxValue=1.0,
                  defaultValue=float(follow_default), keyable=True)
     space_a = space_parent if space_parent else world_space
+    # The mid control sits at a fixed distance from the point between hips and chest: without this
+    # that distance kept its old direction when the character was turned, and the torso moved sideways.
+    pc = cmds.parentConstraint(space_a, ik_grp, maintainOffset=True)[0]
+    cmds.parent(pc, cons_grp)
     _setup_chest_space(name, chest_ctrl, chest_space, space_a, waist, sys_grp, cons_grp)
 
     base_drv = _new_joint(name + "_IK_base_drv", p_s0, chains_grp)
-    chest_drv = _new_joint(name + "_IK_chest_drv", p_c, chest_ctrl)
+    chest_low, bow, lean = _chest_floor(name, chest_ctrl, chains_grp, p_s0, p_c)
+    chest_drv = _new_joint(name + "_IK_chest_drv", p_c, chest_low or chest_ctrl)
     chest_orient = _snap_target(name + "_IK_chestOrient", chest_ctrl, spine[-1])
+    if bow:
+        base_drv = _lean(name, base_drv, bow, lean, cons_grp)
     drivers = [base_drv, chest_drv]
 
     mid_ctrl = None
@@ -1011,11 +1253,12 @@ def build_spine_rig(
         set_curve_color(c, _MID_RGB)
         set_curve_width(c, 2.0)
         mid_off, mid_ctrl = _offset_ctrl(c, p_mid, ik_grp, rot_like=ik_joints[0])
-        mc = cmds.pointConstraint(base_drv, chest_ctrl, mid_off, maintainOffset=True)[0]
+        mc = cmds.pointConstraint(base_drv, chest_low or chest_ctrl, mid_off, maintainOffset=True)[0]
         cmds.parent(mc, cons_grp)
         lr._lock_hide(mid_ctrl, ("rotateX", "rotateY", "rotateZ", "scaleX", "scaleY", "scaleZ", "visibility"))
         lr._add_meta_attr(mid_ctrl, "rtFkIkMember", name)
-        drivers.insert(1, _new_joint(name + "_IK_mid_drv", p_mid, mid_ctrl))
+        mid_drv = _new_joint(name + "_IK_mid_drv", p_mid, mid_ctrl)
+        drivers.insert(1, _lean(name, mid_drv, bow, lean, cons_grp) if bow else mid_drv)
 
     # ---- IK: spline -----------------------------------------------------------
     handle, _eff, crv = cmds.ikHandle(
@@ -1044,17 +1287,9 @@ def build_spine_rig(
             wts = [1.0 - t, t]
         cmds.skinPercent(skin, "{}.cv[{}]".format(crv, i), transformValue=list(zip(drivers, wts)))
 
-    fwd_enum, up_enum, up_vec, up_idx = _axis_info(
-        ik_joints[0], sub(world_pos(ik_joints[1] if len(ik_joints) > 1 else ik_tip), world_pos(ik_joints[0])))
-    up_end = norm(world_matrix(ik_tip)[up_idx][:3])
-    cmds.setAttr(handle + ".dTwistControlEnable", 1)
-    cmds.setAttr(handle + ".dWorldUpType", 4)  # Object Rotation Up (Start/End)
-    cmds.setAttr(handle + ".dForwardAxis", fwd_enum)
-    cmds.setAttr(handle + ".dWorldUpAxis", up_enum)
-    cmds.setAttr(handle + ".dWorldUpVector", *up_vec, type="double3")
-    cmds.setAttr(handle + ".dWorldUpVectorEnd", *up_end, type="double3")
-    cmds.connectAttr(base_drv + ".worldMatrix[0]", handle + ".dWorldUpMatrix", force=True)
-    cmds.connectAttr(chest_drv + ".worldMatrix[0]", handle + ".dWorldUpMatrixEnd", force=True)
+    # The solver only gives the direction of the bones. Its own turn about them jumped by up to 180 degrees when a
+    # bone pointed forward or down.
+    ik_turns = _bone_turns(name, spine, ik_joints, ik_tip, chest_ctrl, mid_ctrl, chains_grp, p_s0, p_c)
     for n in drivers + [handle]:
         try:
             cmds.setAttr(n + ".visibility", 0)
@@ -1086,7 +1321,7 @@ def build_spine_rig(
     for i, (bj, fj, ij) in enumerate(zip(spine, fk_joints, ik_joints)):
         if disconnect_existing:
             lr._disconnect_transform_drivers(bj)
-        ik_src = chest_orient if i == len(spine) - 1 else ij
+        ik_src = chest_orient if i == len(spine) - 1 else ik_turns[i]
         oc = cmds.orientConstraint(fj, ik_src, bj, maintainOffset=True)[0]
         cmds.setAttr(oc + ".interpType", 2)
         w = cmds.orientConstraint(oc, q=True, weightAliasList=True)
@@ -1114,7 +1349,7 @@ def build_spine_rig(
     # ---- snap targets -----------------------------------------------------------
     fk_snap = []
     for i, ctrl in enumerate(fk_ctrls):
-        par = chest_orient if i == len(spine) - 1 else ik_joints[i]
+        par = chest_orient if i == len(spine) - 1 else ik_turns[i]
         fk_snap.append(_snap_target(short_name(ctrl) + "_snapIK", par, ctrl))
     chest_snap = _snap_target(name + "_Chest_snapFK", fk_joints[-1], chest_ctrl)
     mid_snap = ""
@@ -1132,6 +1367,7 @@ def build_spine_rig(
         "rtSpineJoints": ",".join(spine),
         "rtSpineFkCtrls": ",".join(fk_ctrls),
         "rtSpineFkSnap": ",".join(fk_snap),
+        "rtSpineIkTurns": ",".join(ik_turns),
         "rtSpineChestIk": chest_ctrl,
         "rtSpineChestSnap": chest_snap,
         "rtSpineMidIk": mid_ctrl or "",
@@ -1147,6 +1383,7 @@ def build_spine_rig(
     pelvis_ctrl = None
     if make_pelvis_ctrl and hips_ctrl:
         pelvis_ctrl = _build_pelvis_ctrl(sw, ctrl_size, disconnect_existing)
+    lr.smooth_append_rotations([j for j in [waist, neck, head] + spine if j], cons_grp)
     cmds.select(sw, replace=True)
     return {
         "root_grp": root_grp,
@@ -1168,6 +1405,7 @@ def build_spine_rig(
 @undoable
 @sort_after
 @paused()
+@in_root_namespace
 def build_neck_head_rig(
     neck="",
     head="",
@@ -1250,10 +1488,9 @@ def build_neck_head_rig(
 # ---------------------------------------------------------------------------
 def list_spine_rigs():
     out = []
-    for n in cmds.ls(type="transform", long=True) or []:
-        if cmds.attributeQuery(SPINE_META, node=n, exists=True):
-            out.append({"node": n, "short": short_name(n), "name": lr._get_meta_attr(n, "rtLimbName", short_name(n)),
-                        "blend": cmds.getAttr(n + ".FK_IK_Blend") if cmds.attributeQuery("FK_IK_Blend", node=n, exists=True) else 0.0})
+    for n in character.having(SPINE_META):
+        out.append({"node": n, "short": short_name(n), "name": lr._get_meta_attr(n, "rtLimbName", short_name(n)),
+                    "blend": cmds.getAttr(n + ".FK_IK_Blend") if cmds.attributeQuery("FK_IK_Blend", node=n, exists=True) else 0.0})
     return out
 
 
@@ -1291,13 +1528,31 @@ def snap_spine_fk_to_ik(sw, set_blend=True):
         set_spine_blend(sw, 0.0)
 
 
+def _match_bones(sw, mid):
+    """Give the middle control's bone channels what the curve cannot do, so the spine keeps the FK pose exactly."""
+    turns = _meta_list(sw, "rtSpineIkTurns")
+    for k, (own, fk, bone) in enumerate(zip(turns, _meta_list(sw, "rtSpineFkCtrls"), _meta_list(sw, "rtSpineFkSnap"))):
+        plugs = ["{}.Bone{}{}".format(mid, k + 1, a) for a in "XYZ"]
+        if not all(cmds.objExists(n) for n in [own, fk, bone] + plugs) or not all(cmds.getAttr(p, settable=True) for p in plugs):
+            continue
+        # `bone` hangs under `own` and stands where the FK control would be in this IK pose
+        hold = om.MMatrix(cmds.getAttr(own + ".parentMatrix[0]"))
+        below = om.MMatrix(cmds.getAttr(bone + ".matrix"))
+        want = below.inverse() * om.MMatrix(cmds.getAttr(fk + ".worldMatrix[0]")) * hold.inverse()
+        turn = om.MTransformationMatrix(want).rotation(asQuaternion=True).asEulerRotation()
+        old = om.MEulerRotation([math.radians(cmds.getAttr(p)) for p in plugs])
+        for p, v in zip(plugs, turn.closestSolution(old)):
+            cmds.setAttr(p, math.degrees(v) if abs(v) > 1e-7 else 0.0)
+
+
 @undoable
 def snap_spine_ik_to_fk(sw, set_blend=True):
     """Chest / Mid IK controls take the current FK pose."""
     _match(lr._get_meta_attr(sw, "rtSpineChestIk"), lr._get_meta_attr(sw, "rtSpineChestSnap"),
            position=True, rotation=True)
-    _match(lr._get_meta_attr(sw, "rtSpineMidIk"), lr._get_meta_attr(sw, "rtSpineMidSnap"),
-           position=True, rotation=False)
+    mid = lr._get_meta_attr(sw, "rtSpineMidIk")
+    _match(mid, lr._get_meta_attr(sw, "rtSpineMidSnap"), position=True, rotation=False)
+    _match_bones(sw, mid)
     if set_blend:
         set_spine_blend(sw, 1.0)
 

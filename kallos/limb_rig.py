@@ -12,6 +12,7 @@ Fully integrated with Orient + FK:
 
 import contextlib
 import functools
+import json
 import math
 import re
 
@@ -20,17 +21,22 @@ import maya.api.OpenMaya as om
 import maya.api.OpenMayaAnim as oma
 
 from .math_utils import (
+    in_root_namespace,
     add,
     char_unit,
     compose,
     cross,
     dist,
     dot,
+    ensure_matrix_nodes,
     is_curve_control,
     make_curve,
     mul_s,
+    nodes_with_attr,
+    node_kind,
     norm,
     parent_of,
+    resolve_name,
     resolve_path_list,
     set_curve_color,
     set_curve_width,
@@ -51,8 +57,9 @@ from .math_utils import (
     world_pos,
 )
 from .layers import sort_after
-from . import character
+from . import bone_sense, character
 from .character import bone_name
+from .mmd_studio import inherit
 from .orient_fk import find_existing_control_for_joint
 from .stretch_layer import paused
 
@@ -385,9 +392,10 @@ def detect_mmd_limb(preset_name):
 
     by_short = {}
     by_namae = {}
+    named = set(nodes_with_attr("namae"))
     for j in all_joints:
         by_short.setdefault(bone_name(j), []).append(j)
-        if cmds.attributeQuery("namae", node=j, exists=True):
+        if j in named:
             try:
                 nm = (cmds.getAttr(j + ".namae") or "").strip()
                 if nm:
@@ -433,7 +441,13 @@ def detect_mmd_limb(preset_name):
             if unskinned_cand_fallback is None:
                 unskinned_cand_fallback = result
 
-    # --- Tier 3: Universal Hierarchy + Keyword + 3D Geometry Solver ---
+    # --- Tier 3: every other way to name bones, or the shape of the skeleton ---
+    found = bone_sense.limb(kind, side)
+    if found:
+        toe = found[3] or (_best_ball_child(found[2], skinned_set) if kind == "leg" else "")
+        return {"start": found[0], "mid": found[1], "end": found[2], "ball": toe, "kind": kind, "side": side}
+
+    # --- Tier 4: Universal Hierarchy + Keyword + 3D Geometry Solver ---
     start_kws = ("thigh", "upleg", "upperleg", "femur", "leg", "ashi") if kind == "leg" else ("upperarm", "arm", "humerus", "ude")
     mid_kws = ("knee", "calf", "shin", "lowerleg", "leg", "hiza") if kind == "leg" else ("lowerarm", "forearm", "elbow", "hiji")
     end_kws = ("foot", "ankle", "calf", "ashikubi") if kind == "leg" else ("hand", "wrist", "tekubi")
@@ -445,7 +459,7 @@ def detect_mmd_limb(preset_name):
             continue
         low = bone_name(j).lower()
         # Exclude obvious mid/end joints from being picked as Start
-        if kind == "leg" and any(bad in low for bad in ("knee", "calf", "foot", "ankle", "toe", "ball", "shin")):
+        if kind == "leg" and any(bad in low for bad in ("lower", "knee", "calf", "foot", "ankle", "toe", "ball", "shin")):
             continue
         if kind == "arm" and any(bad in low for bad in ("lower", "fore", "elbow", "hand", "wrist", "finger", "thumb", "index", "middle", "ring", "pinky", "clavicle", "shoulder")):
             continue
@@ -753,9 +767,9 @@ def _apply_adopted_shape(target_ctrl, template_info):
         cmds.delete(tmpl)
 
 
-def _disconnect_transform_drivers(joint, only=None):
+def _disconnect_transform_drivers(joint, only=None, attrs=None):
     """Disconnect what drives a joint's TR. Keys and the like are kept for when the rig goes away."""
-    for attr in (
+    for attr in attrs or (
         "translate", "translateX", "translateY", "translateZ",
         "rotate", "rotateX", "rotateY", "rotateZ",
     ):
@@ -812,6 +826,37 @@ def _limb_bend_angle(p_start, p_mid, p_end):
         return 0.0
     c = max(-1.0, min(1.0, dot(norm(u), norm(v))))
     return math.degrees(math.acos(c))
+
+
+def _facing(p_start, p_end, kind, side_sign, ball=None, body=None, root_rows=None):
+    """Unit direction the character looks in, level with the floor.
+
+    The Z axis of the skeleton root is not enough: an Unreal FBX is imported with that axis pointing up, and
+    a pelvis on top of the skeleton can have it sideways. The body itself says roughly where the front is (the
+    toes; for an arm or a foot without toes the side the limb is on), the root axis next to it says it exactly.
+    """
+    def level(v):
+        return [v[0], 0.0, v[2]]
+
+    size = max(dist(p_start, p_end), 1e-6)
+    hint = None
+    if kind == "leg" and ball:
+        toes = level(sub(ball, p_end))
+        if vlen(toes) > size * 0.03:
+            hint = norm(toes)
+    if hint is None:
+        out = level(sub(p_end, p_start))
+        if kind == "leg" or vlen(out) < size * 0.2:
+            out = level(sub(p_start, body)) if body else [0.0, 0.0, 0.0]
+        if vlen(out) > size * 0.02:
+            hint = mul_s(norm(cross(out, [0.0, 1.0, 0.0])), side_sign)
+    axes = [norm(level(mul_s(r[:3], s))) for r in root_rows or [] for s in (1.0, -1.0)
+            if vlen(level(r[:3])) > 0.8 * vlen(r[:3])]
+    if hint is None:
+        z = level(root_rows[2][:3]) if root_rows else [0.0, 0.0, 0.0]
+        return norm(z) if vlen(z) > 0.8 else [0.0, 0.0, 1.0]
+    best = max(axes, key=lambda a: dot(a, hint)) if axes else hint
+    return best if dot(best, hint) > 0.7 else hint
 
 
 def _compute_pole_vector_pos(p_start, p_mid, p_end, kind="leg", forward=None):
@@ -946,28 +991,21 @@ def _upgrade_mmd_mid_helper_expressions(start_j, mid_j, cons_grp):
     mid_short = short_name(mid_j)
     mid_leaf = mid_j.split("|")[-1]
     mid_names = {mid_short, mid_leaf}
-    pat = re.compile(
-        r"([A-Za-z0-9_:|]+)\.rotate([XYZ])\s*=\s*([A-Za-z0-9_:|]+)\.rotate[XYZ]\s*\*\s*([+-]?\d*\.?\d+)"
-    )
     upgraded = []
     for expr in cmds.ls(type="expression") or []:
         try:
             script = cmds.expression(expr, q=True, s=True) or ""
         except Exception:
             continue
-        matches = pat.findall(script)
+        matches = inherit.rotations(script)
         if not matches:
             continue
         # Group assignments by driven helper joint where driver matches mid_j
         helper_weights = {}
-        for dst_tok, _ax, src_tok, w_str in matches:
+        for dst_tok, src_tok, w_val in matches:
             src_short = short_name(src_tok)
-            if src_short not in mid_names and src_tok.split("|")[-1] not in mid_names:
+            if src_short not in mid_names and src_tok.split("|")[-1] not in mid_names or w_val < 0.0:
                 continue
-            try:
-                w_val = float(w_str)
-            except Exception:
-                w_val = 0.5
             helper_weights.setdefault(dst_tok, []).append(w_val)
 
         if not helper_weights:
@@ -1017,12 +1055,237 @@ def _upgrade_mmd_mid_helper_expressions(start_j, mid_j, cons_grp):
                 if len(w_attrs) >= 2:
                     cmds.setAttr("{}.{}".format(oc, w_attrs[0]), 1.0 - w_mid)
                     cmds.setAttr("{}.{}".format(oc, w_attrs[1]), w_mid)
+                    _fade_helper(short_name(hj), start_j, mid_j, w_mid, *["{}.{}".format(oc, w) for w in w_attrs[:2]])
                 if cons_grp and cmds.objExists(cons_grp):
                     cmds.parent(oc, cons_grp)
                 upgraded.append(short_name(hj))
             except Exception as exc:
                 cmds.warning("Could not upgrade helper {}: {}".format(short_name(hj), exc))
     return upgraded
+
+
+def _fade_helper(name, start_j, mid_j, share, start_weight, mid_weight):
+    """share_curve for a helper that a constraint turns: a fully folded limb has one pose for it, not two."""
+    ensure_matrix_nodes()
+    bend = cmds.createNode("multMatrix", name=unique_name(name + "_quatHelper_bend"), skipSelect=True)
+    rest = om.MMatrix(cmds.getAttr(mid_j + ".worldMatrix[0]")) * om.MMatrix(cmds.getAttr(start_j + ".worldInverseMatrix[0]"))
+    cmds.setAttr(bend + ".matrixIn[0]", list(rest.inverse()), type="matrix")
+    cmds.connectAttr(mid_j + ".worldMatrix[0]", bend + ".matrixIn[1]")
+    cmds.connectAttr(start_j + ".worldInverseMatrix[0]", bend + ".matrixIn[2]")
+    turn = cmds.createNode("decomposeMatrix", name=unique_name(name + "_quatHelper_turn"), skipSelect=True)
+    cmds.connectAttr(bend + ".matrixSum", turn + ".inputMatrix")
+    left = cmds.createNode("reverse", name=unique_name(name + "_quatHelper_rest"), skipSelect=True)
+    cmds.connectAttr(turn + ".outputQuatW", share_curve(name + "_quatHelper", share, HALF_TURN, mid_weight))
+    cmds.connectAttr(mid_weight, left + ".inputX")
+    cmds.connectAttr(left + ".outputX", start_weight)
+
+
+APPEND_BLEND = "rtAppendBlend"
+HALF_TURN = inherit.HALF_TURN  # degrees; from here on a helper bone gives back its share, see share_curve
+
+
+def _append_rotations():
+    """{joint: (expression, source joint, ratio)} for the MMD bones that repeat a part of another bone's rotation."""
+    out = {}
+    for expr in cmds.ls(type="expression") or []:
+        try:
+            script = cmds.expression(expr, q=True, s=True) or ""
+        except Exception:
+            continue
+        for dst, src, ratio in inherit.rotations(script):
+            dst, src = cmds.ls(dst, type="joint", long=True) or [], cmds.ls(src, type="joint", long=True) or []
+            if len(dst) == 1 and len(src) == 1 and all(
+                    (cmds.listConnections(dst[0] + ".rotate" + a, source=True, destination=False,
+                                          skipConversionNodes=True) or [None])[0] == expr for a in "XYZ"):
+                out[dst[0]] = (expr, src[0], ratio)
+    return out
+
+
+def _rotation_axes(joint):
+    """The axes a joint's rotate channels turn about while the whole skeleton is at zero."""
+    def turn(j, attr):
+        return om.MEulerRotation([math.radians(v) for v in cmds.getAttr(j + attr)[0]]).asMatrix()
+
+    m, first = om.MMatrix(), True
+    while joint and cmds.nodeType(joint) == "joint":
+        m = m * (om.MMatrix() if first else turn(joint, ".rotateAxis")) * turn(joint, ".jointOrient")
+        joint, first = parent_of(joint), False
+    return m
+
+
+def share_curve(name, share, start, plug, goal=None):
+    """Drive `plug`, the weight of a quaternion blend from no turn to a whole one, with `share`; returns the input,
+    which takes the W of the whole turn's quaternion.
+
+    A share of a turn has two answers at 180 degrees, half of it to the left or to the right, and the bone jumped
+    from one to the other. From `start` degrees on the share goes back to none (or to all of it, for more than
+    half), where both sides meet. `goal`: the turn it has at 180 degrees.
+    """
+    curve = cmds.createNode("animCurveUU", name=unique_name(name + "_shareCurve"), skipSelect=True)
+    goal, wide = (0.0 if share <= 0.5 else 180.0) if goal is None else goal, 180.0 - start
+    rows = [(0.0, goal / 180.0)]
+    for i in range(1, 17):
+        t = 1.0 - i / 16.0
+        angle = start + wide * t
+        turn = (share * start * (2 * t ** 3 - 3 * t ** 2 + 1) + share * wide * (t ** 3 - 2 * t ** 2 + t)
+                + goal * (3 * t ** 2 - 2 * t ** 3))
+        rows.append((math.cos(math.radians(angle / 2.0)), turn / angle))
+    for w, v in sorted([(-w, v) for w, v in rows[1:]] + rows):
+        cmds.setKeyframe(curve, float=w, value=v, inTangentType="linear", outTangentType="linear")
+    cmds.setAttr(curve + ".preInfinity", 0)
+    cmds.setAttr(curve + ".postInfinity", 0)
+    cmds.connectAttr(curve + ".output", plug)
+    return curve + ".input"
+
+
+def steady_share(name, share, base, moving, created=None, ends=((0.6, 0.0), (1.0, 1.0))):
+    """Plug with the weight of a parentConstraint that blends between `base` and `moving`; `share` is the plug asked for.
+
+    Half of a turn has two answers at 180 degrees, so what hung there by a half jumped from one side to the other. From
+    120 degrees between the two on, the share moves towards the one `ends` gives for half a circle: none of it up to
+    0.6 and then more, all of it at 1. Below 120 degrees, and at 0 and 1, the share is what was asked for.
+    Call with both where the constraint takes its offsets.
+    """
+    def node(kind, what):
+        n = cmds.createNode(kind, name=unique_name("{}_{}".format(name, what)), skipSelect=True)
+        if created is not None:
+            created.append(n)
+        return n
+
+    def curve(what, source, rows):
+        n = node("animCurveUU", what)
+        for x, v in rows:
+            cmds.setKeyframe(n, float=x, value=v, inTangentType="flat", outTangentType="flat")
+        cmds.connectAttr(source, n + ".input")
+        return n + ".output"
+
+    ensure_matrix_nodes()
+    rest = mat_mul(rot3(world_matrix(moving)), transpose3(rot3(world_matrix(base))))
+    turn = node("multMatrix", "followTurn")
+    cmds.setAttr(turn + ".matrixIn[0]", flat(compose(transpose3(rest), [0.0, 0.0, 0.0])), type="matrix")
+    cmds.connectAttr(moving + ".worldMatrix[0]", turn + ".matrixIn[1]")
+    cmds.connectAttr(base + ".worldInverseMatrix[0]", turn + ".matrixIn[2]")
+    parts = node("decomposeMatrix", "followTurnParts")
+    cmds.connectAttr(turn + ".matrixSum", parts + ".inputMatrix")
+    near = math.cos(math.radians(60.0))  # W of a turn by 120 degrees
+    asked = curve("followNear", parts + ".outputQuatW", ((-near, 1.0), (0.0, 0.0), (near, 1.0)))
+    far = curve("followFar", share, ends)
+    out = node("blendTwoAttr", "followShare")
+    cmds.connectAttr(asked, out + ".attributesBlender")
+    cmds.connectAttr(far, out + ".input[0]")
+    cmds.connectAttr(share, out + ".input[1]")
+    return out + ".output"
+
+
+def smooth_append_rotations(driven, cons_grp):
+    """Let the MMD helper bones (sleeves, wrist, shoulder and hip volume) follow the bones in `driven` cleanly.
+
+    The import writes them as expressions (mmd_studio/inherit.py says how). Older imports multiplied the three
+    channels, which jumped or turned the wrong way under IK; nodes do the same as the expressions of today and
+    are faster while animating. The translation lines of the expression stay, and the expression comes back with
+    the rig's removal.
+    """
+    links = _append_rotations()
+    driven, more = set(cmds.ls(list(driven), long=True) or []), True
+    fixed = set(driven)
+    while more:  # copies of copies: ankle -> ankleD -> its helper
+        found = {d for d, (_e, src, _r) in links.items() if src in driven} - driven
+        driven |= found
+        more = bool(found)
+    done, whole = [], {}
+    for dst, (expr, src, ratio) in sorted(links.items()):
+        if src not in driven or dst in fixed or _is_rig_internal_joint(dst) or not 0.0 < abs(ratio) <= 1.0:
+            continue
+        away = _rotation_axes(dst) * _rotation_axes(src).inverse()
+        same = away.isEquivalent(om.MMatrix(), 1e-3)
+        if ratio == 1.0 and same:
+            continue  # an exact copy
+        if any(cmds.getAttr("{}.rotate{}".format(dst, a), lock=True) for a in "XYZ"):
+            continue
+        if not done:
+            from .stretch_layer import _need_matrix_nodes
+            try:
+                _need_matrix_nodes()
+            except RuntimeError as exc:
+                cmds.warning(str(exc))
+                return done
+        name = short_name(dst)
+        holder = cmds.group(empty=True, name=unique_name(name + "_append"), parent=cons_grp)
+        holder = cmds.ls(holder, long=True)[0]
+        order = cmds.getAttr(dst + ".rotateOrder")
+        cmds.setAttr(holder + ".rotateOrder", order)
+        blend = cmds.createNode("pairBlend", name=unique_name(name + "_append_part"), skipSelect=True)
+        cmds.addAttr(holder, longName=APPEND_BLEND, attributeType="message")
+        cmds.connectAttr(blend + ".message", holder + "." + APPEND_BLEND)
+        cmds.setAttr(blend + ".rotInterpolation", 1)  # quaternions
+        cmds.connectAttr(src + ".rotateOrder", blend + ".rotateOrder")
+        if abs(ratio) == 1.0:
+            cmds.setAttr(blend + ".weight", 1.0)
+        else:
+            if src not in whole:
+                full = cmds.createNode("composeMatrix", name=unique_name(short_name(src) + "_append_full"), skipSelect=True)
+                cmds.connectAttr(src + ".rotate", full + ".inputRotate")
+                cmds.connectAttr(src + ".rotateOrder", full + ".inputRotateOrder")
+                whole[src] = cmds.createNode("decomposeMatrix", name=unique_name(short_name(src) + "_append_quat"), skipSelect=True)
+                cmds.connectAttr(full + ".outputMatrix", whole[src] + ".inputMatrix")
+            cmds.connectAttr(whole[src] + ".outputQuatW", share_curve(name + "_append", abs(ratio), HALF_TURN, blend + ".weight"))
+        for a in "XYZ":
+            cmds.connectAttr("{}.rotate{}".format(src, a), "{}.inRotate{}2".format(blend, a))
+        turn = cmds.createNode("composeMatrix", name=unique_name(name + "_append_turn"), skipSelect=True)
+        cmds.connectAttr(blend + ".outRotate", turn + ".inputRotate")
+        cmds.connectAttr(src + ".rotateOrder", turn + ".inputRotateOrder")
+        plug = turn + ".outputMatrix"
+        if ratio < 0.0:
+            back = cmds.createNode("inverseMatrix", name=unique_name(name + "_append_back"), skipSelect=True)
+            cmds.connectAttr(plug, back + ".inputMatrix")
+            plug = back + ".outputMatrix"
+        if not same:
+            axes = cmds.createNode("multMatrix", name=unique_name(name + "_append_axes"), skipSelect=True)
+            cmds.setAttr(axes + ".matrixIn[0]", list(away), type="matrix")
+            cmds.connectAttr(plug, axes + ".matrixIn[1]")
+            cmds.setAttr(axes + ".matrixIn[2]", list(away.inverse()), type="matrix")
+            plug = axes + ".matrixSum"
+        out = cmds.createNode("decomposeMatrix", name=unique_name(name + "_append_out"), skipSelect=True)
+        cmds.setAttr(out + ".inputRotateOrder", order)
+        cmds.connectAttr(plug, out + ".inputMatrix")
+        cmds.connectAttr(out + ".outputRotate", holder + ".rotate")
+        channels = ["rotate" + a for a in "XYZ"]
+        _disconnect_transform_drivers(dst, only=expr, attrs=channels)
+        for a in channels:
+            cmds.connectAttr("{}.{}".format(holder, a), "{}.{}".format(dst, a))
+        done.append(name)
+    return done
+
+
+def append_blends(rig_nodes):
+    """The blend nodes of smooth_append_rotations below these rig nodes. They hang between bones and are found only here."""
+    plugs = [n + "." + APPEND_BLEND for n in rig_nodes if cmds.attributeQuery(APPEND_BLEND, node=n, exists=True)]
+    blends = cmds.listConnections(plugs, source=True, destination=False) or [] if plugs else []
+    out, step = list(blends), [b + ".weight" for b in blends]
+    while step:  # what drives their weight: curve, quaternion and matrix of the source bone, but not the bone
+        step = [n for n in dict.fromkeys(cmds.listConnections(step, source=True, destination=False, skipConversionNodes=True) or [])
+                if n not in out and cmds.nodeType(n) in ("animCurveUU", "decomposeMatrix", "composeMatrix")]
+        out += step
+    return out
+
+
+def _square_hinge(joint, hinge, along):
+    """Make world axis `hinge` the local Z axis `joint` turns about, without moving or turning the joint.
+
+    The RP solver scales the three angles of the elbow or knee together. When the hinge lies between two axes, as on
+    MMD bones with world axes, the elbow leaves the plane of the pole vector as it bends: 16 degrees at 90.
+    jointOrient holds the hinge frame, rotateAxis takes it back, so the bone keeps the axes everything else expects.
+    """
+    par = parent_of(joint)
+    par_rot = [norm(r) for r in rot3(world_matrix(par))] if par else [[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0]]
+    now = [norm(r) for r in rot3(world_matrix(joint))]
+    z = norm(hinge)
+    y = norm(cross(z, along))
+    frame = mat_mul([cross(y, z), y, z], transpose3(par_rot))
+    orient, axis = euler_xyz(frame), euler_xyz(mat_mul(mat_mul(now, transpose3(par_rot)), transpose3(frame)))
+    cmds.setAttr(joint + ".rotate", 0.0, 0.0, 0.0, type="double3")
+    cmds.setAttr(joint + ".jointOrient", *orient, type="double3")
+    cmds.setAttr(joint + ".rotateAxis", *axis, type="double3")
 
 
 def _set_ik_preferred_angle(ik_joints, pv_pos, degrees=8.0):
@@ -1037,6 +1300,7 @@ def _set_ik_preferred_angle(ik_joints, pv_pos, degrees=8.0):
     s, m, e = ik_joints[:3]
     ps, pm, pe = world_pos(s), world_pos(m), world_pos(e)
     if _limb_bend_angle(ps, pm, pe) >= _MIN_REAL_BEND_DEG:
+        _square_hinge(m, cross(sub(pm, ps), sub(pe, pm)), sub(pe, pm))
         cmds.joint(s, edit=True, setPreferredAngles=True, children=True)
         return False
     a = norm(sub(pe, ps))
@@ -1045,6 +1309,7 @@ def _set_ik_preferred_angle(ik_joints, pv_pos, degrees=8.0):
     if vlen(d) < 1e-6:
         return False
     n = cross(a, norm(d))  # rotating the limb axis about n by +deg moves it toward the PV
+    _square_hinge(m, n, a)
     _rotate_joint_world(s, _axis_angle_rows(n, degrees))
     _rotate_joint_world(m, _axis_angle_rows(n, -2.0 * degrees))
     cmds.joint(s, edit=True, setPreferredAngles=True, children=True)
@@ -1095,12 +1360,15 @@ def _get_meta_attr(node, attr_name, default=""):
     if node and cmds.objExists(node) and cmds.attributeQuery(attr_name, node=node, exists=True):
         val = cmds.getAttr("{}.{}".format(node, attr_name)) or default
         if isinstance(val, str) and val.startswith("|"):
-            val = ",".join(resolve_path_list(val))
+            val = ",".join(resolve_path_list(val, node))
+        if attr_name in _NODE_LISTS:  # nodes without a path: they keep their name when the rig is moved, not in a reference
+            val = ",".join(resolve_name(n, node) for n in val.split(",") if n)
         return val
     return default
 
 
 HIPS_FOLLOW_META = "rtHipsFollow"  # hips joint blended in by <IK ctrl>.FollowHips
+_NODE_LISTS = ("rtHipsFollowNodes", "rtPvFollowNodes", "rtToeContactNodes", "rtRollLimitStretch", "rtCustomRoll")
 
 IK_SPACES = (
     ("root", "Character Root (recommended · feet do not follow pelvis rotation)"),
@@ -1624,6 +1892,7 @@ def _read_toe_profile(foot_ctrl, ball, half_width):
 def _roll_sources(foot_ctrl, pivs):
     """{pivot: plug} driving each pivot's rotation, without the reach limit."""
     stored = dict(p.split("=", 1) for p in _get_meta_attr(foot_ctrl, ROLL_SOURCES_META).split(";") if "=" in p)
+    stored = {k: resolve_name(plug, foot_ctrl) for k, plug in stored.items()}
     legacy = _get_meta_attr(foot_ctrl, "rtToeRollSource")
     if legacy:
         stored.setdefault("ToeTip", legacy)
@@ -1893,10 +2162,10 @@ class _FootNet(object):
     """Creates and remembers the small utility nodes of one foot."""
 
     def __init__(self, prefix):
-        self.prefix, self.nodes = prefix, []
+        self.prefix, self.nodes, self.numbers = prefix, [], {}
 
     def node(self, kind, label):
-        n = cmds.createNode(kind, name=unique_name(self.prefix + "_" + label), skipSelect=True)
+        n = cmds.createNode(node_kind(kind), name=unique_name(self.prefix + "_" + label), skipSelect=True)
         self.nodes.append(n)
         return n
 
@@ -1904,7 +2173,10 @@ class _FootNet(object):
         n = self.node("animCurveUU", label)
         for x, y in keys:
             cmds.setKeyframe(n, float=x, value=y, inTangentType="linear", outTangentType="linear")
-        cmds.connectAttr(source, n + ".input", force=True)
+        # An angle needs a conversion. Maya would add one for each of the 200 curves that read the same angle.
+        cmds.connectAttr(self.numbers.get(source, source), n + ".input", force=True)
+        if source not in self.numbers:
+            self.numbers[source] = cmds.connectionInfo(n + ".input", sourceFromDestination=True)
         return n + ".output"
 
     def total(self, items, label):
@@ -1976,6 +2248,7 @@ class _ReachLimit(object):
         """`rest(node)` -> its matrix below the foot control with every roll at zero"""
         self.rest, self.ball = rest, ball_piv
         ref, target, length = _get_meta_attr(foot_ctrl, ROLL_LIMIT_META).split("|")
+        ref, target = resolve_name(ref, foot_ctrl), resolve_name(target, foot_ctrl)
         self.ok = cmds.objExists(ref) and cmds.objExists(target)
         self.net, self.target = net, target
         if not self.ok:
@@ -2623,6 +2896,7 @@ def _setup_reverse_foot(
 @undoable
 @sort_after
 @paused()
+@in_root_namespace
 def build_standalone_ball_roll(
     ankle_joint,
     ball_joint="",
@@ -2757,9 +3031,10 @@ def _setup_pv_follow(limb_name, kind, pv_ctrl, ik_ctrl, chains_grp, cons_grp, p_
     """Insert <limb>_PV_space above the PV offset and blend it between the IK space
     (Follow 0) and an aim frame hip -> IK ctrl (Follow 1).
 
-    Leg: the aim frame's up axis comes from the foot control, so walking / turning the
-    foot carries the knee with it. Arm: up comes from the shoulder parent, so the elbow
-    swings with the arm direction but ignores wrist twist.
+    The aim frame is the rest frame swung the short way onto the limb's direction. An aim constraint with an up
+    axis did this before, and turned over when the limb came near that axis: a leg lifted sideways, an arm held
+    forward. A swing only does so when the limb points the opposite way of its rest pose.
+    Leg: turning the foot carries the knee with it. Arm: the wrist does not turn the elbow.
     """
     pv_off = parent_of(pv_ctrl)
     if not pv_off:
@@ -2790,29 +3065,10 @@ def _setup_pv_follow(limb_name, kind, pv_ctrl, ik_ctrl, chains_grp, cons_grp, p_
     aim = cmds.ls(aim, long=True)[0]
     created.append(aim)
 
-    p_pv = world_pos(pv_ctrl)
-    p_tgt = world_pos(ik_ctrl)
-    if dist(p_tgt, p_start) < 1e-4:
-        p_tgt = p_end
-    axis = norm(sub(p_tgt, p_start))
-    to_pv = sub(p_pv, p_start)
-    up = sub(to_pv, mul_s(axis, dot(to_pv, axis)))
-    up = norm(up) if vlen(up) > 1e-5 else norm(cross(axis, [1.0, 0.0, 0.0]))
-
-    up_obj = ik_ctrl if kind == "leg" else (chains_grp or ik_ctrl)
-    # For legs, use the lateral (X) axis instead of forward (Z) so ankle pitch
-    # (Rotate X past +/-90 deg) and forward kicks never flip the PV aim frame.
-    ref_up = norm(cross(up, axis)) if kind == "leg" else up
-    up_rot = rot3(world_matrix(up_obj))
-    up_local = [dot(ref_up, up_rot[i]) for i in range(3)]  # world -> up object's local frame
-    ac = cmds.aimConstraint(
-        ik_ctrl, aim, maintainOffset=False, aimVector=axis, upVector=ref_up,
-        worldUpType="objectrotation", worldUpObject=up_obj, worldUpVector=up_local,
-        name=unique_name(limb_name + "_PV_aimCons"),
-    )[0]
-    if cons_grp:
-        ac = cmds.parent(ac, cons_grp)[0]
-    created.append(cmds.ls(ac, long=True)[0])
+    root = aim
+    aim = swing_frame(limb_name + "_PV", aim, ik_ctrl, p_end, kind == "leg", created)
+    if kind == "leg" and chains_grp:
+        _guard_knee(limb_name, pv_ctrl, root, aim, cmds.ls(chains_grp, long=True)[0], p_end, created)
 
     pc = cmds.parentConstraint(static, aim, space, maintainOffset=True,
                                name=unique_name(limb_name + "_PV_followCons"))[0]
@@ -2836,6 +3092,296 @@ def _setup_pv_follow(limb_name, kind, pv_ctrl, ik_ctrl, chains_grp, cons_grp, p_
 
     _add_meta_attr(pv_ctrl, PV_FOLLOW_META, ",".join(created + [space]))
     return pv_ctrl
+
+
+BONE_TWISTS = ("UpperTwist", "LowerTwist")  # on the pole control: upper arm / thigh, forearm / shin
+BONE_TWIST_META = "rtBoneTwist"
+
+
+def _add_bone_twists(limb_name, kind, pv_ctrl, bind_joints, fk_joints, ik_joints, constraints):
+    """Channels that turn the two long bones about themselves in IK, 0 by default.
+
+    The solver bends a knee in one plane only. A knee turned to the side or bent backward in FK has the same three
+    points in IK, and all that is missing is a turn of each bone about its own line. FK to IK writes it here. The
+    turn goes into the offset of the constraint, so the IK joints stay as they are. Returns the metadata.
+    """
+    ensure_matrix_nodes()
+    data = []
+    names = ("Thigh Twist", "Shin Twist") if kind == "leg" else ("Upper Arm Twist", "Forearm Twist")
+    for i, (attr, nice) in enumerate(zip(BONE_TWISTS, names)):
+        plug = "{}.targetOffsetRotate".format("{}.target[1]".format(constraints[i]))
+        offset = euler_to_matrix(cmds.getAttr(plug)[0])
+        bone = rot3(world_matrix(bind_joints[i]))
+        along = norm(sub(world_pos(bind_joints[i + 1]), world_pos(bind_joints[i])))
+        target = mat_mul(transpose3(offset), bone)  # the IK joint as the constraint sees it
+        x = [dot(along, r) for r in target]
+        z = norm(cross(x, [0.0, 1.0, 0.0] if abs(x[1]) < 0.8 else [0.0, 0.0, 1.0]))
+        frame = [x, cross(z, x), z]
+        cmds.addAttr(pv_ctrl, longName=attr, niceName=nice, attributeType="doubleAngle", defaultValue=0.0, keyable=True)
+        made = [cmds.createNode(k, name=unique_name("{}_{}{}".format(limb_name, attr, what)), skipSelect=True)
+                for k, what in (("composeMatrix", ""), ("multMatrix", "Offset"), ("decomposeMatrix", "Parts"))]
+        cmds.connectAttr("{}.{}".format(pv_ctrl, attr), made[0] + ".inputRotateX")
+        zero = [0.0, 0.0, 0.0]
+        cmds.setAttr(made[1] + ".matrixIn[0]", flat(compose(mat_mul(offset, transpose3(frame)), zero)), type="matrix")
+        cmds.connectAttr(made[0] + ".outputMatrix", made[1] + ".matrixIn[1]")
+        cmds.setAttr(made[1] + ".matrixIn[2]", flat(compose(frame, zero)), type="matrix")
+        cmds.connectAttr(made[1] + ".matrixSum", made[2] + ".inputMatrix")
+        cmds.connectAttr(made[2] + ".outputRotate", plug)
+        rest = [rot3(world_matrix(j)) for j in (fk_joints[i], ik_joints[i])]
+        data.append({"axis": along, "fk": rest[0], "ik": rest[1]})
+    return json.dumps(data)
+
+
+def _bone_twist_data(switch_ctrl):
+    text = _get_meta_attr(switch_ctrl, BONE_TWIST_META)
+    pv = _get_meta_attr(switch_ctrl, "rtPvCtrl")
+    if not text or not all(cmds.objExists("{}.{}".format(pv, a)) for a in BONE_TWISTS):
+        return pv, []
+    return pv, json.loads(text)
+
+
+def ik_bone_rows(switch_ctrl, ik_joints):
+    """World rotations the FK joints need to put the bones where the IK side has them."""
+    out = [rot3(world_matrix(j)) for j in ik_joints]
+    pv, data = _bone_twist_data(switch_ctrl)
+    for i, d in enumerate(data):
+        turn = _axis_angle_rows(d["axis"], cmds.getAttr("{}.{}".format(pv, BONE_TWISTS[i])))
+        out[i] = mat_mul(mat_mul(mat_mul(d["fk"], turn), transpose3(d["ik"])), out[i])
+    return out
+
+
+def _match_bone_twists(switch_ctrl, fk_joints, ik_joints):
+    """Turn the two long bones of the IK side about themselves until they lie like the FK bones."""
+    pv, data = _bone_twist_data(switch_ctrl)
+    for i, d in enumerate(data):
+        now = [rot3(world_matrix(j)) for j in (fk_joints[i], ik_joints[i])]
+        turn = mat_mul(mat_mul(transpose3(d["fk"]), now[0]), mat_mul(transpose3(now[1]), d["ik"]))
+        q = om.MTransformationMatrix(om.MMatrix(flat(compose(turn, [0.0, 0.0, 0.0])))).rotation(asQuaternion=True)
+        angle = math.degrees(2.0 * math.atan2(dot([q.x, q.y, q.z], d["axis"]), q.w))
+        angle = (angle + 180.0) % 360.0 - 180.0
+        plug = "{}.{}".format(pv, BONE_TWISTS[i])
+        if cmds.getAttr(plug, settable=True):
+            cmds.setAttr(plug, 0.0 if abs(angle) < 1e-3 else angle)
+
+
+KNEE_GUARD = "KneeGuard"
+
+
+def _pole_wires(source):
+    """[(source plug, constraint plug)] between a pole control, or its stand-in, and the pole vector constraint."""
+    pairs = cmds.listConnections(source, source=False, destination=True, plugs=True, connections=True,
+                                 type="poleVectorConstraint") or []
+    return [(s, d) for s, d in zip(pairs[::2], pairs[1::2]) if ".target[" in d]
+
+
+def knee_stand_in(pv_ctrl):
+    """What the IK aims at: the stand-in of _guard_knee, or the pole control itself."""
+    if not cmds.objExists(pv_ctrl + "." + KNEE_GUARD):
+        return pv_ctrl
+    plug = pv_ctrl + "." + KNEE_GUARD
+    for kind, out in (("multiplyDivide", ".outputX"), ("multiplyDivide", ".outputX"), ("multiplyDivide", ".output"),
+                      ("plusMinusAverage", ".output3D"), ("transform", "")):  # amount, held, push, goal, stand-in
+        found = cmds.listConnections(plug, source=False, destination=True, type=kind)
+        if not found:
+            return pv_ctrl
+        plug = found[0] + out
+    return cmds.ls(plug, long=True)[0]
+
+
+def link_knee_guard_pin(pv_ctrl):
+    """A pinned knee is exactly at its control: the guard fades out with Pin."""
+    plug = pv_ctrl + "." + KNEE_GUARD
+    for amount in cmds.listConnections(plug, source=False, destination=True, type="multiplyDivide") or [] \
+            if cmds.objExists(plug) else []:
+        for held in cmds.listConnections(amount + ".outputX", source=False, destination=True) or []:
+            for n in cmds.listConnections(held + ".input2X", source=True, destination=False, type="reverse") or []:
+                if not cmds.objExists(pv_ctrl + ".Pin"):
+                    cmds.setAttr(n + ".inputX", 0.0)
+                elif not cmds.isConnected(pv_ctrl + ".Pin", n + ".inputX"):
+                    cmds.connectAttr(pv_ctrl + ".Pin", n + ".inputX", force=True)
+
+
+def _guard_knee(limb_name, pv_ctrl, root, frame, space, p_end, created):
+    """Keep the knee from turning over when the leg swings past a pole control that stays in place (Follow 0).
+
+    The IK aims at a stand-in for the control. It is the control itself, as long as that is on the knee's side of
+    the leg; from there on it is held a little in front of the leg, so the knee can turn 90 degrees to either
+    side but not to the back. `frame` swings with the leg and knows where the front is.
+    """
+    def node(kind, what):
+        n = cmds.createNode(kind, name=unique_name("{}_knee_{}".format(limb_name, what)), skipSelect=True)
+        created.append(n)
+        return n
+
+    wires = _pole_wires(pv_ctrl)
+    start = world_pos(root)
+    along = norm(sub(p_end, start))
+    out = sub(world_pos(pv_ctrl), start)
+    out = sub(out, mul_s(along, dot(out, along)))
+    length = dist(p_end, start)
+    handle = cmds.ls(cmds.listConnections([d.split(".")[0] for _s, d in wires], source=False, destination=True,
+                                          type="ikHandle") or [], long=True) if wires else []
+    if not handle or length < 1e-4 or vlen(out) < 0.05 * length:
+        return None
+    ensure_matrix_nodes()
+    out = norm(out)
+    turn = node("multMatrix", "frame")
+    cmds.connectAttr(frame + ".worldMatrix[0]", turn + ".matrixIn[0]")
+    cmds.connectAttr(space + ".worldInverseMatrix[0]", turn + ".matrixIn[1]")
+    front = node("vectorProduct", "front")
+    cmds.setAttr(front + ".operation", 3)
+    cmds.setAttr(front + ".normalizeOutput", 1)
+    cmds.setAttr(front + ".input1", *[dot(out, norm(r)) for r in rot3(world_matrix(frame))], type="double3")
+    cmds.connectAttr(turn + ".matrixSum", front + ".matrix")
+    here, place = node("multMatrix", "here"), node("decomposeMatrix", "place")
+    cmds.connectAttr(pv_ctrl + ".worldMatrix[0]", here + ".matrixIn[0]")
+    cmds.connectAttr(space + ".worldInverseMatrix[0]", here + ".matrixIn[1]")
+    cmds.connectAttr(here + ".matrixSum", place + ".inputMatrix")
+    way, ahead = node("plusMinusAverage", "way"), node("vectorProduct", "ahead")
+    cmds.setAttr(way + ".operation", 2)
+    cmds.connectAttr(place + ".outputTranslate", way + ".input3D[0]")
+    cmds.connectAttr(root + ".translate", way + ".input3D[1]")
+    cmds.connectAttr(way + ".output3D", ahead + ".input1")
+    # The front, square to the line the IK bends about: from the hip to the ankle, not to the foot control
+    there, end = node("multMatrix", "there"), node("decomposeMatrix", "end")
+    cmds.connectAttr(handle[0] + ".worldMatrix[0]", there + ".matrixIn[0]")
+    cmds.connectAttr(space + ".worldInverseMatrix[0]", there + ".matrixIn[1]")
+    cmds.connectAttr(there + ".matrixSum", end + ".inputMatrix")
+    reach, line, lean = node("plusMinusAverage", "reach"), node("vectorProduct", "line"), node("vectorProduct", "lean")
+    cmds.setAttr(reach + ".operation", 2)
+    cmds.connectAttr(end + ".outputTranslate", reach + ".input3D[0]")
+    cmds.connectAttr(root + ".translate", reach + ".input3D[1]")
+    cmds.setAttr(line + ".operation", 0)
+    cmds.setAttr(line + ".normalizeOutput", 1)
+    cmds.connectAttr(reach + ".output3D", line + ".input1")
+    cmds.connectAttr(front + ".output", lean + ".input1")
+    cmds.connectAttr(line + ".output", lean + ".input2")
+    part, rest, square = node("multiplyDivide", "part"), node("plusMinusAverage", "rest"), node("vectorProduct", "square")
+    cmds.connectAttr(line + ".output", part + ".input1")
+    for x in "XYZ":
+        cmds.connectAttr(lean + ".outputX", part + ".input2" + x)
+    cmds.setAttr(rest + ".operation", 2)
+    cmds.connectAttr(front + ".output", rest + ".input3D[0]")
+    cmds.connectAttr(part + ".output", rest + ".input3D[1]")
+    cmds.setAttr(square + ".operation", 0)
+    cmds.setAttr(square + ".normalizeOutput", 1)
+    cmds.connectAttr(rest + ".output3D", square + ".input1")
+    cmds.connectAttr(square + ".output", ahead + ".input2")
+    # how much is missing: nothing from `least` * 2 in front of the leg, everything up to `least` behind it
+    least = 0.12 * length
+    lack = node("animCurveUU", "lack")
+    for i in range(13):
+        s = 2.0 * least * i / 12.0
+        cmds.setKeyframe(lack, float=s, value=(2.0 * least - s) ** 2 / (4.0 * least), inTangentType="spline", outTangentType="spline")
+    cmds.setKeyframe(lack, float=-10.0 * length, value=least + 10.0 * length, inTangentType="linear", outTangentType="linear")
+    cmds.keyTangent(lack, edit=True, float=(0.0, 0.0), inTangentType="linear")
+    cmds.keyTangent(lack, edit=True, float=(2.0 * least, 2.0 * least), inTangentType="flat", outTangentType="flat")
+    cmds.setAttr(lack + ".preInfinity", 1)
+    cmds.setAttr(lack + ".postInfinity", 0)
+    cmds.connectAttr(ahead + ".outputX", lack + ".input")
+    if not cmds.attributeQuery(KNEE_GUARD, node=pv_ctrl, exists=True):
+        cmds.addAttr(pv_ctrl, longName=KNEE_GUARD, niceName="Knee Guard", attributeType="double", minValue=0.0,
+                     maxValue=1.0, defaultValue=1.0, keyable=True)
+    amount, push, goal = node("multiplyDivide", "amount"), node("multiplyDivide", "push"), node("plusMinusAverage", "goal")
+    cmds.connectAttr(lack + ".output", amount + ".input1X")
+    cmds.connectAttr(pv_ctrl + "." + KNEE_GUARD, amount + ".input2X")
+    free, held = node("reverse", "free"), node("multiplyDivide", "held")
+    cmds.connectAttr(amount + ".outputX", held + ".input1X")
+    cmds.connectAttr(free + ".outputX", held + ".input2X")
+    link_knee_guard_pin(pv_ctrl)
+    cmds.connectAttr(square + ".output", push + ".input1")
+    for x in "XYZ":
+        cmds.connectAttr(held + ".outputX", push + ".input2" + x)
+    cmds.connectAttr(place + ".outputTranslate", goal + ".input3D[0]")
+    cmds.connectAttr(push + ".output", goal + ".input3D[1]")
+    stand_in = cmds.group(empty=True, name=unique_name(limb_name + "_PV_goal"), parent=space)
+    stand_in = cmds.ls(stand_in, long=True)[0]
+    created.append(stand_in)
+    cmds.connectAttr(goal + ".output3D", stand_in + ".translate")
+    for source, plug in wires:
+        cmds.connectAttr(stand_in + "." + source.split(".", 1)[1], plug, force=True)
+    return stand_in
+
+
+def swing_frame(prefix, aim, target, p_end, with_turn=False, created=None):
+    """Rotate group `aim` with the direction to `target`; returns the transform that carries the frame.
+
+    `with_turn`: the turn of `target` about the limb's rest direction is added. It is read from the quaternion, so
+    pitching or tilting the foot does not count as turning it.
+    """
+    def node(kind, what):
+        n = cmds.createNode(kind, name=unique_name("{}_{}".format(prefix, what)), skipSelect=True)
+        if created is not None:
+            created.append(n)
+        return n
+
+    def matrix(what, *items):
+        n = node("multMatrix", what)
+        for i, item in enumerate(items):
+            if isinstance(item, str):
+                cmds.connectAttr(item, "{}.matrixIn[{}]".format(n, i))
+            else:
+                cmds.setAttr("{}.matrixIn[{}]".format(n, i), item, type="matrix")
+        out = node("decomposeMatrix", what + "Parts")
+        cmds.connectAttr(n + ".matrixSum", out + ".inputMatrix")
+        return out
+
+    ensure_matrix_nodes()
+    start, goal = world_pos(aim), world_pos(target)
+    if dist(goal, start) < 1e-4:
+        goal = p_end
+    here = matrix("place", target + ".worldMatrix[0]", aim + ".parentInverseMatrix[0]")
+    way = node("plusMinusAverage", "way")
+    cmds.setAttr(way + ".operation", 2)
+    cmds.connectAttr(here + ".outputTranslate", way + ".input3D[0]")
+    cmds.connectAttr(aim + ".translate", way + ".input3D[1]")
+    parent = parent_of(aim)
+    parent_rows = rot3(world_matrix(parent)) if parent else [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    along = [dot(norm(sub(goal, start)), r) for r in parent_rows]  # the limb at rest, in the space of the parent
+    swing = node("angleBetween", "swing")
+    cmds.setAttr(swing + ".vector1", *along, type="double3")
+    cmds.connectAttr(way + ".output3D", swing + ".vector2")
+
+    # `bone` has its Y axis along the limb, `turn` turns about it.
+    z = norm(cross([1.0, 0.0, 0.0] if abs(along[0]) < 0.8 else [0.0, 0.0, 1.0], along))
+    bone_rows = [norm(cross(along, z)), along, z]
+    bone = cmds.group(empty=True, name=unique_name(prefix + "_bone"), parent=aim)
+    cmds.setAttr(bone + ".rotate", *euler_xyz(bone_rows), type="double3")
+    bone = cmds.ls(bone, long=True)[0]
+    turn = cmds.group(empty=True, name=unique_name(prefix + "_turnFrame"), parent=bone)
+    turn = cmds.ls(turn, long=True)[0]
+    cmds.connectAttr(swing + ".euler", aim + ".rotate")
+    if not with_turn:
+        return turn
+
+    zero = [0.0, 0.0, 0.0]
+    now = mat_mul(rot3(world_matrix(target)), transpose3(parent_rows))
+    turned = matrix("turnFrom", flat(compose(mat_mul(bone_rows, transpose3(now)), zero)), target + ".worldMatrix[0]",
+                    aim + ".parentInverseMatrix[0]", flat(compose(transpose3(bone_rows), zero)))
+    # Quaternion (y, w) -> cosine and sine of the turn: w2 - y2 and 2wy. No arc functions, so no jump anywhere.
+    parts = node("multiplyDivide", "turnParts")
+    for axis, a, b in (("X", "W", "W"), ("Y", "Y", "Y"), ("Z", "W", "Y")):
+        cmds.connectAttr(turned + ".outputQuat" + a, parts + ".input1" + axis)
+        cmds.connectAttr(turned + ".outputQuat" + b, parts + ".input2" + axis)
+    rows = node("plusMinusAverage", "turnRows")  # x: w2 - y2, z: 2wy
+    minus = node("multiplyDivide", "turnMinus")
+    cmds.connectAttr(parts + ".outputY", minus + ".input1X")
+    cmds.setAttr(minus + ".input2X", -1.0)
+    cmds.connectAttr(parts + ".outputX", rows + ".input3D[0].input3Dx")
+    cmds.connectAttr(minus + ".outputX", rows + ".input3D[1].input3Dx")
+    for i in (0, 1):
+        cmds.connectAttr(parts + ".outputZ", rows + ".input3D[{}].input3Dz".format(i))
+    back = node("multiplyDivide", "turnBack")
+    cmds.connectAttr(rows + ".output3Dz", back + ".input1X")
+    cmds.setAttr(back + ".input2X", -1.0)
+    frame = node("fourByFourMatrix", "turnMatrix")
+    for slot, plug in (("in00", rows + ".output3Dx"), ("in02", back + ".outputX"),
+                       ("in20", rows + ".output3Dz"), ("in22", rows + ".output3Dx")):
+        cmds.connectAttr(plug, frame + "." + slot)
+    out = node("decomposeMatrix", "turn")
+    cmds.connectAttr(frame + ".output", out + ".inputMatrix")
+    cmds.connectAttr(out + ".outputRotate", turn + ".rotate")
+    return turn
 
 
 @undoable
@@ -2876,12 +3422,15 @@ def remove_pv_follow(switch_ctrl):
     nodes = [n for n in _get_meta_attr(pv, PV_FOLLOW_META).split(",") if n and cmds.objExists(n)]
     space = nodes[-1] if nodes and "_PV_space" in short_name(nodes[-1]) else None
     keep = world_pos(pv)
+    for goal in [n for n in nodes if "_PV_goal" in short_name(n)]:
+        for source, plug in _pole_wires(goal):
+            cmds.connectAttr(pv + "." + source.split(".", 1)[1], plug, force=True)
     pv_off = parent_of(pv)
     if space and pv_off and parent_of(space):
         pv_off = cmds.parent(pv_off, parent_of(space))[0]
         pv = cmds.ls(pv_off + "|" + short_name(pv), long=True)[0]
     cmds.delete([n for n in nodes if cmds.objExists(n)])
-    for a in ("Follow", PV_FOLLOW_META):
+    for a in ("Follow", KNEE_GUARD, PV_FOLLOW_META):
         if cmds.attributeQuery(a, node=pv, exists=True):
             cmds.deleteAttr(pv, attribute=a)
     cmds.xform(pv, ws=True, t=keep)
@@ -2895,6 +3444,7 @@ def remove_pv_follow(switch_ctrl):
 @undoable
 @sort_after
 @paused()
+@in_root_namespace
 def build_fkik_limb(
     start_joint,
     mid_joint,
@@ -3082,9 +3632,11 @@ def build_fkik_limb(
         _detach_non_limb_children(fk_ctrls, bind_joints, reuse_map)
 
     # 2. IK Handle + Pole Vector + IK Control
-    root_space=resolve_ik_space_target(s_j,"root")
-    local_z=rot3(world_matrix(root_space))[2] if root_space else None
-    pv_pos = _compute_pole_vector_pos(p_start, p_mid, p_end, kind=kind,forward=local_z)
+    root_space = resolve_ik_space_target(s_j, "root")
+    front = _facing(p_start, p_end, kind, side_sign, ball=world_pos(b_j) if b_j else None,
+                    body=world_pos(driver_parent) if driver_parent else None,
+                    root_rows=rot3(world_matrix(root_space)) if root_space else None)
+    pv_pos = _compute_pole_vector_pos(p_start, p_mid, p_end, kind=kind, forward=front)
     _align_ik_chain_to_pv_plane(ik_joints, bind_joints, pv_pos)
     _set_ik_preferred_angle(ik_joints, pv_pos)
     ik_handle = cmds.ikHandle(
@@ -3264,6 +3816,7 @@ def build_fkik_limb(
     # sockets NEVER detach or shrink from tiny rest-pose IK-plane differences.
     # End (ankle/wrist) also follows position so it stays exactly on the IK control even
     # when the IK knee had to be nudged (straight / hyperextended limbs).
+    bone_cons = []
     for idx_j, (bj, fj, ij) in enumerate(zip(bind_joints, fk_joints, ik_joints)):
         if disconnect_existing:
             _disconnect_transform_drivers(bj)
@@ -3277,10 +3830,12 @@ def build_fkik_limb(
         w_attrs = cmds.parentConstraint(pc, q=True, weightAliasList=True)
         cmds.connectAttr(rev + ".outputX", "{}.{}".format(pc, w_attrs[0]), force=True)
         cmds.connectAttr(sw_ctrl_long + ".FK_IK_Blend", "{}.{}".format(pc, w_attrs[1]), force=True)
-        cmds.parent(pc, cons_grp)
+        bone_cons.append(cmds.ls(cmds.parent(pc, cons_grp), long=True)[0])
+    bone_twists = _add_bone_twists(limb_name, kind, pv_ctrl_long, bind_joints, fk_joints, ik_joints, bone_cons)
 
     # 4b. Upgrade any gimbal-flipping MMD Elbow/Knee helper Euler expressions to Quaternion Shortest
     _upgrade_mmd_mid_helper_expressions(s_j, m_j, cons_grp)
+    smooth_append_rotations(bind_joints, cons_grp)
 
     # A reused control that drove a coincident joint (e.g. Thigh_MMD_L) no longer drives
     # it; that joint now follows the blended bind joint so anything hanging off the
@@ -3318,6 +3873,7 @@ def build_fkik_limb(
     _add_meta_attr(sw_ctrl_long, "rtIkJoints", ",".join(ik_joints))
     _add_meta_attr(sw_ctrl_long, "rtIkCtrl", ik_ctrl_long)
     _add_meta_attr(sw_ctrl_long, "rtPvCtrl", pv_ctrl_long)
+    _add_meta_attr(sw_ctrl_long, BONE_TWIST_META, bone_twists)
     _add_meta_attr(sw_ctrl_long, "rtHasBallRoll", "1" if use_ball_roll else "0")
     _add_meta_attr(sw_ctrl_long, "rtIKRootFollow", "1" if ik_root_follow_constraint else "0")
     _add_meta_attr(sw_ctrl_long, "rtIkSpace", ik_space if ik_space_target else "world")
@@ -3425,9 +3981,11 @@ def add_hips_follow(switch_ctrl, hips_joint=None, default=0.0):
                      minValue=0.0, maxValue=1.0, defaultValue=float(default), keyable=True)
     rev = cmds.createNode("reverse", name=unique_name(prefix + "_IK_followHips_rev"))
     created.append(rev)
-    cmds.connectAttr(ik_ctrl + ".FollowHips", rev + ".inputX", force=True)
+    base = cmds.ls(cmds.parentConstraint(cons, q=True, targetList=True)[0], long=True)[0]
+    share = steady_share(prefix + "_IK", ik_ctrl + ".FollowHips", base, hips, created)
+    cmds.connectAttr(share, rev + ".inputX", force=True)
     cmds.connectAttr(rev + ".outputX", "{}.{}".format(cons, w_base), force=True)
-    cmds.connectAttr(ik_ctrl + ".FollowHips", "{}.{}".format(cons, w_hips), force=True)
+    cmds.connectAttr(share, "{}.{}".format(cons, w_hips), force=True)
     _add_meta_attr(switch_ctrl, HIPS_FOLLOW_META, hips)
     _add_meta_attr(switch_ctrl, HIPS_FOLLOW_META + "Nodes", ",".join(created))
     return ik_ctrl
@@ -3546,10 +4104,7 @@ def repair_ik_root_follow(switch_ctrl=None, space="root", replace_existing=False
     if switch_ctrl:
         switches = [switch_ctrl] if cmds.objExists(switch_ctrl) else []
     else:
-        switches = [
-            n for n in (cmds.ls(type="transform", long=True) or [])
-            if cmds.attributeQuery("rtFkIkSwitch", node=n, exists=True)
-        ]
+        switches = character.having("rtFkIkSwitch")
 
     report = {"repaired": [], "already_ok": [], "skipped": [], "errors": []}
     held = [n for sw in switches for n in (_get_meta_attr(sw, "rtIkCtrl"), _get_meta_attr(sw, "rtPvCtrl"))
@@ -3631,31 +4186,26 @@ def repair_ik_root_follow(switch_ctrl=None, space="root", replace_existing=False
 
 def list_fkik_switches():
     out = []
-    for n in cmds.ls(type="transform", long=True) or []:
-        if cmds.attributeQuery("rtFkIkSwitch", node=n, exists=True):
-            blend = 0.0
-            if cmds.attributeQuery("FK_IK_Blend", node=n, exists=True):
-                blend = cmds.getAttr(n + ".FK_IK_Blend")
-            out.append(
-                {
-                    "node": n,
-                    "short": short_name(n),
-                    "limb_name": _get_meta_attr(n, "rtLimbName", short_name(n)),
-                    "kind": _get_meta_attr(n, "rtKind", "leg"),
-                    "blend": blend,
-                    "ik_ctrl": _get_meta_attr(n, "rtIkCtrl", ""),
-                    "has_ball_roll": _get_meta_attr(n, "rtHasBallRoll", "0") == "1",
-                }
-            )
+    for n in character.having("rtFkIkSwitch"):
+        blend = 0.0
+        if cmds.attributeQuery("FK_IK_Blend", node=n, exists=True):
+            blend = cmds.getAttr(n + ".FK_IK_Blend")
+        out.append(
+            {
+                "node": n,
+                "short": short_name(n),
+                "limb_name": _get_meta_attr(n, "rtLimbName", short_name(n)),
+                "kind": _get_meta_attr(n, "rtKind", "leg"),
+                "blend": blend,
+                "ik_ctrl": _get_meta_attr(n, "rtIkCtrl", ""),
+                "has_ball_roll": _get_meta_attr(n, "rtHasBallRoll", "0") == "1",
+            }
+        )
     return out
 
 
 def list_ball_roll_controls():
-    out = []
-    for n in cmds.ls(type="transform", long=True) or []:
-        if cmds.attributeQuery("FootRoll", node=n, exists=True):
-            out.append({"node": n, "short": short_name(n)})
-    return out
+    return [{"node": n, "short": short_name(n)} for n in character.having("FootRoll")]
 
 
 def set_fkik_blend(switch_ctrl, value):
@@ -3685,12 +4235,12 @@ def _set_ctrl_world_rotation(ctrl, rot_rows):
         cmds.delete(loc)
 
 
-def _match_fk_ctrl_rotation(ctrl, fk_joint, ik_joint):
+def _match_fk_ctrl_rotation(ctrl, fk_joint, ik_joint, goal=None):
     # The FK joint follows its control with a constant offset (maintainOffset), so
     # C = Rel * F with Rel = C * F^T. Target C' = Rel * IK. This is exact for any
     # control orientation, including reused user-made Orient+FK controls.
     rel = mat_mul(rot3(world_matrix(ctrl)), transpose3(rot3(world_matrix(fk_joint))))
-    _set_ctrl_world_rotation(ctrl, mat_mul(rel, rot3(world_matrix(ik_joint))))
+    _set_ctrl_world_rotation(ctrl, mat_mul(rel, goal or rot3(world_matrix(ik_joint))))
 
 
 def _end_follows_position(switch_ctrl):
@@ -3760,11 +4310,12 @@ def snap_fk_to_ik(switch_ctrl, set_blend_to_fk=True):
     fk_joints = [j for j in _get_meta_attr(switch_ctrl, "rtFkJoints").split(",") if j and cmds.objExists(j)]
     if len(fk_joints) != len(fk_ctrls):
         fk_joints = []
+    goals = ik_bone_rows(switch_ctrl, ik_joints)
     for i, (ctrl, ij) in enumerate(zip(fk_ctrls, ik_joints)):
         if not fk_joints:
             cmds.matchTransform(ctrl, ij, position=False, rotation=True)
             continue
-        _match_fk_ctrl_rotation(ctrl, fk_joints[i], ij)
+        _match_fk_ctrl_rotation(ctrl, fk_joints[i], ij, goals[i])
     blend = switch_ctrl + ".FK_IK_Blend"
     before = cmds.getAttr(blend)
     if set_blend_to_fk:
@@ -3810,28 +4361,34 @@ def snap_ik_to_fk(switch_ctrl, set_blend_to_ik=True):
             # Rotation: with all roll attrs at 0 the IK ankle is rigid relative to the
             # foot control (A = Rel * C). Solve C so the IK ankle matches the FK ankle.
             # Previously only the position was matched, so the foot popped on switch.
-            try:
-                a_cur = rot3(world_matrix(ik_joints[2]))
-                c_cur = rot3(world_matrix(ik_ctrl))
-                rel = mat_mul(a_cur, transpose3(c_cur))
-                c_new = mat_mul(transpose3(rel), rot3(world_matrix(fk_joints[2])))
-                # Set rotation only (scale channels are locked on the IK control).
-                cmds.xform(ik_ctrl, ws=True, rotation=euler_xyz(c_new))
-            except Exception:
-                pass
-            # Position: the pivot sits on the ground, so translate by the ankle error.
-            # Measure the IK target first: on a heel raised high the leg is stretched straight
-            # for a moment, and the solved ankle would hide most of the distance.
-            handle = _get_meta_attr(switch_ctrl, "rtIkHandle")
-            if handle and cmds.objExists(handle):
-                delta = sub(world_pos(fk_joints[2]), world_pos(handle))
-                cmds.xform(ik_ctrl, ws=True, t=add(world_pos(ik_ctrl), delta))
-            # A few passes absorb the small re-solve of the IK chain (soft IK, stretch).
-            for _ in range(8):
-                delta = sub(world_pos(fk_joints[2]), world_pos(ik_joints[2]))
-                if vlen(delta) < 1e-5:
-                    break
-                cmds.xform(ik_ctrl, ws=True, t=add(world_pos(ik_ctrl), delta))
+            # The ankle points at the ball. While the control is out of the leg's reach it does so from the wrong
+            # place and Rel is not the real one, so the rotation is measured again after each move.
+            for _ in range(5):
+                try:
+                    a_cur = rot3(world_matrix(ik_joints[2]))
+                    c_cur = rot3(world_matrix(ik_ctrl))
+                    goal = rot3(world_matrix(fk_joints[2]))
+                    if _ and max(abs(x - y) for r, g in zip(a_cur, goal) for x, y in zip(r, g)) < 1e-5:
+                        break
+                    rel = mat_mul(a_cur, transpose3(c_cur))
+                    c_new = mat_mul(transpose3(rel), goal)
+                    # Set rotation only (scale channels are locked on the IK control).
+                    cmds.xform(ik_ctrl, ws=True, rotation=euler_xyz(c_new))
+                except Exception:
+                    pass
+                # Position: the pivot sits on the ground, so translate by the ankle error.
+                # Measure the IK target first: on a heel raised high the leg is stretched straight
+                # for a moment, and the solved ankle would hide most of the distance.
+                handle = _get_meta_attr(switch_ctrl, "rtIkHandle")
+                if handle and cmds.objExists(handle):
+                    delta = sub(world_pos(fk_joints[2]), world_pos(handle))
+                    cmds.xform(ik_ctrl, ws=True, t=add(world_pos(ik_ctrl), delta))
+                # A few passes absorb the small re-solve of the IK chain (soft IK, stretch).
+                for _pass in range(8):
+                    delta = sub(world_pos(fk_joints[2]), world_pos(ik_joints[2]))
+                    if vlen(delta) < 1e-5:
+                        break
+                    cmds.xform(ik_ctrl, ws=True, t=add(world_pos(ik_ctrl), delta))
         else:
             cmds.matchTransform(ik_ctrl, fk_joints[2], position=True, rotation=False)
     else:
@@ -3842,6 +4399,16 @@ def snap_ik_to_fk(switch_ctrl, set_blend_to_ik=True):
         cmds.setAttr(pv_ctrl + ".PoleTwist",0)
     pv_pos = motion.pole(switch_ctrl,[world_pos(j) for j in fk_joints[:3]])
     cmds.xform(pv_ctrl, ws=True, t=pv_pos)
+    guard = cmds.getAttr(pv_ctrl + "." + KNEE_GUARD) if cmds.objExists(pv_ctrl + "." + KNEE_GUARD) else 0.0
+    if guard and cmds.getAttr(pv_ctrl + "." + KNEE_GUARD, settable=True):
+        # A pose with the knee to the back is kept as it is: there the guard would turn it.
+        ik_knee = _get_meta_attr(switch_ctrl, "rtIkJoints").split(",")[1]
+        cmds.setAttr(pv_ctrl + "." + KNEE_GUARD, 0.0)
+        free = world_pos(ik_knee)
+        cmds.setAttr(pv_ctrl + "." + KNEE_GUARD, guard)
+        if dist(world_pos(ik_knee), free) > 1e-4 * max(dist(world_pos(fk_joints[0]), world_pos(fk_joints[2])), 1e-3):
+            cmds.setAttr(pv_ctrl + "." + KNEE_GUARD, 0.0)
+    _match_bone_twists(switch_ctrl, fk_joints, [j for j in _get_meta_attr(switch_ctrl, "rtIkJoints").split(",") if j])
     if has_br:
         motion.solve_toe(ik_ctrl,fk_joints,ik_joints)
 

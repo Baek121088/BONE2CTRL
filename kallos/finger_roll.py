@@ -20,15 +20,18 @@ import math
 import maya.api.OpenMaya as om
 from maya import cmds
 
-from . import character
+from . import bone_sense, character
 from .character import bone_name
 from .i18n import T
 from .layers import sort_after
 from .stretch_layer import paused
 from .math_utils import (
+    in_root_namespace,
     get_str_attr,
     joint_children,
     nodes_with_attr,
+    resolve_data,
+    resolve_path,
     set_curve_color,
     set_curve_width,
     short_name,
@@ -132,7 +135,7 @@ def _side_of(hand):
     return "L" if x > 1e-4 else ("R" if x < -1e-4 else "C")
 
 
-def _assign_fingers(chains):
+def _assign_fingers(chains, hand):
     named, rest = {}, []
     for ch in chains:
         f = _match_name(ch)
@@ -140,6 +143,13 @@ def _assign_fingers(chains):
             named[f] = ch
         else:
             rest.append(ch)
+    if rest and len(named) < len(FINGERS):  # numbered fingers (Finger0 … Finger4), or no names at all
+        known = bone_sense.fingers(hand)
+        for ch in list(rest):
+            f = next((known[j] for j in ch if j in known), None)
+            if f in FINGERS and f not in named:
+                named[f] = ch
+                rest.remove(ch)
     if not rest:
         return named, "name"
 
@@ -255,7 +265,7 @@ def _detect_fingers(hand):
     if not chains:
         res["warnings"].append(T("No finger chains (2+ joints) were found under {}.").format(short_name(hand)))
         return res
-    fingers, how = _assign_fingers(chains)
+    fingers, how = _assign_fingers(chains, hand)
     ordered = {f: fingers[f] for f in list(FINGERS) + sorted(k for k in fingers if k not in FINGERS) if f in fingers}
 
     targets, n_ctrl, n_joint = [], 0, 0
@@ -375,6 +385,7 @@ def _node(kind, name, created):
 @undoable
 @sort_after
 @paused()
+@in_root_namespace
 def build_finger_roll(hand, size=1.0, flip=False, values=None):
     """Create the hand controller and wire every finger. Returns a result dict."""
     info = detect_fingers(hand)
@@ -513,16 +524,20 @@ def list_finger_rolls():
 def find_finger_roll(hand):
     hand_l = cmds.ls(hand, long=True)
     for c in list_finger_rolls():
-        if hand_l and get_str_attr(c, "rtFingerHand") in (hand_l[0], hand):
+        if hand_l and resolve_path(get_str_attr(c, "rtFingerHand"), c) in (hand_l[0], hand):
             return c
     return None
 
 
 def _data(ctrl):
     try:
-        return json.loads(get_str_attr(ctrl, "rtFingerData", "{}"))
+        data = json.loads(get_str_attr(ctrl, "rtFingerData", "{}"))
     except ValueError:
         return {}
+    for t in data.get("targets", []):
+        t["node"] = resolve_path(t.get("node"), ctrl)
+    data["nodes"] = resolve_data(data.get("nodes", []), ctrl)
+    return data
 
 
 def keyable_values(ctrl):
@@ -556,7 +571,7 @@ def remove_finger_roll(ctrl):
     nodes = [n for n in data.get("nodes", []) if cmds.objExists(n)]
     if nodes:
         cmds.delete(nodes)
-    grp = get_str_attr(ctrl, "rtFingerGrp")
+    grp = resolve_path(get_str_attr(ctrl, "rtFingerGrp"), ctrl)
     if grp and cmds.objExists(grp):
         cmds.delete(grp)
     elif cmds.objExists(ctrl):
@@ -585,7 +600,7 @@ def _bends_as_detected(ctrl, hand):
 @paused()
 def flip_finger_roll(ctrl):
     """Rebuild with the palm side reversed (use when Fist bends the fingers backward)."""
-    hand = get_str_attr(ctrl, "rtFingerHand")
+    hand = resolve_path(get_str_attr(ctrl, "rtFingerHand"), ctrl)
     flip = _bends_as_detected(ctrl, hand)
     size = float(get_str_attr(ctrl, "rtFingerSize", "1") or 1)
     vals = keyable_values(ctrl)
@@ -624,7 +639,7 @@ def copy_grip(source, target):
                 cmds.setAttr("{}.{}".format(target, k), v)
             except RuntimeError:
                 pass  # locked or keyed on another layer
-    hands = [get_str_attr(n, "rtFingerHand", "") for n in (source, target)]
+    hands = [resolve_path(get_str_attr(n, "rtFingerHand", ""), n) for n in (source, target)]
     if not all(h and cmds.objExists(h) for h in hands):
         return 0
     here, there = [detect_fingers(h)["fingers"] for h in hands]

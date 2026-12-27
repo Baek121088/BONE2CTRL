@@ -278,6 +278,15 @@ def joint_children(n):
     return cmds.listRelatives(n, children=True, type="joint", fullPath=True) or []
 
 
+def ensure_matrix_nodes():
+    """decomposeMatrix and its relatives come from a plug-in that can be switched off."""
+    try:
+        if not cmds.pluginInfo("matrixNodes", q=True, loaded=True):
+            cmds.loadPlugin("matrixNodes", quiet=True)
+    except Exception:
+        pass
+
+
 def nodes_with_attr(attr):
     """All DAG/DG nodes carrying `attr` (any namespace). Uses Maya's native attribute
     pattern lookup instead of looping attributeQuery over every transform (much faster
@@ -289,8 +298,43 @@ def nodes_with_attr(attr):
     return list(dict.fromkeys(found))
 
 
-def resolve_path(stored):
+def _namespaces(owner):
+    """Namespaces a rig may have been brought in under, the innermost first: 'a:b:ctrl' -> 'a:b:', 'a:'."""
+    parts = leaf_name(owner).split(":")[:-1] if owner else []
+    return [":".join(parts[:i]) + ":" for i in range(len(parts), 0, -1)]
+
+
+def _add_namespace(stored, prefix):
+    return "|".join(prefix + p if p else p for p in stored.split("|"))
+
+
+def resolve_name(stored, owner):
+    """Node or plug stored by its name on `owner`. A rig that was referenced or imported has a namespace since then."""
+    for prefix in _namespaces(owner) if stored else []:
+        name = _add_namespace(stored, prefix)
+        if cmds.objExists(name):
+            return name
+    return stored
+
+
+def resolve_data(data, owner):
+    """The same for everything in stored JSON lists and dicts whose texts are all node names."""
+    if not _namespaces(owner):
+        return data
+    if isinstance(data, dict):
+        return {k: resolve_data(v, owner) for k, v in data.items()}
+    if isinstance(data, list):
+        return [resolve_data(v, owner) for v in data]
+    if isinstance(data, str):
+        return resolve_path(data, owner) if data.startswith("|") else resolve_name(data, owner)
+    return data
+
+
+def resolve_path(stored, owner=None):
     """Current long path of a node stored as a (possibly stale) long DAG path.
+
+    `owner` is the node the path was stored on. With a namespace on it, the same rig is meant and not another
+    character of the scene whose nodes have the stored names, so that is tried first.
 
     Rig metadata stores long paths; re-parenting the rig (Organizer, a biped Main
     control, manual outliner moves) makes them stale. Fall back to the longest unique
@@ -298,6 +342,11 @@ def resolve_path(stored):
     """
     if not stored:
         return stored
+    for prefix in _namespaces(owner):
+        name = _add_namespace(stored, prefix)
+        found = resolve_path(name)
+        if found != name or len(cmds.ls(name) or []) == 1:
+            return found
     try:
         hits = cmds.ls(stored, long=True) or []
     except Exception:
@@ -319,13 +368,13 @@ def resolve_path(stored):
     return stored
 
 
-def resolve_path_list(raw):
+def resolve_path_list(raw, owner=None):
     """Comma separated stored paths -> resolved list (DAG paths only are resolved)."""
     out = []
     for item in (raw or "").split(","):
         item = item.strip()
         if item:
-            out.append(resolve_path(item) if "|" in item else item)
+            out.append(resolve_path(item, owner) if "|" in item else item)
     return out
 
 
@@ -421,6 +470,40 @@ def undoable(fn):
             return fn(*args, **kwargs)
         finally:
             cmds.undoInfo(closeChunk=True)
+
+    return wrapper
+
+
+_RENAMED_NODES = {  # Maya 2026 calls them by the new names only
+    "addDoubleLinear": "addDL", "multDoubleLinear": "multDL", "pointMatrixMult": "pointMatrixMultDL",
+}
+_node_kinds = {}
+
+
+def node_kind(kind):
+    """The name this Maya has for a node type."""
+    if kind not in _RENAMED_NODES:
+        return kind
+    if not _node_kinds:
+        known = set(cmds.allNodeTypes() or [])
+        _node_kinds.update((old, new if new in known and old not in known else old)
+                           for old, new in _RENAMED_NODES.items())
+    return _node_kinds[kind]
+
+
+def in_root_namespace(fn):
+    """Builders look their new nodes up by the short name, so another current namespace is put aside meanwhile."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        current = cmds.namespaceInfo(currentNamespace=True, absoluteName=True)
+        if current == ":":
+            return fn(*args, **kwargs)
+        cmds.namespace(set=":")
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            if cmds.namespace(exists=current):
+                cmds.namespace(set=current)
 
     return wrapper
 

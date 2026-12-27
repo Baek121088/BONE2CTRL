@@ -36,6 +36,7 @@ from .math_utils import (
     mat_mul,
     nodes_with_attr,
     parent_of,
+    resolve_path_list,
     rot3,
     rows,
     rx,
@@ -359,9 +360,8 @@ def get_fkik_driven_joints():
     driven = set()
     for mark, attr in (("rtFkIkSwitch", "rtBindJoints"), ("rtSpineSwitch", "rtSpineJoints")):
         for n in nodes_with_attr(mark):
-            for j in get_str_attr(n, attr).split(","):
-                j = j.strip()
-                if j and cmds.objExists(j):
+            for j in resolve_path_list(get_str_attr(n, attr), n):
+                if cmds.objExists(j):
                     for jl in cmds.ls(j, long=True) or []:
                         driven.add(jl)
     return driven

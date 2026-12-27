@@ -1,4 +1,4 @@
-"""Extensible Preset Registry for Arugs with Body/Hands tabs and Per-Limb IK/FK switching."""
+"""Extensible Preset Registry for Arugs with Body/Hands/Foot tabs and Per-Limb IK/FK switching."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from kallos.picker.core import layout
 from kallos.picker.core.models import (
     BackgroundLayer,
     PickerButtonData,
@@ -18,6 +19,7 @@ from kallos.picker.core.models import (
 
 # Maya-inspired anatomical color palette
 COLOR_CENTER = "#E5B94E"     # Warm gold for spine / head / COG
+COLOR_COG = "#EFA13C"        # Orange gold: the control that carries the whole body
 COLOR_ROOT = "#8BC34A"       # Green for root / global control
 COLOR_LEFT = "#4E9AE5"       # Character Left (viewer right) - Blue
 COLOR_RIGHT = "#E55E5E"      # Character Right (viewer left) - Red
@@ -52,6 +54,14 @@ _HAND_R_CX = 0.255  # Screen left -> Character Right Hand (flip_x=True, thumb po
 _HAND_L_CX = 0.745  # Screen right -> Character Left Hand (flip_x=False, thumb points inward)
 _HAND_CY = 0.485
 
+# 3) Foot section: like the hands, but taller. Both feet seen from above with the big toes inward
+FEET_SECTION_ASPECT = 1.02
+_FOOT_PX = (500.0, 1050.0)  # foot_silhouette.png, as drawn for the character's left foot
+_FOOT_AT = (92.0, -26.0)  # its upper left corner: the places below were measured on the uncut picture
+_FOOT_H = 0.870
+_FOOT_W = round((_FOOT_H * (_FOOT_PX[0] / _FOOT_PX[1])) / FEET_SECTION_ASPECT, 4)
+_FOOT_R_CX, _FOOT_L_CX, _FOOT_CY = _HAND_R_CX, _HAND_L_CX, 0.480
+
 
 def _body_xy(bx: float, by: float) -> Tuple[float, float]:
     """Convert body_apose.png local (0..1) coords to Body section normalized coords."""
@@ -75,10 +85,26 @@ def _hand_xy(hx: float, hy: float, side: str) -> Tuple[float, float]:
     )
 
 
+def _foot_xy(px: float, py: float, side: str) -> Tuple[float, float]:
+    """Convert pixels of foot_silhouette.png to Foot section normalized coords."""
+    fx, fy = (px - _FOOT_AT[0]) / _FOOT_PX[0], (py - _FOOT_AT[1]) / _FOOT_PX[1]
+    fx, cx = (1.0 - fx, _FOOT_R_CX) if side == "right" else (fx, _FOOT_L_CX)
+    return (
+        round(cx + (fx - 0.5) * _FOOT_W, 4),
+        round(_FOOT_CY + (fy - 0.5) * _FOOT_H, 4),
+    )
+
+
+def _foot_size(w: float, h: float) -> Tuple[float, float]:
+    """Convert a size in pixels of foot_silhouette.png to Foot section normalized units."""
+    return round(w / _FOOT_PX[0] * _FOOT_W, 4), round(h / _FOOT_PX[1] * _FOOT_H, 4)
+
+
 def _biped_sections() -> List[SectionDefinition]:
     return [
         SectionDefinition(section_id="body", label="Body", canvas_aspect=BODY_SECTION_ASPECT),
         SectionDefinition(section_id="hands", label="Hands", canvas_aspect=HANDS_SECTION_ASPECT),
+        SectionDefinition(section_id=layout.FEET, label="Foot", canvas_aspect=FEET_SECTION_ASPECT),
     ]
 
 
@@ -116,6 +142,28 @@ def _biped_background_layers() -> List[BackgroundLayer]:
             opacity=0.90,
             label="LEFT HAND",
             section="hands",
+        ),
+        BackgroundLayer(
+            image="foot_silhouette.png",
+            x=_FOOT_R_CX,
+            y=_FOOT_CY,
+            width=_FOOT_W,
+            height=_FOOT_H,
+            flip_x=True,
+            opacity=0.90,
+            label="RIGHT FOOT",
+            section=layout.FEET,
+        ),
+        BackgroundLayer(
+            image="foot_silhouette.png",
+            x=_FOOT_L_CX,
+            y=_FOOT_CY,
+            width=_FOOT_W,
+            height=_FOOT_H,
+            flip_x=False,
+            opacity=0.90,
+            label="LEFT FOOT",
+            section=layout.FEET,
         ),
     ]
 
@@ -197,15 +245,18 @@ def _dual_hand_finger_slots() -> List[PresetSlotDefinition]:
 
 
 def _shared_torso_head_slots() -> List[PresetSlotDefinition]:
-    """Core spine, neck, head, clavicles, COG, and root (visible in both IK and FK)."""
+    """Core spine, neck, head, clavicles, hip, COG, and root (visible in both IK and FK).
+
+    How many neck and spine controls a character has differs a lot: layout.arrange() spreads the ones that are there."""
     hx, hy = _body_xy(0.500, 0.088)
     nx, ny = _body_xy(0.500, 0.162)
     crx, cry = _body_xy(0.398, 0.205)
     clx, cly = _body_xy(0.602, 0.205)
     chx, chy = _body_xy(0.500, 0.264)
-    s2x, s2y = _body_xy(0.500, 0.338)
-    s1x, s1y = _body_xy(0.500, 0.400)
-    cgx, cgy = _body_xy(0.500, 0.468)
+    s2x, s2y = _body_xy(0.500, 0.322)
+    s1x, s1y = _body_xy(0.500, 0.367)
+    cgx, cgy = _body_xy(0.500, 0.413)
+    hpx, hpy = _body_xy(0.500, 0.468)
     rtx, rty = _body_xy(0.500, 0.968)
 
     return [
@@ -226,6 +277,15 @@ def _shared_torso_head_slots() -> List[PresetSlotDefinition]:
             color=COLOR_CENTER, shape="neck_collar", rotation=0.0,
             side="center", category="core", section="body",
             hints=["neck", "neck_ctrl", "neck_01"],
+        ),
+        PresetSlotDefinition(
+            slot_id="neck_02",
+            label="Neck 2",
+            description="Upper neck controller of a character with two",
+            x=nx, y=ny, width=0.068, height=0.026,
+            color=COLOR_CENTER, shape="neck_collar", rotation=0.0,
+            side="center", category="core", section="body",
+            hints=["neck_02", "neck2", "neck_mid", "neck_up"], optional=True,
         ),
         PresetSlotDefinition(
             slot_id="clavicle_r",
@@ -255,6 +315,24 @@ def _shared_torso_head_slots() -> List[PresetSlotDefinition]:
             hints=["chest", "upper_chest", "spine3", "spine_03", "torso_upper"],
         ),
         PresetSlotDefinition(
+            slot_id="spine_top",
+            label="Spine 4",
+            description="Upper spine controller of a character with many",
+            x=s2x, y=s2y, width=0.116, height=0.026,
+            color=COLOR_CENTER, shape="spine_band", rotation=0.0,
+            side="center", category="core", section="body",
+            hints=["spine4", "spine_04", "spine_d"], optional=True,
+        ),
+        PresetSlotDefinition(
+            slot_id="spine_up",
+            label="Spine 3",
+            description="Upper spine controller of a character with three or more",
+            x=s2x, y=s2y, width=0.114, height=0.026,
+            color=COLOR_CENTER, shape="spine_band", rotation=0.0,
+            side="center", category="core", section="body",
+            hints=["spine3", "spine_03", "spine_up", "spine_c"], optional=True,
+        ),
+        PresetSlotDefinition(
             slot_id="spine_mid",
             label="Spine 2",
             description="Mid spine / torso controller",
@@ -275,11 +353,20 @@ def _shared_torso_head_slots() -> List[PresetSlotDefinition]:
         PresetSlotDefinition(
             slot_id="cog",
             label="COG",
-            description="Center of gravity / hip / pelvis master controller",
-            x=cgx, y=cgy, width=0.144, height=0.048,
+            description="Center of gravity: moves the whole body",
+            x=cgx, y=cgy, width=0.176, height=0.032,
+            color=COLOR_COG, shape="cog_belt", rotation=0.0,
+            side="center", category="core", section="body",
+            hints=["cog", "body_ctrl", "root_x", "torso_root"],
+        ),
+        PresetSlotDefinition(
+            slot_id="hip",
+            label="Hip",
+            description="Hip / pelvis controller: turns the hips, the upper body stays",
+            x=hpx, y=hpy, width=0.144, height=0.048,
             color=COLOR_CENTER, shape="pelvis_basin", rotation=0.0,
             side="center", category="core", section="body",
-            hints=["cog", "hips", "hip", "body_ctrl", "pelvis", "root_x"],
+            hints=["hip", "hips", "pelvis", "hip_swinger"],
         ),
         PresetSlotDefinition(
             slot_id="root",
@@ -422,12 +509,12 @@ def _limb_ik_slots() -> List[PresetSlotDefinition]:
         PresetSlotDefinition(
             slot_id="toe_ik_r",
             label="R Toe",
-            description="Character Right foot toe / ball roll controller",
+            description="Character Right toe wiggle controller",
             x=toe_ik_rx, y=toe_ik_ry, width=0.086, height=0.024,
             color=COLOR_RIGHT, shape="toe_wedge_r", rotation=0.0,
             side="right", category="ik", section="body",
             limb_group="leg_r", limb_mode="ik",
-            hints=["toe_r", "r_toe", "rolltoes_r", "ball_r", "r_toetap"],
+            hints=["toe_r", "r_toe", "toewiggle_r", "r_toewiggle", "r_toetap"],
         ),
         PresetSlotDefinition(
             slot_id="leg_pv_l",
@@ -452,14 +539,76 @@ def _limb_ik_slots() -> List[PresetSlotDefinition]:
         PresetSlotDefinition(
             slot_id="toe_ik_l",
             label="L Toe",
-            description="Character Left foot toe / ball roll controller",
+            description="Character Left toe wiggle controller",
             x=toe_ik_lx, y=toe_ik_ly, width=0.086, height=0.024,
             color=COLOR_LEFT, shape="toe_wedge_l", rotation=0.0,
             side="left", category="ik", section="body",
             limb_group="leg_l", limb_mode="ik",
-            hints=["toe_l", "l_toe", "rolltoes_l", "ball_l", "l_toetap"],
+            hints=["toe_l", "l_toe", "toewiggle_l", "l_toewiggle", "l_toetap"],
         ),
     ]
+
+
+def _foot_pivot_slots() -> List[PresetSlotDefinition]:
+    """Heel, ball, toe tip and side tilt of the foot, each at its place on the foot picture.
+
+    They are there in the IK and in the FK view of the leg: the page would be empty otherwise."""
+    # slot, label, words, center and size in pixels of foot_silhouette.png, rotation, shape, hints
+    specs = [
+        ("toe_tip", "Tip", "toe tip pivot", (352, 116), (424, 232), 0.0, "toe_arc",
+         ["toetip_{s}", "{s}_toetip", "rolltoesend_{s}", "{s}_toeend"]),
+        ("ball", "Ball", "ball of the foot roll", (343, 432), (322, 66), 7.0, "ball_pad",
+         ["ball_{s}", "{s}_ball", "rolltoes_{s}", "{s}_ballroll"]),
+        ("bank_in", "In", "inner foot edge tilt", (216, 612), (56, 200), -4.5, "foot_edge",
+         ["bankin_{s}", "{s}_bankin", "{s}_tiltin"]),
+        ("bank_out", "Out", "outer foot edge tilt", (465, 612), (56, 200), 11.0, "foot_edge",
+         ["bankout_{s}", "{s}_bankout", "{s}_tiltout"]),
+        ("heel", "Heel", "heel pivot", (327, 862), (196, 116), 0.0, "heel_cup",
+         ["heel_{s}", "{s}_heel", "rollheel_{s}", "{s}_heelroll"]),
+    ]
+    slots: List[PresetSlotDefinition] = []
+    for side, s_short, word, color in (("right", "r", "Right", COLOR_RIGHT_PV), ("left", "l", "Left", COLOR_LEFT_PV)):
+        for base, label, words, at, size, turn, shape, hints in specs:
+            x, y = _foot_xy(at[0], at[1], side)
+            w, h = _foot_size(*size)
+            if shape == "toe_arc":  # the big toe is on the inner side
+                shape = "toe_arc_l" if side == "left" else "toe_arc_r"
+            if shape == "foot_edge":  # bulges to the outside of the picture
+                shape = "foot_edge_l" if (base == "bank_in") == (side == "left") else "foot_edge_r"
+            slots.append(
+                PresetSlotDefinition(
+                    slot_id=f"{base}_{s_short}",
+                    label=label,
+                    description=f"Character {word} {words} controller",
+                    x=x, y=y, width=w, height=h,
+                    color=color, shape=shape, rotation=-turn if side == "right" else turn,
+                    side=side, category="ik", section=layout.FEET,
+                    hints=[h_.format(s=s_short) for h_ in hints],
+                )
+            )
+    return slots
+
+
+def _single_toe_slots() -> List[PresetSlotDefinition]:
+    """Three joints for each toe. Few characters have them, so they only show when a controller was found."""
+    slots: List[PresetSlotDefinition] = []
+    for side in ("right", "left"):
+        s_short, word = ("r", "Right") if side == "right" else ("l", "Left")
+        for toe in layout.TOES:
+            for no in (1, 2, 3):
+                slot = PresetSlotDefinition(
+                    slot_id=f"toe_{toe}_{no:02d}_{s_short}",
+                    label="",
+                    description=f"Character {word} {layout.TOE_WORD[toe]} toe joint {no} controller",
+                    x=0.5, y=0.5,
+                    color=COLOR_RIGHT_FINGER if side == "right" else COLOR_LEFT_FINGER,
+                    shape="finger_joint",
+                    side=side, category="finger", section=layout.FEET,
+                    hints=[f"{s_short}_{toe}toe{no}", f"{toe}toe{no}_{s_short}"], optional=True,
+                )
+                layout.place_toe(slot, no, 3)
+                slots.append(slot)
+    return slots
 
 
 def _limb_fk_slots() -> List[PresetSlotDefinition]:
@@ -633,6 +782,8 @@ def _all_hybrid_biped_slots() -> List[PresetSlotDefinition]:
         + _limb_ik_slots()
         + _limb_fk_slots()
         + _dual_hand_finger_slots()
+        + _foot_pivot_slots()
+        + _single_toe_slots()
     )
 
 
@@ -669,11 +820,11 @@ def build_fk_biped_preset() -> PresetDefinition:
 
 
 def build_blank_manual_preset() -> PresetDefinition:
-    """Empty Body + Hands studio preset for 100% manual picker building."""
+    """Empty Body + Hands + Foot studio preset for 100% manual picker building."""
     return PresetDefinition(
         preset_id="manual_custom",
         name="Manual / Custom",
-        description="Blank Body & Hands canvas for manual Ctrl+Alt+Click creation.",
+        description="Blank Body, Hands & Foot canvas for manual Ctrl+Alt+Click creation.",
         background_image="body_apose.png",
         canvas_aspect=BODY_SECTION_ASPECT,
         sections=_biped_sections(),
@@ -705,7 +856,7 @@ class PresetRegistry:
             for json_path in sorted(self.user_presets_dir.glob("*.json")):
                 try:
                     data = json.loads(json_path.read_text(encoding="utf-8"))
-                    preset = PresetDefinition.from_dict(data)
+                    preset = layout.upgrade_preset(PresetDefinition.from_dict(data))
                     preset.builtin = False
                     self._presets[preset.preset_id] = preset
                 except Exception:
@@ -830,6 +981,7 @@ def apply_slot_assignments(
             omitted_slots.append(slot.slot_id)
 
     page.buttons = new_buttons + custom_buttons
+    page.auto_filled = bool(new_buttons)
     page.background_image = preset.background_image
     page.canvas_aspect = preset.canvas_aspect
     page.sections = list(preset.sections)
@@ -843,6 +995,9 @@ def apply_slot_assignments(
             page.limb_modes[lg] = "fk"
         elif modes == {"ik"}:
             page.limb_modes[lg] = "ik"
+
+    if preset.builtin:
+        layout.arrange(page)
 
     return {
         "assigned_count": assigned_count,

@@ -179,6 +179,8 @@ QLabel#Title { font-size: 14px; font-weight: bold; color: #f0f0f0; }
 QLabel#Subtle { color: %(text_dim)s; font-weight: normal; }
 QLabel#BadgeOk { color: %(ok)s; font-weight: bold; }
 QLabel#BadgeWarn { color: %(warn)s; font-weight: bold; }
+QFrame#TextureAlert { background-color: #5c4413; border: 1px solid #b98a2c; border-radius: 3px; }
+QFrame#TextureAlert QLabel { color: #ffe0a0; font-weight: bold; }
 
 /* BONE2CTRL: beta badge, experimental tag, embedded Picker / Overlap */
 QLabel#BetaBadge { background-color: %(accent)s; color: #ffffff; font-weight: bold; font-size: 11px;

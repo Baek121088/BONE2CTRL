@@ -25,8 +25,8 @@ def _writable(folder):
 
 
 def folders(name):
-    """Places for `name`, best first: the temp folder, then folders every Windows account has."""
-    out = [os.path.join(tempfile.gettempdir(), "bone2ctrl_" + name)]
+    """Places for `name`, best first: folders that stay, then the temp folder, which Windows may empty."""
+    out = []
     if os.name == "nt":
         drive = os.environ.get("SystemDrive") or "C:"
         # One folder per account, so nobody meets files that belong to somebody else.
@@ -34,7 +34,7 @@ def folders(name):
         for base in (os.environ.get("ProgramData") or drive + "\\ProgramData",
                      os.environ.get("PUBLIC") or drive + "\\Users\\Public"):
             out.append(os.path.join(base, "BONE2CTRL", who, name))
-    return out
+    return out + [os.path.join(tempfile.gettempdir(), "bone2ctrl_" + name)]
 
 
 def folder(name):
@@ -58,7 +58,7 @@ def plugin(path):
     if os.name != "nt" or path.isascii():
         return path
     name = os.path.basename(path)
-    for place in folders("plugins")[1:] + folders("plugins")[:1]:  # a folder that stays comes first
+    for place in folders("plugins"):
         copy = os.path.join(place, name)
         if not os.path.realpath(place).isascii() or not _writable(place):
             continue

@@ -9,11 +9,11 @@ from .i18n import T
 from .stretch_layer import paused
 
 TAG = 'b2cSkirtNodes'
-CLOTH = ('skirt', 'dress', 'coattail', 'coathem', 'スカート', '裙', '치마')
+CLOTH = ('skirt', 'dress', 'coattail', 'coathem', 'スカート', 'sukaato', 'sukato', '裙', '치마')
 
 
 def _names(j):
-    return [re.sub('[^a-z0-9一-鿿ァ-ン가-힣]', '', n.lower())
+    return [re.sub('[^a-z0-9一-鿿ァ-ンー가-힣]', '', n.lower())
             for n in (character.bone_name(j), get_str_attr(j,'mmdOrigName'),get_str_attr(j,'namae')) if n]
 
 
@@ -58,6 +58,8 @@ def _find_leg_pair(root=None):
                 if _bind(j) is not None and _bind(k) is not None:
                     sides.setdefault(_parent(j),{})[side]=(j,k)
     pairs=[(p,v) for p,v in sides.items() if p and len(v)==2 and _bind(p) is not None]
+    if not pairs:
+        pairs=_detected_leg_pair(root)
     if len(pairs)>1 and not root:
         selected=c.ls(sl=True,l=True) or []
         pairs=[(p,v) for p,v in pairs if any(x==p or x.startswith(p+'|') for x in selected)]
@@ -66,20 +68,81 @@ def _find_leg_pair(root=None):
     return pairs[0]
 
 
+def _detected_leg_pair(root=None):
+    """Legs with any other name (MMD, joint23): the same detection as for the rig."""
+    from . import limb_rig, spine_rig
+    legs={}
+    for side,label in (('l','Left Leg'),('r','Right Leg')):
+        found=limb_rig.detect_mmd_limb(label)
+        if not found or _bind(found['start']) is None or _bind(found['mid']) is None:
+            return []
+        legs[side]=(found['start'],found['mid'])
+    pelvis=spine_rig._lca(legs['l'][0],legs['r'][0])
+    while pelvis and _bind(pelvis) is None:
+        pelvis=_parent(pelvis)
+    if not pelvis or c.nodeType(pelvis)!='joint' or (root and not (pelvis==root or pelvis.startswith(root+'|'))):
+        return []
+    return [(pelvis,legs)]
+
+
 def _is_cloth(j):
     return any(t in n for n in _names(j) for t in CLOTH)
 
 
-def _chains(pelvis,legs,origin,x,y,z,length):
+def _ring(pelvis,legs,origin,x,y,z,length):
+    """The bones of a skirt whose names say nothing, or an empty set.
+
+    A skirt is a ring of chains around the hips that hang down, alike on the left and the right. A tail, a bag, the
+    ends of a belt or ornaments on one side are not: without a whole ring nothing is taken.
+    """
+    found=[]
+    todo=c.listRelatives(pelvis,c=True,f=True,type='joint') or []
+    while todo:
+        j=todo.pop()
+        if any(t==j or t.startswith(j+'|') for t,k in legs.values()):
+            continue
+        kids=c.listRelatives(j,c=True,f=True,type='joint') or []
+        if _bind(j) is None:  # only holds others
+            todo+=kids
+            continue
+        chain=[j]+(c.listRelatives(j,ad=True,f=True,type='joint') or [])
+        places=[(_pos(b)-origin,k.count('|')) for b,k in ((_bind(k),k) for k in chain) if b is not None]
+        top,low=places[0][0],min(places,key=lambda row:row[0]*y)[0]
+        fall=(top-low)*y
+        out=math.hypot(low*x,low*z)-math.hypot(top*x,top*z)
+        bones=max(d for _p,d in places)-j.count('|')+1
+        if (bones<2 or (bones==2 and fall<.22*length) or abs(top*y)>.5*length or max(p*y for p,_d in places)>.6*length
+                or fall<.12*length or out>fall or math.hypot(low*x,low*z)<.12*length):
+            continue
+        found.append((top,low,chain))
+
+    def ring(points):
+        turns=sorted(math.atan2(p*x,p*z) for p in points)
+        gaps=[(b-a,(a+b)/2) for a,b in zip(turns,turns[1:]+[turns[0]+2*math.pi])]
+        alike=sum(any(abs(p*x+q*x)<.1*length and abs((p-q)*y)<.1*length and abs((p-q)*z)<.1*length for q in points)
+                  for p in points)
+        # a coat may be open in front
+        return alike>=.8*len(points) and all(
+            g<=math.radians(130 if len(points)>=10 and math.cos(at)>.98 else 90) for g,at in gaps)
+
+    # where the chains begin, or where they end: a skirt may be gathered in a knot at the top
+    if len(found)<6 or not (ring([t for t,_l,_c in found]) or ring([l for _t,l,_c in found])):
+        return set()
+    return {k for _t,_l,chain in found for k in chain}
+
+
+def _chains(pelvis,legs,origin,x,y,z,length,ring=None):
+    """`ring`: the bones to take instead of those with a name of clothes."""
+    is_cloth=_is_cloth if ring is None else ring.__contains__
     groups={}
     for j in c.listRelatives(pelvis,ad=True,f=True,type='joint') or []:
-        if not _is_cloth(j) or any(j.startswith(t+'|') for t,k in legs.values()):
+        if not is_cloth(j) or any(j.startswith(t+'|') for t,k in legs.values()):
             continue
         bind=_bind(j)
         if bind is None:
             continue
         root=j
-        while _parent(root) and _parent(root)!=pelvis and _is_cloth(_parent(root)) and _bind(_parent(root)) is not None:
+        while _parent(root) and _parent(root)!=pelvis and is_cloth(_parent(root)) and _bind(_parent(root)) is not None:
             root=_parent(root)
         delta=_pos(bind)-origin
         if abs(delta*y)>.45*length or abs(delta*x)>.8*length:
@@ -214,7 +277,8 @@ class Graph:
 
 
 def controllers():
-    return [n for n in c.ls(type='transform',l=True) or [] if c.attributeQuery(TAG,node=n,exists=True)]
+    from .character import having
+    return having(TAG)
 
 
 def _owner(pelvis):
@@ -260,6 +324,9 @@ def build(rig=None):
     if length<1.e-6 or z.length()<.9:
         raise RuntimeError(T('Invalid bind pose.'))
     chains=list(_chains(pelvis,legs,origin,x,y,z,length))
+    if not chains:
+        ring=_ring(pelvis,legs,origin,x,y,z,length)
+        chains=list(_chains(pelvis,legs,origin,x,y,z,length,ring)) if ring else []
     if not chains:
         raise RuntimeError(T('No available skinned skirt chains under this pelvis.'))
     if not rig:

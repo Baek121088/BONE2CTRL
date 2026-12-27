@@ -193,7 +193,7 @@ class Panel(W.QDialog):
             )
         )
         f = self.page(tr("무릎 · 팔꿈치", "Pole"))
-        self.fields(f, pv, ["Follow", "PoleTwist", "Pin", "PoleDistance"])
+        self.fields(f, pv, ["Follow", "KneeGuard", "PoleTwist", "UpperTwist", "LowerTwist", "Pin", "PoleDistance"])
         axis = combo(["Auto", "+Z", "-Z", "+X", "-X", "+Y", "-Y"])
         f.addWidget(axis)
 

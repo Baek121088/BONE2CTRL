@@ -21,7 +21,7 @@ from maya import cmds
 from . import character
 from .character import bone_name
 from .i18n import T
-from .math_utils import get_str_attr, parent_of, resolve_path, short_name, undoable, unique_name, world_matrix, rot3
+from .math_utils import get_str_attr, node_kind, parent_of, resolve_data, resolve_path, short_name, undoable, unique_name, world_matrix, rot3
 from .stretch_layer import paused, _Rest
 
 GLOBAL, AUTO = "Global", "AutoShoulder"
@@ -67,7 +67,8 @@ def _long(node):
 
 
 def _meta(node, attr):
-    return get_str_attr(node, attr, "") or ""
+    value = get_str_attr(node, attr, "") or ""
+    return ",".join(resolve_path(v, node) for v in value.split(",")) if value.startswith("|") else value
 
 
 def _parts(switch):
@@ -128,7 +129,7 @@ def _main_of(switch, bone):
 
     pose = _RestPose(bone)
     for rig in character.rigs_of(pose.line):
-        main = _long(resolve_path(get_str_attr(rig, "rtQuickRigMain", "")))
+        main = _long(resolve_path(get_str_attr(rig, "rtQuickRigMain", ""), rig))
         if main and main != rig:
             return main, _m(main + ".parentMatrix[0]")
     if pose.top != _long(limb_rig.find_hips_joint() or ""):
@@ -152,7 +153,7 @@ class _Graph(object):
         self.name, self.nodes = name, []
 
     def node(self, kind, tag, **plugs):
-        n = cmds.createNode(kind, name=unique_name("{}_{}".format(self.name, tag)), skipSelect=True)
+        n = cmds.createNode(node_kind(kind), name=unique_name("{}_{}".format(self.name, tag)), skipSelect=True)
         self.nodes.append(n)
         for a, v in plugs.items():
             _put(v, n + "." + a)
@@ -193,7 +194,7 @@ def _store(node, attr, value):
 
 def _data(node, attr):
     try:
-        return json.loads(_meta(node, attr) or "{}")
+        return resolve_data(json.loads(_meta(node, attr) or "{}"), node)
     except ValueError:
         return {}
 
@@ -379,8 +380,8 @@ def _add_auto(switch, main, default):
     def heading(v):
         return (v * to_axes).normal()
 
-    from .squash_stretch import _ensure_matrix_nodes
-    _ensure_matrix_nodes()
+    from .math_utils import ensure_matrix_nodes
+    ensure_matrix_nodes()
     g = _Graph(name + "_autoShoulder")
     inv = frame + ".worldInverseMatrix[0]"
     # where the IK hand is, seen from the resting shoulder

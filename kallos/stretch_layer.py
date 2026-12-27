@@ -29,6 +29,7 @@ from . import character
 from .i18n import T
 from .layers import sort_after
 from .math_utils import (
+    node_kind,
     get_str_attr,
     is_curve_control,
     nodes_with_attr,
@@ -138,11 +139,11 @@ def _control_map(joints):
 
 
 def _bind_list(node, attr):
-    return [_long(j) for j in resolve_path_list(get_str_attr(node, attr)) if cmds.objExists(j)]
+    return [_long(j) for j in resolve_path_list(get_str_attr(node, attr), node) if cmds.objExists(j)]
 
 
 def _meta(node, attr):
-    path = resolve_path(get_str_attr(node, attr))
+    path = resolve_path(get_str_attr(node, attr), node)
     return _long(path) if path and cmds.objExists(path) else None
 
 
@@ -313,7 +314,8 @@ class _Rest(object):
         self.limb = {}
         for sw in nodes_with_attr("rtStretchRest"):
             try:
-                self.limb.update(json.loads(get_str_attr(sw, "rtStretchRest") or "{}").get("translate", {}))
+                kept = json.loads(get_str_attr(sw, "rtStretchRest") or "{}").get("translate", {})
+                self.limb.update({resolve_path(j, sw): t for j, t in kept.items()})
             except ValueError:
                 pass
         self._bind = {}
@@ -367,8 +369,8 @@ class _Rest(object):
 # Node builder that remembers what it changes
 # ---------------------------------------------------------------------------
 def _need_matrix_nodes():
-    from .squash_stretch import _ensure_matrix_nodes
-    _ensure_matrix_nodes()
+    from .math_utils import ensure_matrix_nodes
+    ensure_matrix_nodes()
     probe = cmds.createNode("inverseMatrix", skipSelect=True)
     known = cmds.nodeType(probe) != "unknown"
     cmds.delete(probe)
@@ -383,7 +385,7 @@ class _Net(object):
         self._cache = {}
 
     def node(self, kind, tag):
-        n = cmds.createNode(kind, name="b2cStretch_{}#".format(tag), skipSelect=True)
+        n = cmds.createNode(node_kind(kind), name="b2cStretch_{}#".format(tag), skipSelect=True)
         self.nodes.append(n)
         return n
 
@@ -1832,9 +1834,9 @@ def _forget(layer, u, state):
 @sort_after
 def apply(units, joints=None):
     """Add parts to the layer of their character. Returns the layer."""
-    from .squash_stretch import _ensure_matrix_nodes
+    from .math_utils import ensure_matrix_nodes
 
-    _ensure_matrix_nodes()
+    ensure_matrix_nodes()
     joints = joints or character.choose()
     _need_own_rig(joints)
     with _busy():

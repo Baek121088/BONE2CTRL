@@ -6,8 +6,8 @@ VRM 0.x MToon data lives in the VRM extension, so it is merged afterwards by
 
 import copy
 import os
-import re
 
+from ..texture_names import english
 from .ir import Image, Material, TextureRef
 
 _MIME_EXT = {
@@ -60,8 +60,7 @@ MTOON_BETA_ALIASES = {
 
 
 def _safe_file_stem(name):
-    stem = re.sub(r"[^0-9A-Za-z_.-]+", "_", name or "").strip("._")
-    return stem or "image"
+    return english(name, "image")
 
 
 def build_images(gltf, warnings):

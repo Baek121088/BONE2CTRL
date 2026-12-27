@@ -66,8 +66,9 @@ def repair():
 class SceneRepair:
     def __init__(self):
         self.callback = om.MSceneMessage.addCallback(om.MSceneMessage.kAfterOpen, self._after_open)
-        from .. import char_light
+        from .. import char_light, text_guard
         char_light.watch_exports()
+        text_guard.watch()
         self._run()
 
     def _after_open(self, *_):
@@ -78,8 +79,11 @@ class SceneRepair:
 
     def _run(self):
         if self.callback is not None:
+            from . import maya_textures, ue_alpha, ue_eye, ue_sides
+            from .. import text_guard
+            text_guard.restore()
+            maya_textures.leave_temp()
             repair()
-            from . import ue_alpha, ue_eye, ue_sides
             ue_eye.repair()
             ue_alpha.repair()
             ue_sides.repair()

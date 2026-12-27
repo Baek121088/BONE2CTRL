@@ -29,13 +29,16 @@ import json
 from maya import cmds
 
 from .math_utils import (
+    node_kind,
     dist,
     dot,
+    ensure_matrix_nodes,
     get_str_attr,
     is_curve_control,
     joint_children,
     norm,
     parent_of,
+    resolve_name,
     resolve_path,
     rot3,
     set_str_attr,
@@ -82,14 +85,6 @@ TOOL_ATTRS = (
 # ---------------------------------------------------------------------------
 # Small helpers
 # ---------------------------------------------------------------------------
-def _ensure_matrix_nodes():
-    try:
-        if not cmds.pluginInfo("matrixNodes", q=True, loaded=True):
-            cmds.loadPlugin("matrixNodes", quiet=True)
-    except Exception:
-        pass
-
-
 def _add_double(node, name, default, mn=None, mx=None, nice=None):
     if cmds.attributeQuery(name, node=node, exists=True):
         return
@@ -141,7 +136,7 @@ def _plug_free(node, attr):
 
 
 def _node(ntype, name, created):
-    n = cmds.createNode(ntype, name=unique_name(name))
+    n = cmds.createNode(node_kind(ntype), name=unique_name(name))
     created.append(n)
     return n
 
@@ -182,13 +177,13 @@ def bone_axis_alignment(joint, toward_pos):
     return i, abs(comps[i])
 
 
-def _split(raw):
+def _split(raw, owner=None):
     """Comma list -> items; stale DAG long paths are re-resolved (re-parented rigs)."""
-    return [resolve_path(x) if x.startswith("|") else x for x in (raw or "").split(",") if x]
+    return [resolve_path(x, owner) if x.startswith("|") else resolve_name(x, owner) for x in (raw or "").split(",") if x]
 
 
 def _meta_path(node, attr):
-    return resolve_path(get_str_attr(node, attr))
+    return resolve_path(get_str_attr(node, attr), node)
 
 
 # ---------------------------------------------------------------------------
@@ -201,7 +196,7 @@ def _limb_parts(switch_ctrl):
         raise RuntimeError("'{}' is not an FK/IK switch controller.".format(short_name(switch_ctrl)))
 
     def existing(raw):
-        return [n for n in _split(raw) if cmds.objExists(n)]
+        return [n for n in _split(raw, switch_ctrl) if cmds.objExists(n)]
 
     bind = existing(get_str_attr(switch_ctrl, "rtBindJoints"))
     fk_ctrls = existing(get_str_attr(switch_ctrl, "rtFkCtrls"))
@@ -401,7 +396,7 @@ def add_limb_squash_stretch(
         remove_limb_squash_stretch(switch_ctrl)
 
     p = _limb_parts(switch_ctrl)
-    _ensure_matrix_nodes()
+    ensure_matrix_nodes()
     limb, ik_ctrl, pv_ctrl = p["limb"], p["ik_ctrl"], p.get("pv_ctrl")
     ik0, ik1, ik2 = p["ik_joints"][:3]
     handle = p["ik_handle"]
@@ -457,6 +452,9 @@ def add_limb_squash_stretch(
     if pv_ctrl:
         _add_separator(pv_ctrl, "pinSettings", "--- Pin ---")
         _add_double(pv_ctrl, "Pin", 0.0, 0.0, 1.0)
+        from .limb_rig import link_knee_guard_pin
+
+        link_knee_guard_pin(pv_ctrl)
     for c in p["fk_ctrls"][:2]:
         _add_double(c, "Length", 1.0, 0.05, 20.0)
 
@@ -636,31 +634,32 @@ def remove_limb_squash_stretch(switch_ctrl):
     """Delete the limb stretch network and restore rest translates / scales."""
     if not has_limb_squash_stretch(switch_ctrl):
         raise RuntimeError("This limb has no Squash & Stretch to remove.")
-    nodes = [n for n in _split(get_str_attr(switch_ctrl, _LIMB_NODES)) if cmds.objExists(n)]
+    nodes = [n for n in _split(get_str_attr(switch_ctrl, _LIMB_NODES), switch_ctrl) if cmds.objExists(n)]
     try:
         rest = json.loads(get_str_attr(switch_ctrl, _LIMB_REST) or "{}")
     except ValueError:
         rest = {}
     if nodes:
         cmds.delete(nodes)
-    for bj in _split(",".join(rest.get("joined") or [])):
+    for bj in _split(",".join(rest.get("joined") or []), switch_ctrl):
         for a in _AXES:
             plug = "{}.translate{}".format(bj, a)
             for src in cmds.listConnections(plug, source=True, destination=False, plugs=True,
                                             type="parentConstraint") or []:
                 cmds.disconnectAttr(src, plug)
-    _restore_rest(rest)
+    _restore_rest(rest, switch_ctrl)
 
     try:
         p = _limb_parts(switch_ctrl)
         for a in _IK_CTRL_ATTRS:
             _delete_attr(p["ik_ctrl"], a)
-        from .limb_rig import link_roll_limit_stretch
+        from .limb_rig import link_knee_guard_pin, link_roll_limit_stretch
 
         link_roll_limit_stretch(p["ik_ctrl"])
         if p.get("pv_ctrl"):
             for a in _PV_ATTRS:
                 _delete_attr(p["pv_ctrl"], a)
+            link_knee_guard_pin(p["pv_ctrl"])
         for c in p["fk_ctrls"]:
             for a in _FK_ATTRS:
                 _delete_attr(c, a)
@@ -692,16 +691,16 @@ def match_fk_length_to_ik(switch_ctrl):
     return count
 
 
-def _restore_rest(rest):
+def _restore_rest(rest, owner=None):
     for node, t in (rest.get("translate") or {}).items():
-        node = resolve_path(node) if node.startswith("|") else node
+        node = resolve_path(node, owner) if node.startswith("|") else node
         if cmds.objExists(node) and _plug_free(node, "translate"):
             try:
                 cmds.setAttr(node + ".translate", t[0], t[1], t[2], type="double3")
             except Exception:
                 pass
     for node, s in (rest.get("scale") or {}).items():
-        node = resolve_path(node) if node.startswith("|") else node
+        node = resolve_path(node, owner) if node.startswith("|") else node
         if not cmds.objExists(node):
             continue
         for a, v in zip(_AXES, s):
@@ -877,14 +876,14 @@ def remove_squash_stretch(nodes=None):
             host = _control_for_joint(n) or n
         if not get_str_attr(host, _CTRL_NODES):
             continue
-        nodes_ = [x for x in _split(get_str_attr(host, _CTRL_NODES)) if cmds.objExists(x)]
+        nodes_ = [x for x in _split(get_str_attr(host, _CTRL_NODES), host) if cmds.objExists(x)]
         try:
             rest = json.loads(get_str_attr(host, _CTRL_REST) or "{}")
         except ValueError:
             rest = {}
         if nodes_:
             cmds.delete(nodes_)
-        _restore_rest(rest)
+        _restore_rest(rest, host)
         for a in TOOL_ATTRS:
             if a != "Length":
                 _delete_attr(host, a)

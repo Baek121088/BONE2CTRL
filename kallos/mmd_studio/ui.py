@@ -14,7 +14,7 @@ from maya import cmds
 from ..i18n import T
 from ..ui_style import BUTTON_HEIGHT, NoWheelComboBox, NoWheelDoubleSpinBox
 from ..ui_undo import UndoChunk
-from . import formats, maya_textures, service
+from . import formats, maya_textures, service, texture_recovery
 
 _OK_STATES = ('exact', 'recovered', 'embedded')
 
@@ -206,9 +206,9 @@ class MMDStudioPanel(W.QWidget):
         self.roots.setPlaceholderText(T('Extra search folders · separate several with ;'))
         tf.addRow(T('Search folders'), self.roots)
         self.cache = W.QLineEdit(str(self.settings.value('cache', '')))
-        self.cache.setPlaceholderText(T('Empty = Windows temp folder / needs an ASCII path'))
+        self.cache.setPlaceholderText(T('Empty = automatic folder that stays / English letters only'))
         tf.addRow(T('Cache folder'), self.cache)
-        self.ascii = W.QCheckBox(T('Link non-ASCII paths through a verified ASCII cache'))
+        self.ascii = W.QCheckBox(T('Use copies with English names for textures with other letters in their path'))
         self.ascii.setChecked(True)
         tf.addRow(self.ascii)
         page.addWidget(textures)
@@ -234,7 +234,7 @@ class MMDStudioPanel(W.QWidget):
         dl.addWidget(self.table, 1)
         actions = W.QHBoxLayout()
         actions.setSpacing(6)
-        for label, fn in ((T('Check scene'), self.audit), (T('Auto repair'), lambda: self.audit(True)), (T('Assign file…'), self.manual)):
+        for label, fn in ((T('Check scene'), self.audit), (T('Auto repair'), self.repair), (T('Assign file…'), self.manual)):
             actions.addWidget(_button(label, fn))
         dl.addLayout(actions)
         dl.addWidget(_button(T('Save report (JSON)'), self.save_report))
@@ -446,6 +446,14 @@ class MMDStudioPanel(W.QWidget):
                 len(rows), sum(bool(r['issues']) or r['status'] not in ('exact', 'recovered') for r in rows)))
         except Exception:
             self.failure(traceback.format_exc())
+
+    def repair(self):
+        """What the imported model says first, then the search that also knows renamed and moved files."""
+        self.audit(True)
+        search = getattr(self.window(), '_recover_textures', None)
+        if search and texture_recovery.missing():
+            search(self.roots_list())
+            self.audit()
 
     def manual(self):
         index = self.table.currentRow()

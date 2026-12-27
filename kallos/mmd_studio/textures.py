@@ -9,6 +9,7 @@ import tempfile
 import unicodedata
 
 from .. import plain_paths
+from ..texture_names import english
 
 SUPPORTED = {'.png', '.jpg', '.jpeg', '.bmp', '.tga', '.tif', '.tiff', '.dds', '.exr', '.iff'}
 
@@ -89,6 +90,8 @@ class Resolver:
             candidates = {p for p in self.files() if key(p.name) in basenames}
         if self.scan_errors:
             return Resolution(original, 'scan_incomplete', reason='Search folder could not be fully read; automatic recovery withheld')
+        if len(candidates) > 1 and len({p.stat().st_size for p in candidates}) == 1 and len({digest(p) for p in candidates}) == 1:
+            candidates = {min(candidates, key=lambda p: (len(p.parts), str(p)))}  # copies of one picture
         if len(candidates) > 1:
             return Resolution(original, 'ambiguous', reason='Multiple filename matches; manual selection required',
                               candidates=sorted(map(str, candidates)))
@@ -108,16 +111,28 @@ class Resolver:
             return Resolution(raw, 'unreadable', str(path), str(exc))
         return Resolution(raw, status, str(path), 'Existing path' if status == 'exact' else 'Unique filename match')
 
-def cache_texture(source, cache_dir=None):
-    """Content-addressed ASCII copy, full hash verification, atomic replacement."""
+def cache_texture(source, cache_dir=None, name=None, model=None):
+    """Copy with a plain English path: <folder that stays>/<model>/<name>. Verified, never overwrites another picture.
+
+    `name`: original file name, when `source` itself no longer has it.
+    """
+    source = Path(source)
     root = Path(cache_dir or plain_paths.folder('textures') or Path(tempfile.gettempdir()) / 'bone2ctrl_textures')
     if not str(root.resolve()).isascii():
         raise ValueError('Choose an ASCII-only cache folder, including parent folders')
+    if model:
+        root = root / english(Path(str(model).replace('\\', '/')).stem, 'Model')
     root.mkdir(parents=True, exist_ok=True)
     sha = digest(source)
-    destination = root / (sha + Path(source).suffix.lower())
-    if destination.exists() and digest(destination) == sha:
-        return str(destination)
+    stem = english(ntpath.splitext(ntpath.basename(name or source.name))[0])
+    for ending in ('', '_' + sha[:8], '_' + sha):
+        destination = root / (stem + ending + source.suffix.lower())
+        if not destination.exists():
+            break
+        if digest(destination) == sha:
+            return str(destination)
+    else:
+        raise OSError('Damaged texture copy: ' + str(destination))
     fd, temp = tempfile.mkstemp(prefix='copy_', dir=root)
     os.close(fd)
     try:

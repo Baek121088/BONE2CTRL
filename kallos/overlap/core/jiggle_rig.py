@@ -637,9 +637,8 @@ def list_jiggle_controls() -> List[JiggleControlInfo]:
     import maya.cmds as cmds
 
     found: List[JiggleControlInfo] = []
-    for node in cmds.ls(type="transform", long=True) or []:
-        if not cmds.attributeQuery("apexJiggleRig", node=node, exists=True):
-            continue
+    mine = set(cmds.ls("*.apexJiggleRig", recursive=True, objectsOnly=True, long=True) or [])
+    for node in [n for n in cmds.ls(type="transform", long=True) or [] if n in mine] if mine else []:
         def _g(a: str, default=""):
             return cmds.getAttr(f"{node}.{a}") if cmds.attributeQuery(a, node=node, exists=True) else default
 

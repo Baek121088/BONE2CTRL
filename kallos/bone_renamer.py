@@ -46,6 +46,7 @@ from .math_utils import (
     world_matrix,
     world_pos,
 )
+from .mmd_studio import inherit
 from .stretch_layer import paused
 
 PRESET_STANDARD = "standard"
@@ -866,6 +867,35 @@ def mapping_for(records, mapping):
     return out
 
 
+def _names_by_shape(is_as):
+    """{long name: standard name} of the body when the names say nothing (joint23), read from its shape."""
+    from . import bone_sense, quick_rig
+
+    if not bone_sense.by_shape(look=True):
+        return {}
+    det = quick_rig.detect_quick_rig()
+    spine, out = det["spine"], {}
+    if spine.get("ok"):
+        chain = [j for j in spine["spine"] if j not in (spine["waist"], spine["chest"])]
+        for i, j in enumerate(chain):
+            out[j] = "Spine{}_M".format(i + 1) if is_as else "Spine" + ("_{:02d}".format(i + 1) if i else "")
+        out[spine["waist"]], out[spine["chest"]] = ("Root_M", "Chest_M") if is_as else ("Hips", "Chest")
+    for part in ("neck", "head"):
+        if spine.get(part):
+            out[spine[part]] = part.capitalize() + ("_M" if is_as else "")
+    arm = ("Shoulder", "Elbow", "Wrist") if is_as else ("UpperArm", "LowerArm", "Hand")
+    leg = ("Hip", "Knee", "Ankle", "Toes") if is_as else ("Thigh", "Calf", "Foot", "Toe")
+    for side in "LR":
+        rows = [(det["clavicles"][side], "Scapula" if is_as else "Clavicle")]
+        for limb, names in ((det["arms"][side], arm), (det["legs"][side], leg)):
+            rows += zip([limb.get(k) for k in ("start", "mid", "end", "ball")], names) if limb else []
+        for finger, chain in ((det["fingers"][side] or {}).get("anim_joints") or {}).items():
+            if finger in ("Thumb", "Index", "Middle", "Ring", "Pinky"):
+                rows += [(j, ("{}Finger{}" if is_as else "{}_{:02d}").format(finger, i + 1)) for i, j in enumerate(chain)]
+        out.update({j: "{}_{}".format(name, side) for j, name in rows if j})
+    return out
+
+
 def generate_standard_mapping(
     records=None,
     preset=PRESET_STANDARD,
@@ -1041,6 +1071,7 @@ def generate_standard_mapping(
 
     mapping = {}
     used_targets = set()
+    shaped = {} if any(r["namae"] for r in records) else _names_by_shape(is_as)
 
     for r in records:
         old = r["maya_name"]
@@ -1062,6 +1093,7 @@ def generate_standard_mapping(
             stripped = old_sn[len("mixamorig_"):]
             if stripped in romaji_map:
                 cand = romaji_map[stripped]
+        cand = shaped.get(r["long"]) or cand
 
         if not cand:
             continue
@@ -1826,6 +1858,12 @@ def _is_conflicting_mmd_expression(expr, script, driven, sources, by_name, expr_
     return False
 
 
+def _short_script(script):
+    """What an expression does, in few words: an AI chat gets hundreds of them."""
+    parts = ["{0}.rotate = {2:g} * {1}.rotate".format(d, s, r) for d, s, r in inherit.rotations(script)]
+    return "; ".join(parts) if parts else script[:320]
+
+
 def extract_cleanup_scene_data(records=None, expressions_only=False, filter_secondary=True):
     """Extract bones (with children + skin weights + current rotate) and Maya expressions for safe cleanup.
 
@@ -1852,7 +1890,7 @@ def extract_cleanup_scene_data(records=None, expressions_only=False, filter_seco
                 "name": expr,
                 "driven_joints": driven,
                 "source_joints": sources,
-                "snippet": script[:320],
+                "snippet": _short_script(script),
             }
         )
 

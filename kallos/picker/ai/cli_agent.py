@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import shutil
@@ -38,7 +39,7 @@ CLI_AGENTS: Dict[str, CLIAgentSpec] = {
         agent_id="antigravity",
         label="Antigravity CLI (agy)",
         executable="agy",
-        description="Google Antigravity CLI (`agy`). Customize args via Custom CLI if needed.",
+        description="Google Antigravity CLI (`agy`), one question on stdin.",
     ),
     "custom": CLIAgentSpec(
         agent_id="custom",
@@ -51,13 +52,15 @@ CLI_AGENTS: Dict[str, CLIAgentSpec] = {
 
 def detect_available_cli_agents() -> Dict[str, Optional[str]]:
     """Return {agent_id: resolved_executable_path_or_None} for built-in CLI agents."""
-    found: Dict[str, Optional[str]] = {}
-    for agent_id, spec in CLI_AGENTS.items():
-        if not spec.executable:
-            found[agent_id] = None
-            continue
-        found[agent_id] = shutil.which(spec.executable)
-    return found
+    return {agent_id: _find(agent_id) for agent_id in CLI_AGENTS}
+
+
+def _find(agent_id: str) -> Optional[str]:
+    """Also looks where the installers put the program: Maya often starts without the user's PATH."""
+    from kallos.autorig import programs
+
+    kind = {"codex": programs.Codex, "claude": programs.Claude, "antigravity": programs.Antigravity}.get(agent_id)
+    return (kind().find() or None) if kind else None
 
 
 def build_cli_invocation(
@@ -73,34 +76,59 @@ def build_cli_invocation(
         if not template:
             raise ValueError("Please provide a Custom CLI command template.")
         uses_file = "{prompt_file}" in template
-        rendered = template.replace("{prompt_file}", str(prompt_file))
-        argv = shlex.split(rendered, posix=(os.name != "nt"))
+        argv = shlex.split(template, posix=(os.name != "nt"))
+        # On Windows the split keeps the quotes around a path with spaces
+        argv = [a[1:-1] if len(a) > 1 and a[0] == a[-1] and a[0] in "\"'" else a for a in argv]
+        argv = [a.replace("{prompt_file}", str(prompt_file)) for a in argv]
+        argv[0] = shutil.which(argv[0]) or argv[0]  # also finds agent.cmd when only "agent" is written
         return argv, (not uses_file)
 
     spec = CLI_AGENTS.get(aid)
     if not spec:
         raise ValueError(f"Unknown CLI agent: {agent_id!r}")
 
-    exe = shutil.which(spec.executable)
+    exe = _find(aid)
     if not exe:
         raise FileNotFoundError(
-            f"{spec.label} was not found on your system PATH ('{spec.executable}'). "
+            f"{spec.label} was not found on this computer ('{spec.executable}'). "
             "Install it or configure a Custom CLI command."
         )
 
     if aid == "codex":
-        # Codex CLI reads prompt from stdin when passed `-`
-        return [exe, "exec", "-"], True
+        # Codex CLI reads prompt from stdin when passed `-`. It refuses folders without git unless told otherwise.
+        return [exe, "exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-"], True
 
     if aid == "claude":
         # Claude Code headless print mode reading prompt from stdin
-        return [exe, "-p", "--output-format", "text"], True
+        return [exe, "-p", "--output-format", "text", "--tools", "", "--no-session-persistence"], True
 
     if aid == "antigravity":
-        # Antigravity CLI non-interactive prompt invocation
-        return [exe, "chat", "-p", str(prompt_file)], False
+        # Antigravity CLI: the prompt is too long for a command line, and stdin takes one JSON message per line
+        settings = prompt_file.with_name("session.json")
+        settings.write_text(json.dumps({"permissions": {"deny": [
+            "command(*)", "write_file(*)", "read_file(*)", "read_url(*)", "execute_url(*)"]}}), encoding="utf-8")
+        return [exe, "--input-format", "stream-json", "--output-format", "stream-json",
+                "--settings", str(settings), "--mode", "default"], True
 
     return [exe], True
+
+
+def _antigravity_answer(output: str) -> str:
+    """The text of the answer in the JSON lines of `agy`."""
+    from kallos.autorig import programs
+
+    program, text = programs.Antigravity(), []
+    for line in output.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        for kind, part in program.read(event) if isinstance(event, dict) else ():
+            if kind == "error":
+                raise RuntimeError(f"Antigravity CLI: {part}")
+            if kind == "more":
+                text.append(part)
+    return "".join(text)
 
 
 def run_cli_agent(
@@ -110,11 +138,16 @@ def run_cli_agent(
     timeout_sec: int = 120,
 ) -> str:
     """Invoke a local coding agent CLI and return its text response."""
+    from kallos.autorig.programs import child_env
+
     with tempfile.TemporaryDirectory(prefix="arugs_cli_") as tmp_dir:
         prompt_path = Path(tmp_dir) / "prompt.txt"
         prompt_path.write_text(full_prompt, encoding="utf-8")
 
         argv, use_stdin = build_cli_invocation(agent_id, prompt_path, custom_command=custom_command)
+        antigravity = agent_id.lower().strip() == "antigravity"
+        if antigravity:
+            full_prompt = json.dumps({"event": "user", "message": {"content": full_prompt}}) + "\n"
 
         creation_flags = 0
         if sys.platform == "win32":
@@ -123,13 +156,15 @@ def run_cli_agent(
         try:
             proc = subprocess.run(
                 argv,
-                input=full_prompt if use_stdin else None,
+                input=full_prompt if use_stdin else "",  # never waits for the keyboard
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
                 timeout=timeout_sec,
                 creationflags=creation_flags,
+                env=child_env(),  # without what Maya adds for its own Python
+                cwd=None if agent_id.lower().strip() == "custom" else tmp_dir,
             )
         except subprocess.TimeoutExpired as exc:
             raise RuntimeError(
@@ -145,6 +180,9 @@ def run_cli_agent(
             raise RuntimeError(
                 f"CLI agent '{agent_id}' exited with code {proc.returncode}:\n{stderr or '(no output)'}"
             )
+
+        if antigravity:
+            stdout = _antigravity_answer(stdout).strip()
 
         if not stdout:
             raise RuntimeError(

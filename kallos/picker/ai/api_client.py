@@ -12,17 +12,17 @@ from typing import Any, Dict, Tuple
 PROVIDER_DEFAULTS: Dict[str, Dict[str, str]] = {
     "gemini": {
         "label": "Google Gemini API",
-        "default_model": "gemini-2.5-flash",
+        "default_model": "gemini-3.8-flash",
         "base_url": "https://generativelanguage.googleapis.com/v1beta",
     },
     "openai": {
         "label": "OpenAI API",
-        "default_model": "gpt-4o-mini",
+        "default_model": "gpt-6-luna",
         "base_url": "https://api.openai.com/v1/chat/completions",
     },
     "anthropic": {
         "label": "Anthropic Claude API",
-        "default_model": "claude-3-5-sonnet-latest",
+        "default_model": "claude-sonnet-5-6",
         "base_url": "https://api.anthropic.com/v1/messages",
     },
     "openai_compatible": {
@@ -32,6 +32,15 @@ PROVIDER_DEFAULTS: Dict[str, Dict[str, str]] = {
     },
 }
 
+# Defaults of earlier versions. The services have switched these models off, so a saved one is replaced.
+RETIRED_MODELS = ("gemini-2.5-flash", "gpt-4o-mini", "claude-3-5-sonnet-latest")
+
+
+def usable_model(provider: str, model: str) -> str:
+    """The saved model, or today's default when the service no longer has it."""
+    default = PROVIDER_DEFAULTS.get(provider, {}).get("default_model", "")
+    return default if not model or (model in RETIRED_MODELS and provider != "openai_compatible") else model
+
 
 @dataclass
 class APIConfig:
@@ -39,7 +48,7 @@ class APIConfig:
     api_key: str
     model: str
     base_url: str = ""
-    timeout_sec: int = 90
+    timeout_sec: int = 300
 
 
 def build_http_request(
@@ -61,12 +70,11 @@ def build_http_request(
         raise ValueError(f"An API key is required for {defaults['label']}.")
 
     if provider == "gemini":
-        url = f"{base_url.rstrip('/')}/models/{model}:generateContent?key={api_key}"
-        headers = {"Content-Type": "application/json"}
+        url = f"{base_url.rstrip('/')}/models/{model}:generateContent"
+        headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}
         body = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-            "generationConfig": {"temperature": 0.1},
         }
         return url, headers, body
 
@@ -79,8 +87,7 @@ def build_http_request(
         }
         body = {
             "model": model,
-            "max_tokens": 2048,
-            "temperature": 0.1,
+            "max_tokens": 16000,  # what the model thinks counts as well
             "system": system_prompt,
             "messages": [{"role": "user", "content": user_prompt}],
         }
@@ -93,12 +100,13 @@ def build_http_request(
         headers["Authorization"] = f"Bearer {api_key}"
     body = {
         "model": model,
-        "temperature": 0.1,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
     }
+    if provider == "openai_compatible":
+        body["temperature"] = 0.1  # steadier answers from small local models; the new cloud models refuse it
     return url, headers, body
 
 
@@ -110,7 +118,7 @@ def extract_text_from_api_response(provider: str, payload: Dict[str, Any]) -> st
         if not candidates:
             raise ValueError(f"Gemini returned no candidates: {payload}")
         parts = candidates[0].get("content", {}).get("parts", [])
-        text = "\n".join(str(p.get("text", "")) for p in parts if p.get("text"))
+        text = "\n".join(str(p.get("text", "")) for p in parts if p.get("text") and not p.get("thought"))
         if not text.strip():
             raise ValueError("Gemini returned an empty response.")
         return text

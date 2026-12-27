@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-BONE2CTRL - Drag & Drop Installer (Maya 2022 - 2027)                   Beta v0.0.3
+BONE2CTRL - Drag & Drop Installer (Maya 2022 - 2027)                   Release v0.0.4
 
   1. Unzip the whole archive anywhere.
   2. Drag this file (install_drag_and_drop.py) into the Maya viewport.
@@ -26,8 +26,8 @@ import time
 
 from maya import cmds, mel
 
-VERSION = "0.0.3"
-VERSION_LABEL = "Beta v0.0.3"
+VERSION = "0.0.4"
+VERSION_LABEL = "Release v0.0.4"
 INSTALL_FOLDER_NAME = "BONE2CTRL"
 PACKAGE = "kallos"
 ENTRY = "BONE2CTRL.py"
@@ -40,7 +40,7 @@ TOP_LEVEL_FILES = (
     "__init__.py",
     "install_drag_and_drop.py",
     "README.txt",
-    "CHANGELOG_v0.0.3.txt",
+    "CHANGELOG_v0.0.4.txt",
 )
 
 MESSAGES = {

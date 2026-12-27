@@ -30,6 +30,12 @@ def transform(node,m,t,q,s,scale,joint=True):
     fn.setScale((float(s[0]),float(s[2]),float(s[1])))
 
 
+def free_name(name):
+    # A socket may be called like a bone ('pelvis' below 'pelvis'): two nodes with one name cannot be told apart later.
+    n=clean(name)
+    return n+'#' if c.objExists(n) else n
+
+
 def skeleton(models,root,scale):
     joints,parents,attachments={},{},set()
     # Facial exports can carry corrected eye pivots absent in the body.
@@ -40,10 +46,7 @@ def skeleton(models,root,scale):
                 if parents[name]!=parent:
                     raise ValueError('Incompatible joint hierarchy: '+name)
                 continue
-            n=clean(name)
-            if c.objExists(n):
-                n+='#'
-            j=c.createNode('joint',name=n,parent=joints.get(parent,root),skipSelect=True)
+            j=c.createNode('joint',name=free_name(name),parent=joints.get(parent,root),skipSelect=True)
             transform(j,m,t,q,s,scale)
             c.setAttr(j+'.radius',.35*scale)
             joints[name]=j
@@ -53,11 +56,11 @@ def skeleton(models,root,scale):
             if (name,parent) in attachments:
                 continue
             attachments.add((name,parent))
-            node=c.createNode('transform',name=clean(name),parent=joints.get(parent,root))
+            node=c.createNode('transform',name=free_name(name),parent=joints.get(parent,root))
             transform(node,m,t,q,s,scale,False)
         for source,target,name in m.virtual:
             if (name,source) not in attachments and source in joints and target in joints:
-                node=c.createNode('transform',name=clean(name),parent=joints[source])
+                node=c.createNode('transform',name=free_name(name),parent=joints[source])
                 c.parentConstraint(joints[target],node,mo=False)
                 attachments.add((name,source))
     return joints

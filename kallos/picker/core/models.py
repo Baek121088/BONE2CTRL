@@ -102,6 +102,7 @@ class PresetSlotDefinition:
     limb_group: str = ""  # "" | "arm_r" | "arm_l" | "leg_r" | "leg_l"
     limb_mode: str = "both"  # "both" | "ik" | "fk"
     hints: List[str] = field(default_factory=list)
+    optional: bool = False  # Only some characters have it (single toes, a second neck): never shown empty
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -121,6 +122,7 @@ class PresetSlotDefinition:
             "limb_group": self.limb_group,
             "limb_mode": self.limb_mode,
             "hints": list(self.hints),
+            "optional": bool(self.optional),
         }
 
     @classmethod
@@ -142,6 +144,7 @@ class PresetSlotDefinition:
             limb_group=str(data.get("limb_group", "")),
             limb_mode=str(data.get("limb_mode", "both")),
             hints=[str(h) for h in data.get("hints", [])],
+            optional=bool(data.get("optional", False)),
         )
 
 
@@ -309,6 +312,7 @@ class PresetPageData:
     background_layers: List[BackgroundLayer] = field(default_factory=list)
     limb_modes: Dict[str, str] = field(default_factory=dict)
     buttons: List[PickerButtonData] = field(default_factory=list)
+    auto_filled: bool = False  # Filled from the scene: slots without a controller are not drawn
 
     def find_button(self, button_id: str) -> Optional[PickerButtonData]:
         for btn in self.buttons:
@@ -329,6 +333,10 @@ class PresetPageData:
         if not active_mode:
             return True
         return active_mode == limb_mode
+
+    def modes_of_limb(self, limb_group: str) -> set:
+        """{"ik", "fk"}: the views of a limb that have buttons."""
+        return {b.limb_mode for b in self.buttons if b.limb_group == limb_group and b.limb_mode in ("ik", "fk")}
 
     def buttons_for_section(self, section_id: str) -> List[PickerButtonData]:
         return [
@@ -353,6 +361,7 @@ class PresetPageData:
             "sections": [s.to_dict() for s in self.sections],
             "background_layers": [layer.to_dict() for layer in self.background_layers],
             "limb_modes": dict(self.limb_modes),
+            "auto_filled": bool(self.auto_filled),
             "buttons": [b.to_dict() for b in self.buttons],
         }
 
@@ -369,6 +378,7 @@ class PresetPageData:
             ],
             limb_modes={str(k): str(v) for k, v in data.get("limb_modes", {}).items()},
             buttons=[PickerButtonData.from_dict(b) for b in data.get("buttons", [])],
+            auto_filled=bool(data.get("auto_filled", False)),
         )
 
 
@@ -432,12 +442,14 @@ class PickerDocument:
         fmt = data.get("format")
         if fmt and fmt != ARGUS_FORMAT_ID:
             raise ValueError(f"Unsupported .argus file format: {fmt!r}")
+        from kallos.picker.core.layout import upgrade
+
         pages_raw = data.get("pages", {})
         pages: Dict[str, PresetPageData] = {}
         for key, page_dict in pages_raw.items():
             page_copy = dict(page_dict)
             page_copy.setdefault("preset_id", key)
-            pages[key] = PresetPageData.from_dict(page_copy)
+            pages[key] = upgrade(PresetPageData.from_dict(page_copy))
         active = str(data.get("active_preset", "ik_biped"))
         if pages and active not in pages:
             active = next(iter(pages.keys()))

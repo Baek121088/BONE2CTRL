@@ -396,7 +396,7 @@ def _find_images(box, words=""):
       changes=True, choices=(_list_of(node="string", file="string"),
                              "For missing or ambiguous textures: the node and the image file to use", False))
 def _fix_textures(box, choices=()):
-    from ..mmd_studio import maya_textures
+    from ..mmd_studio import maya_textures, texture_recovery
     owned = set(maya_textures.owned_nodes())
     for c in choices:
         path = box.allowed(c["file"])
@@ -413,6 +413,9 @@ def _fix_textures(box, choices=()):
     before = len(texture_rows(box)[1])
     use = box.options["import"]
     maya_textures.audit(repair=True, roots=use["roots"], cache_dir=use["cache_dir"], ascii_cache=use["ascii_cache"])
+    texture_recovery.recover(roots=use["roots"], seconds=30.0,
+                             progress=lambda text, share: box.progress(share * 100, "Textures") or True)
+    texture_recovery.tell()
     total, bad = texture_rows(box)
     return {"fixed": max(0, before - len(bad)), "chosen": len(choices), "still_wrong": bad[:40]}
 

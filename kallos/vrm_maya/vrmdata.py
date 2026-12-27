@@ -4,6 +4,7 @@ look-at / constraint definitions stored as JSON with Maya node names."""
 
 import maya.cmds as cmds
 
+from ..math_utils import node_kind
 from .util import safe_attr_names, set_string
 
 # Maya joint label "type" enum
@@ -73,7 +74,7 @@ def build_expression_controller(vrm, root, morph_plugs, warnings, drive=True):
             for i, (src, w) in enumerate(srcs):
                 out = src
                 if w != 1.0:
-                    m = cmds.createNode("multDoubleLinear", name="vrmExprWeight", skipSelect=True)
+                    m = cmds.createNode(node_kind("multDoubleLinear"), name="vrmExprWeight", skipSelect=True)
                     cmds.connectAttr(src, m + ".input1")
                     cmds.setAttr(m + ".input2", w)
                     out = m + ".output"

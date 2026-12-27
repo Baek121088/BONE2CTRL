@@ -19,13 +19,14 @@ import json
 
 from maya import cmds
 
-from . import character, finger_roll, limb_rig, orient_fk, spine_rig
+from . import bone_sense, character, finger_roll, limb_rig, orient_fk, spine_rig
 from .character import bone_name
 from .i18n import T
 from . import layers
 from .layers import sort_after
 from .stretch_layer import paused
 from .math_utils import (
+    in_root_namespace,
     char_unit,
     skeleton_bounds,
     dist,
@@ -35,6 +36,7 @@ from .math_utils import (
     mul_s,
     norm,
     parent_of,
+    resolve_path_list,
     rot3,
     set_curve_color,
     set_curve_width,
@@ -65,9 +67,9 @@ _CLAV_SKIP_TOKENS = (
 _CLAV_TOKENS = ("clavicle", "collar", "scapula", "shoulder", "kata", "肩", "锁骨", "쇄골")
 
 _UTILITY_TYPES = (
-    "multiplyDivide", "plusMinusAverage", "multDoubleLinear", "addDoubleLinear",
+    "multiplyDivide", "plusMinusAverage", "multDoubleLinear", "addDoubleLinear", "multDL", "addDL",
     "clamp", "condition", "reverse", "blendTwoAttr", "distanceBetween",
-    "decomposeMatrix", "composeMatrix", "multMatrix", "unitConversion", "setRange",
+    "decomposeMatrix", "composeMatrix", "multMatrix", "inverseMatrix", "unitConversion", "setRange",
     "animCurveTL", "animCurveTA", "animCurveTU", "animCurveUU", "animCurveUL", "animCurveUA",
 )
 
@@ -192,6 +194,9 @@ def _detect_clavicle(chest, arm_start):
     for j in candidates:
         if _is_clavicle_name(bone_name(j), get_str_attr(j, "namae", "")):
             return j
+    for j in candidates:
+        if bone_sense.part_of(j) == "clavicle":
+            return j
     # If there is exactly one clean joint directly between chest and upper arm, that's the clavicle
     if chest_long and len(candidates) == 1 and candidates[0] in clean:
         return candidates[0]
@@ -291,6 +296,35 @@ def _sole_heights(*legs):
     return out
 
 
+LOOSE_NAME = "QuickRig_loose_bone"
+
+
+def _loose_roots(top_root):
+    """Bones of this character with mesh on them that are not part of its skeleton, nor moved by anything.
+
+    A sword or a chair in the scene is not meant: the bone shares a mesh or the model's group with the skeleton.
+    """
+    def skins(j):
+        return set(cmds.listConnections(j + ".worldMatrix[0]", s=False, d=True, type="skinCluster") or [])
+
+    def tree(j):
+        return [j] + (cmds.listRelatives(j, allDescendents=True, type="joint", fullPath=True) or [])
+
+    own = set().union(*[skins(j) for j in tree(top_root)])
+    group = top_root.split("|")[1] if top_root.count("|") > 1 else None
+    out = []
+    for j in character.scan_joints():
+        if j == top_root or j.startswith(top_root + "|") or cmds.listRelatives(j, parent=True, type="joint"):
+            continue
+        if any(cmds.connectionInfo(j + "." + a, isDestination=True) or cmds.getAttr(j + "." + a, lock=True)
+               for a in ("tx", "ty", "tz", "rx", "ry", "rz", "translate", "rotate")):
+            continue
+        worn = set().union(*[skins(b) for b in tree(j)])
+        if worn & own or (worn and j.split("|")[1] == group):
+            out.append(j)
+    return out
+
+
 def _measure(top_root, legs, joints):
     """(floor height, character height)"""
     bounds = skeleton_bounds(top_root) if top_root and cmds.objExists(top_root) else None
@@ -327,7 +361,11 @@ def detect_quick_rig(progress=None):
     chest = sp.get("chest")
     clav_l = _detect_clavicle(chest, left_arm["start"]) if left_arm else None
     clav_r = _detect_clavicle(chest, right_arm["start"]) if right_arm else None
-    clav_l, clav_r = _detect_clavicles_fallback(clav_l, clav_r)
+    if not (chest and left_arm and right_arm):
+        by_name = _detect_clavicles_fallback(clav_l, clav_r)
+        # With the arm known, only a joint above it can be its clavicle
+        clav_l, clav_r = [c if not arm or not c or arm["start"].startswith(c + "|") else None
+                          for c, arm in zip(by_name, (left_arm, right_arm))]
 
     _notify(progress, 75, T("Auto-detecting left & right fingers…"))
     lh = left_arm["end"] if left_arm else None
@@ -430,6 +468,13 @@ def detect_quick_rig(progress=None):
             )
         else:
             warnings.append(T("{} not detected.").format(T(label)))
+
+    lost = not sp.get("ok") or not (left_arm and right_arm and left_leg and right_leg)
+    if bone_sense.by_shape() and (left_arm or right_arm or left_leg or right_leg):
+        warnings.append(T("The bone names say nothing, so the body was read from its shape. Check the list above."))
+    if lost:
+        warnings.append(T("Something is missing? Name the bones first: Bone Names → Auto-suggest names or Copy AI prompt "
+                          "(any chatbot). AI Assistance can do it for you with an API key or a CLI."))
 
     found_any = bool(
         sp.get("ok") or sp.get("neck") or sp.get("head")
@@ -593,6 +638,7 @@ def _build_one_hand_fingers(
 @undoable
 @sort_after
 @paused()
+@in_root_namespace
 def build_auto_finger_controls(
     left_hand=None,
     right_hand=None,
@@ -753,15 +799,12 @@ def _build_clavicle_ctrl(
 # 1-Click Full Character Rig Build
 # ---------------------------------------------------------------------------
 def list_quick_rigs():
-    out = []
-    for n in cmds.ls(type="transform", long=True) or []:
-        if cmds.attributeQuery(META, node=n, exists=True):
-            out.append(n)
-    return out
+    return character.having(META)
 
 
 @undoable
 @sort_after
+@in_root_namespace
 def build_quick_rig(
     detection=None,
     build_main=True,
@@ -817,7 +860,7 @@ def _refuse_second_rig(detection, spine, limbs):
         for attr in ("rtBindJoints", "rtSpineJoints"):
             for n in cmds.ls("*." + attr, "*:*." + attr, objectsOnly=True, long=True) or []:
                 if n.startswith(rig):
-                    taken.update(get_str_attr(n, attr).split(","))
+                    taken.update(resolve_path_list(get_str_attr(n, attr), n))
     wanted = [limb["start"] for limb in limbs if limb] + ([spine["chest"]] if spine and spine.get("chest") else [])
     if taken & set(wanted):
         message = T("This character already has a rig. Remove it first, then build again.")
@@ -884,10 +927,12 @@ def _build_quick_rig(
 
     # Snapshot rest poses of all character joints for clean 1-click removal
     rest_snapshot = {}
+    loose = _loose_roots(top_root) if build_main and top_root and cmds.objExists(top_root) else []
     if top_root and cmds.objExists(top_root):
-        all_j = [top_root] + [
-            j for j in (cmds.listRelatives(top_root, allDescendents=True, type="joint", fullPath=True) or [])
-            if not limb_rig._is_rig_internal_joint(j)
+        all_j = [
+            j for r in [top_root] + loose
+            for j in [r] + (cmds.listRelatives(r, allDescendents=True, type="joint", fullPath=True) or [])
+            if j == top_root or not limb_rig._is_rig_internal_joint(j)
         ]
         for j in all_j:
             try:
@@ -932,6 +977,9 @@ def _build_quick_rig(
                     limb_rig._disconnect_transform_drivers(top_root)
                 pc = cmds.parentConstraint(main_ctrl, top_root, maintainOffset=True)[0]
                 cmds.parent(pc, cons_grp)
+        for j in loose:  # they carry mesh but hang on nothing: without this they stay behind
+            pc = cmds.parentConstraint(main_ctrl, j, maintainOffset=True, name=unique_name(LOOSE_NAME))[0]
+            cmds.parent(pc, cons_grp)
         built_parts.append(T("Main"))
 
     # When waist IS the top joint and Main exists, drive IK groups & spine root space from Main
@@ -1110,6 +1158,9 @@ def _build_quick_rig(
         cmds.delete(rig_grp)
         raise RuntimeError(T("No rig parts could be built. Check the detection report."))
 
+    # Limbs and spine have done this for their own bones; these are the clavicles and the fingers.
+    limb_rig.smooth_append_rotations(_constrained_joints(rig_grp), cons_grp)
+
     _store(rig_grp, META, "1")
     _store(rig_grp, "rtQuickRigMain", main_ctrl or rig_grp)
     _store(rig_grp, "rtQuickRigRoot", top_root or "")
@@ -1153,6 +1204,13 @@ def _build_quick_rig(
         "built_parts": built_parts,
         "warnings": warnings,
     }
+
+
+def _constrained_joints(rig_grp):
+    """Joints of the character that this rig moves."""
+    ties = cmds.listRelatives(rig_grp, allDescendents=True, type="constraint", fullPath=True) or []
+    joints = cmds.listConnections(ties, source=False, destination=True, type="joint") or [] if ties else []
+    return [j for j in cmds.ls(list(set(joints)), long=True) if not j.startswith(rig_grp + "|")]
 
 
 def _utility_network(dag_nodes):
@@ -1230,7 +1288,9 @@ def remove_quick_rig(rig_grp=None):
 
     rig_nodes = [n for n in ([rig_grp] + (cmds.listRelatives(rig_grp, allDescendents=True, fullPath=True) or []))
                  if cmds.objExists(n)]
-    orphans = _utility_network(rig_nodes)
+    orphans = _utility_network(rig_nodes) + limb_rig.append_blends(rig_nodes)
+    loose = [j for n in rig_nodes if short_name(n).split(":")[-1].startswith(LOOSE_NAME)
+             for j in cmds.ls(cmds.listConnections(n + ".constraintTranslateX", s=False, d=True) or [], long=True)]
 
     if cmds.objExists(rig_grp):
         cmds.delete(rig_grp)
@@ -1244,7 +1304,7 @@ def remove_quick_rig(rig_grp=None):
     restored = 0
     roots = []
     if top_root and cmds.objExists(top_root):
-        roots = [top_root]
+        roots = [top_root] + loose
     elif rest:
         roots = [j for j in (cmds.ls(type="joint", long=True) or []) if short_name(j) in rest]
 

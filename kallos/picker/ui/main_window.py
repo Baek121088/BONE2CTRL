@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import copy
 import os
+import time
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from kallos.qt_compat import (
     QAction,
@@ -21,9 +22,13 @@ from kallos.qt_compat import (
 )
 
 from kallos.picker import __title__
+from kallos.picker.ai import autofill, extras
+from kallos.picker.ai.learning import Memory
+from kallos.picker.core.extractor import ExtractionResult
 from kallos.picker.core.maya_bridge import BaseMayaBackend, get_maya_backend, get_maya_main_window
 from kallos.picker.core.models import PickerButtonData, PickerDocument
 from kallos.picker.core.presets import LIMB_GROUPS, PresetRegistry, apply_slot_assignments
+from kallos.picker.core.scene_store import SceneStore
 from kallos.picker.core.storage import SessionStore, load_argus_file, save_argus_file
 from kallos.picker.ui.canvas import PickerCanvas
 from kallos.picker.ui.dialogs import (
@@ -35,6 +40,7 @@ from kallos.picker.ui.dialogs import (
 )
 from kallos.picker.ui.flow import ElidedLabel, FlowLayout, group
 from kallos.picker.ui.theme import MAYA_ARUGS_QSS
+from kallos.picker.ui.viewport_focus import ViewportFocus
 from kallos.picker.i18n import t
 
 try:  # edits follow Maya's Ctrl+Z / Ctrl+Y
@@ -48,8 +54,22 @@ except Exception:  # outside Maya
 _WINDOW_INSTANCE: Optional["ArugsMainWindow"] = None
 
 
+def _views_of(answer: Any) -> Dict[str, str]:
+    """{"arm_l": "fk"}: the IK or FK side of each limb that the rig shows now."""
+    out = {}
+    for limb, _label in LIMB_GROUPS:
+        kind, side = limb.split("_")
+        turning = ("shoulder_fk", "elbow_fk", "wrist_fk") if kind == "arm" else ("thigh_fk", "knee_fk", "ankle_fk")
+        seen = [s for s in answer.slots if s not in answer.veiled]
+        ik = "%s_ik_%s" % (kind, side) in seen
+        fk = any("%s_%s" % (p, side) in seen for p in turning)
+        if ik != fk:
+            out[limb] = "ik" if ik else "fk"
+    return out
+
+
 class ArugsMainWindow(QtWidgets.QMainWindow):
-    """Main editor-style window for Arugs with File, Edit, Preset, and About menus."""
+    """Main editor-style window for Arugs with File, Edit, Preset, About and AI menus."""
 
     OBJECT_NAME = "ArugsMainWindow"
 
@@ -75,6 +95,15 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
         self.registry = registry or PresetRegistry()
         self.session_store = session_store or SessionStore()
         self._settings = self.session_store.load_settings()
+        self._memory = Memory(self.session_store.config_dir)
+        self._store = SceneStore(self.backend, self.session_store.config_dir)
+        self._leaving = False  # another scene is being opened: nothing of the old picker may get into it
+        self._store_timer = QtCore.QTimer(self)
+        self._store_timer.setSingleShot(True)
+        self._store_timer.setInterval(300)
+        self._store_timer.timeout.connect(self._store_now)
+        self._viewport_focus = ViewportFocus(self, self.backend, get_maya_main_window,
+                                             enabled=bool(self._settings.get("viewport_to_front", True)))
 
         self.current_file: Optional[Path] = None
         self.is_dirty: bool = False
@@ -90,11 +119,13 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
         self._build_central_area()
         self._build_status_bar()
 
-        self._restore_last_session_if_enabled()
+        self._open_picker_of_scene()
         self._refresh_all_views()
         self._new_undo_base()
         self._track_view_options()
 
+        self._scene_watch = self.backend.watch_scene(
+            self._before_save, self._leave_scene, self._scene_opened, self._store_now)
         if self._settings.get("sync_maya_selection", True):
             self._selection_job_id = self.backend.register_selection_callback(
                 self._sync_from_maya_selection
@@ -138,19 +169,6 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
         # 2. Edit Menu
         self.edit_menu = mb.addMenu(t("&Edit"))
 
-        act_ai = self.edit_menu.addAction(t("AI Auto-Assign (API / CLI Agent)..."))
-        act_ai.setShortcut(QtGui.QKeySequence("Ctrl+I"))
-        act_ai.triggered.connect(lambda: self.open_ai_dialog(initial_tab=0))
-
-        act_cli = self.edit_menu.addAction(t("Local CLI Agent (Codex / Claude / Antigravity)..."))
-        act_cli.triggered.connect(lambda: self.open_ai_dialog(initial_tab=1))
-
-        act_chatbot = self.edit_menu.addAction(t("Chatbot Mode (Extract Prompt -> Paste Code)..."))
-        act_chatbot.setShortcut(QtGui.QKeySequence("Ctrl+B"))
-        act_chatbot.triggered.connect(lambda: self.open_ai_dialog(initial_tab=2))
-
-        self.edit_menu.addSeparator()
-
         act_add_manual = self.edit_menu.addAction(t("Add Custom Button (Ctrl+Alt+Click)"))
         act_add_manual.triggered.connect(self.add_custom_button_center)
 
@@ -182,6 +200,7 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
         self.act_toggle_guides.setCheckable(True)
         self.act_toggle_guides.setChecked(bool(self._settings.get("show_template_guides", True)))
         self.act_toggle_guides.toggled.connect(self._toggle_guides)
+        self.act_toggle_guides.triggered.connect(self._ask_for_guides)
 
         act_settings = self.edit_menu.addAction(t("Settings..."))
         act_settings.triggered.connect(self.open_settings_dialog)
@@ -197,6 +216,31 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
 
         act_shortcuts = self.about_menu.addAction(t("Keyboard & Mouse Shortcuts").replace("&", "&&"))
         act_shortcuts.triggered.connect(self.open_about_dialog)
+
+        # 5. AI Menu: the button does the usual thing at once, everything else is here
+        self.ai_menu = mb.addMenu(t("A&I"))
+        self.ai_menu.setToolTipsVisible(True)
+
+        act_auto = self.ai_menu.addAction(t("Auto Assign"))
+        act_auto.setShortcut(QtGui.QKeySequence("Ctrl+I"))
+        act_auto.setToolTip(t("The built-in AI fills the picker: offline, no API key"))
+        act_auto.triggered.connect(lambda: self.auto_assign())
+
+        act_ai = self.ai_menu.addAction(t("AI Assign (Report and Options)..."))
+        act_ai.triggered.connect(lambda: self.open_ai_dialog("builtin"))
+
+        self.ai_menu.addSeparator()
+
+        act_chatbot = self.ai_menu.addAction(t("Chatbot Mode (Extract Prompt -> Paste Code)..."))
+        act_chatbot.setShortcut(QtGui.QKeySequence("Ctrl+B"))
+        act_chatbot.setToolTip(t("Extract visible curves as a prompt for ChatGPT / Gemini / Claude"))
+        act_chatbot.triggered.connect(lambda: self.open_ai_dialog("chatbot"))
+
+        act_api = self.ai_menu.addAction(t("AI Agent (API Key)..."))
+        act_api.triggered.connect(lambda: self.open_ai_dialog("api"))
+
+        act_cli = self.ai_menu.addAction(t("Local CLI Agent (Codex / Claude / Antigravity)..."))
+        act_cli.triggered.connect(lambda: self.open_ai_dialog("cli"))
 
     def _rebuild_preset_menu(self) -> None:
         self.preset_menu.clear()
@@ -296,20 +340,17 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
         self.zoom_in_btn.clicked.connect(lambda: self.canvas.zoom_at(1.2))
         flow.add(group(bar, self.zoom_out_btn, self.zoom_reset_btn, self.zoom_in_btn, gap=3), right=True)
 
-        self.ai_btn = QtWidgets.QPushButton(t("AI Assign"))
+        self.ai_btn = QtWidgets.QPushButton(t("Auto Assign"))
         self.ai_btn.setProperty("accent", True)
         self.ai_btn.setObjectName("Primary")
-        self.ai_btn.setToolTip(t("Auto-assign visible controllers via API Agent, Local CLI, or Chatbot"))
-        self.ai_btn.clicked.connect(lambda: self.open_ai_dialog(initial_tab=0))
-
-        self.chat_btn = QtWidgets.QPushButton(t("Chatbot"))
-        self.chat_btn.setToolTip(t("Extract visible curves as a prompt for ChatGPT / Gemini / Claude"))
-        self.chat_btn.clicked.connect(lambda: self.open_ai_dialog(initial_tab=2))
-        flow.add(group(bar, self.ai_btn, self.chat_btn), right=True)
+        self.ai_btn.setToolTip(t("The built-in AI finds the controllers of the character and makes the buttons: one click, "
+                                 "offline. Select a control first when the scene has several characters."))
+        self.ai_btn.clicked.connect(lambda: self.auto_assign())
+        flow.add(group(bar, self.ai_btn), right=True)
 
         vbox.addWidget(bar)
 
-        # Top Section Tab Bar (Body | Hands | future custom sections)
+        # Top Section Tab Bar (Body | Hands | Foot | future custom sections)
         section_strip = QtWidgets.QFrame(container)
         section_strip.setObjectName("PickerStrip")
         if not self.embedded:
@@ -352,7 +393,8 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
         self.canvas.assign_selection_to_button_requested.connect(self._assign_selection_to_button)
         self.canvas.assign_selection_to_slot_requested.connect(self._assign_selection_to_slot)
         self.canvas.limb_mode_toggle_requested.connect(self.toggle_limb_mode)
-        self.canvas.ai_assign_requested.connect(lambda: self.open_ai_dialog(initial_tab=0))
+        self.canvas.ai_assign_requested.connect(lambda: self.auto_assign())
+        self.canvas.entered.connect(self._sync_scene)
         self.canvas.zoom_changed.connect(self._on_zoom_changed)
         self.canvas.status_message.connect(self.show_status)
         vbox.addWidget(self.canvas, 1)
@@ -378,6 +420,14 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
         # Room for the widest percentage, so the row does not jump while a value changes
         for widget, pad in ((self.opacity_label, 4), (self.zoom_reset_btn, 14)):
             widget.setMinimumWidth(text_width(widget.fontMetrics(), "100%") + pad)
+        self._take_newer_picker()
+        self._sync_scene()
+        self._viewport_focus.start()
+
+    def hideEvent(self, event: QtGui.QHideEvent) -> None:
+        self._viewport_focus.stop()
+        self._store_now()
+        super().hideEvent(event)
 
     # ---- Refresh & Sync ----
 
@@ -388,6 +438,66 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
         self.is_dirty = True
         self._update_window_title()
         self._commit_doc("pages")
+        self._keep_soon()
+
+    # ---- The picker of the scene ----
+
+    def _keep_soon(self) -> None:
+        self._leaving = False
+        self._store_timer.start()
+
+    def _store_now(self) -> None:
+        """Keep the picker with the scene. An empty one only when it replaces another."""
+        self._store_timer.stop()
+        if self._leaving:
+            return
+        if self._store.time or any(p.buttons for p in self.document.pages.values()):
+            self._store.write(copy.deepcopy(self.document.to_dict()), str(self.current_file or ""))
+
+    def _before_save(self) -> None:
+        self._store_now()
+        self._store.put_in_scene(str(self.current_file or ""))
+
+    def _leave_scene(self) -> None:
+        self._store_now()
+        self._leaving = True
+
+    def _scene_opened(self) -> None:
+        self._close_ai_dialog()
+        self._store = SceneStore(self.backend, self.session_store.config_dir)
+        self._open_picker_of_scene()
+        self._leaving = False
+        self._refresh_namespaces()
+        self._refresh_all_views()
+        self._new_undo_base()
+
+    def _open_picker_of_scene(self) -> None:
+        """The picker that was made in this scene, else the file last used if it fits, else an empty one."""
+        self.document, self.current_file, self.is_dirty = self.registry.create_default_document(), None, False
+        if not self._open_record(self._store.read()):
+            self._restore_last_session_if_enabled()
+            self._store.seen(copy.deepcopy(self.document.to_dict()), 0.0)  # opening alone does not change the scene
+
+    def _open_record(self, record: Optional[Dict[str, Any]]) -> bool:
+        if record is None:
+            return False
+        try:
+            self.document = PickerDocument.from_dict(record["picker"])
+        except Exception:
+            return False
+        file = Path(record.get("file") or "")
+        self.current_file = file if record.get("file") and file.is_file() else None
+        self.is_dirty = False
+        self._store.seen(copy.deepcopy(self.document.to_dict()), record["time"])
+        return True
+
+    def _take_newer_picker(self) -> None:
+        """The other picker window (in BONE2CTRL or on its own) may have changed the picker of this scene."""
+        record = self._store.read()
+        if record is not None and record["time"] > self._store.time and not self._store_timer.isActive() and \
+                self._open_record(record):
+            self._refresh_all_views()
+            self._new_undo_base()
 
     # ---- Undo / redo (on Maya's undo queue) ----
 
@@ -416,6 +526,7 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
         self.is_dirty = True
         self._refresh_all_views()
         self._doc_base = self._doc_state()
+        self._keep_soon()
 
     def _track_view_options(self) -> None:
         if InputTracker is None:
@@ -477,6 +588,17 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
         self.ns_combo.setCurrentText(self.document.namespace)
         self.ns_combo.blockSignals(False)
         self._update_window_title()
+        self._sync_scene()
+
+    def _sync_scene(self) -> None:
+        """Buttons follow the scene: one whose controller is gone is not shown until the controller is back."""
+        rows = [b for b in self.document.get_active_page().buttons if b.controls]
+        try:
+            gone = self.backend.missing_controls({c for b in rows for c in b.controls}, self.document.namespace)
+        except Exception:
+            gone = set()
+        absent = {b.button_id for b in rows if all(c in gone for c in b.controls)}
+        self.canvas.set_absent(absent, bool(rows) and len(absent) == len(rows))
 
     def _rebuild_section_tabs(self, page, preset_def) -> None:
         sections = page.sections or (preset_def.sections if preset_def else [])
@@ -529,6 +651,8 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
             btn = self._limb_buttons.get(lg_id)
             if btn is None:
                 continue
+            # A limb with only one kind of controls has nothing to switch to
+            btn.setVisible(not page.auto_filled or len(page.modes_of_limb(lg_id)) > 1)
             mode = page.limb_modes.get(lg_id, "ik").lower()
             btn.setText(f"{t(lg_label)}: {mode.upper()}")
             if mode == "fk":
@@ -559,7 +683,12 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
     def toggle_limb_mode(self, limb_group: str) -> None:
         page = self.document.get_active_page()
         current = page.limb_modes.get(limb_group, "ik").lower()
-        self.set_limb_mode(limb_group, "fk" if current == "ik" else "ik")
+        wanted = "fk" if current == "ik" else "ik"
+        if page.auto_filled and wanted not in page.modes_of_limb(limb_group):
+            self.show_status(t("{label} has no {mode} controllers on this picker.",
+                               label=t(dict(LIMB_GROUPS).get(limb_group, limb_group)), mode=wanted.upper()))
+            return
+        self.set_limb_mode(limb_group, wanted)
 
     def _on_opacity_changed(self, percent: int) -> None:
         self.opacity_label.setText(f"{percent}%")
@@ -584,7 +713,11 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
         last_file = self.session_store.get_last_saved_file(scene_path=scene_path)
         if last_file and last_file.is_file():
             try:
-                self.document = load_argus_file(last_file)
+                document = load_argus_file(last_file)
+                used = {c for p in document.pages.values() for b in p.buttons for c in b.controls}
+                if used and len(self.backend.missing_controls(used, document.namespace)) > 0.5 * len(used):
+                    return  # the picker of another character
+                self.document = document
                 self.current_file = last_file
                 self.is_dirty = False
                 self.show_status(t("Auto-restored last session picker: {name}", name=last_file.name))
@@ -598,6 +731,7 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
         self.is_dirty = False
         self._refresh_all_views()
         self._new_undo_base()
+        self._keep_soon()
         self.show_status(t("Created new picker."))
 
     def open_file_dialog(self) -> None:
@@ -628,6 +762,7 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
         self._rebuild_recent_menu()
         self._refresh_all_views()
         self._new_undo_base()
+        self._keep_soon()
         self.show_status(t("Loaded picker: {name}", name=self.current_file.name))
         return True
 
@@ -728,6 +863,8 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
 
     def _on_namespace_changed(self, text: str) -> None:
         self.document.namespace = text.strip()
+        self._keep_soon()
+        self._sync_scene()
 
     def _on_canvas_select(self, controls: List[str], mode: str) -> None:
         resolved = self.backend.select_controls(
@@ -770,8 +907,11 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
         if btn is None:
             return
         dlg = ButtonEditorDialog(btn, self.backend, self)
+        before = list(btn.controls)
         if exec_qt(dlg) == qt_enum(QtWidgets.QDialog, "DialogCode", "Accepted"):
             dlg.apply_to_button()
+            if btn.controls != before:
+                self._remember(btn.slot_id, btn.controls)
             self._mark_dirty()
             self.canvas.update()
             self.show_status(t("Updated button '{label}'.", label=btn.label))
@@ -793,6 +933,7 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
             return
         btn.controls = sel
         btn.tooltip = ", ".join(sel)
+        self._remember(btn.slot_id, sel)
         self._mark_dirty()
         self.canvas.update()
         self.show_status(t("Assigned {names} to '{label}'.", names=", ".join(sel), label=btn.label))
@@ -814,9 +955,23 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
             existing.controls = sel
         else:
             page.buttons.append(PickerButtonData.from_slot(slot, controls=sel))
+        self._remember(slot_id, sel)
         self._mark_dirty()
         self.canvas.update()
         self.show_status(t("Assigned {names} to slot '{label}'.", names=", ".join(sel), label=slot.label))
+
+    def _remember(self, slot_id: Optional[str], controls: List[str]) -> None:
+        """The built-in AI learns from a button that was assigned by hand."""
+        if not slot_id or slot_id.startswith(extras.SLOT_PREFIX):
+            return
+        try:
+            names = [s for s in self.backend.get_selection()] + list(controls)
+            marks = next((m for m in map(self.backend.rig_marks, names[:4]) if m), [])
+            self._memory.learn(marks, slot_id, list(controls))
+        except Exception:
+            return  # learning is a bonus: the button itself is already assigned
+        if self._ai_dialog is not None:
+            self._ai_dialog.refresh_memory_label()
 
     def _delete_selected_buttons(self) -> None:
         removed = self.canvas.delete_selected_buttons()
@@ -834,6 +989,7 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
         )
         if reply == qt_enum(QtWidgets.QMessageBox, "StandardButton", "Yes"):
             page.buttons.clear()
+            page.auto_filled = False
             self._mark_dirty()
             self.canvas.update()
             self.show_status(t("Cleared all buttons on '{name}'.", name=page.name))
@@ -841,6 +997,14 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
     def _toggle_guides(self, checked: bool) -> None:
         self.canvas.set_show_template_guides(checked)
         self.session_store.save_settings({"show_template_guides": checked})
+
+    def _ask_for_guides(self, checked: bool) -> None:
+        """Asked for by hand: also on a page the AI has filled, to add a control it did not find."""
+        page = self.document.get_active_page()
+        if checked and page.auto_filled:
+            page.auto_filled = False
+            self._refresh_limb_toggle_buttons()
+            self.canvas.update()
 
     def _on_zoom_changed(self, zoom: float) -> None:
         self.zoom_reset_btn.setText(f"{int(round(zoom * 100))}%")
@@ -867,7 +1031,95 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
 
     # ---- AI Workflow ----
 
-    def open_ai_dialog(self, initial_tab: int = 0) -> None:
+    def auto_assign(self, roots: Optional[List[str]] = None, quiet: bool = False,
+                    keep_other: bool = False) -> Dict[str, Any]:
+        """The built-in AI fills the picker at once, one undo step. Returns {"buttons", "more", "doubtful", "message"}.
+
+        The character is the one of the selection, else the one of this picker, else the main one of the scene.
+        keep_other: an unsaved picker of another character is first written to a file, {"kept": its path}."""
+        active = self.registry.get(self.document.active_preset)
+        names = [self.document.active_preset] if active is not None and active.slots else ["ik_biped"]
+        if names[0] in ("ik_biped", "fk_biped"):
+            names += [p for p in ("ik_biped", "fk_biped") if p not in names]
+        presets = [p for p in map(self.registry.get, names) if p is not None]
+        if roots is None:
+            old, space = self.document.root_controller, self.document.namespace
+            roots = self.backend.get_selection() + ([f"{space}:{old}" if space else old] if old else [])
+        start = time.time()
+        QtWidgets.QApplication.setOverrideCursor(qt_enum(QtCore.Qt, "CursorShape", "WaitCursor"))
+        try:
+            hidden = bool(self.session_store.load_settings().get("fill_hidden", True))
+            fill = autofill.run(self.backend, presets, roots, hidden, self._memory)
+            if roots and fill.best < 20:
+                # A control of the face or a prop is selected: it is not part of the body, take the whole character
+                whole = autofill.run(self.backend, presets, [], hidden, self._memory)
+                if whole.best > fill.best and (not fill.usable or
+                                               whole.extraction.namespace == fill.extraction.namespace):
+                    fill = whole
+        except Exception as exc:
+            return self._auto_result(0, 0, 0, t("Error: {error}", error=exc), quiet, failed=True)
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        if fill.nothing:
+            return self._auto_result(0, 0, 0, t("No visible controllers (curves) were found in the scene."), quiet, True)
+        if not fill.usable:
+            return self._auto_result(0, 0, 0, t(
+                "Only {count} controller(s) fit this preset. This does not look like a two-legged character, or "
+                "its controllers are hidden.", count=fill.best), quiet, True)
+        kept = ""
+        if self._is_other_character(fill):
+            if keep_other:
+                try:
+                    kept = self._keep_document()
+                except Exception as exc:
+                    return self._auto_result(0, 0, 0, t("Failed to save .argus file:\n{error}", error=exc), quiet, True)
+                self.new_document()
+            # Its file must not be overwritten with this character by a quick Ctrl+S
+            self.current_file, self.document.name = None, "character"
+        if active is None or not active.slots:
+            self.document.active_preset = names[0]
+        more = self._apply_builtin(fill.answers, fill.extraction)
+        count, doubtful = len(fill.first.slots), len(fill.first.uncertain)
+        text = t("{count} buttons filled, {percent}% sure on average ({seconds} s).", count=count,
+                 percent=int(round(fill.first.confidence * 100)), seconds="%.1f" % (time.time() - start))
+        if more:
+            text += " " + t("{count} more buttons on the 'More' tab.", count=more)
+        if doubtful:
+            text += " " + t("{count} doubtful: see AI > AI Assign.", count=doubtful)
+        return dict(self._auto_result(count, more, doubtful, text, quiet), kept=kept)
+
+    def _is_other_character(self, fill: Any) -> bool:
+        """The open picker has buttons, and they belong to another character than the one that was just read."""
+        there = {c for page in self.document.pages.values() for b in page.buttons for c in b.controls}
+        if len(there) < 6:
+            return False
+        if not there & {c for a in fill.answers.values() for rows in a.slots.values() for c in rows}:
+            return True
+        # The same rig twice in the scene: it is another one while the old name space still has its controllers
+        space = self.document.namespace
+        return space != fill.extraction.namespace and \
+            len(self.backend.missing_controls(there, space)) < 0.5 * len(there)
+
+    def _keep_document(self) -> str:
+        """Write unsaved buttons to the backup folder. Returns the path, or "" when there was nothing to keep."""
+        if not self.is_dirty:
+            return ""
+        folder = Path(self.session_store.config_dir) / "backup"
+        folder.mkdir(parents=True, exist_ok=True)
+        name = time.strftime("picker_%Y%m%d_%H%M%S")
+        path, k = folder / (name + ".argus"), 2
+        while path.exists():
+            path, k = folder / ("%s_%d.argus" % (name, k)), k + 1
+        return str(save_argus_file(copy.deepcopy(self.document), path))
+
+    def _auto_result(self, count: int, more: int, doubtful: int, text: str, quiet: bool,
+                     failed: bool = False) -> Dict[str, Any]:
+        self.show_status(text)
+        if failed and not quiet:
+            QtWidgets.QMessageBox.information(self, __title__, t("The picker was not changed.") + "\n\n" + text)
+        return {"buttons": count, "more": more, "doubtful": doubtful, "message": text}
+
+    def open_ai_dialog(self, initial_tab: str = "builtin") -> None:
         """Open the AI window next to Maya (not modal), so controllers can be picked in the viewport."""
         if self._ai_dialog is not None:
             self._ai_dialog.show_tab(initial_tab)
@@ -883,6 +1135,8 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
             initial_root=self.document.root_controller,
             initial_tab=initial_tab,
             parent=self,
+            apply_builtin=self._apply_builtin,
+            memory=self._memory,
         )
         self._ai_dialog = dlg
         dlg.setModal(False)
@@ -900,23 +1154,29 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
             return
         dlg.deleteLater()
         if result == enum_int(qt_enum(QtWidgets.QDialog, "DialogCode", "Accepted")):
-            self._apply_ai_result(dlg)
+            if dlg.parsed_assignments and dlg.extraction_result:
+                self._apply_ai_result(dlg.parsed_assignments, dlg.extraction_result)
 
-    def _apply_ai_result(self, dlg: AIAssignDialog) -> None:
-        if not dlg.parsed_assignments or not dlg.extraction_result:
-            return
+    def _apply_builtin(self, answers: Dict[str, Any], extraction: ExtractionResult) -> int:
+        """Result of the built-in AI, one undo step. Returns the number of extra buttons."""
+        more = {pid: a.extras for pid, a in answers.items()} if self.session_store.load_settings().get(
+            "builtin_extras", True) else {}
+        views = {pid: _views_of(a) for pid, a in answers.items()}
+        return self._apply_ai_result({pid: a.slots for pid, a in answers.items()}, extraction, more, views)
 
-        extraction = dlg.extraction_result
+    def _apply_ai_result(self, assignments: Dict[str, Dict[str, List[str]]], extraction: ExtractionResult,
+                         more: Optional[Dict[str, List[Dict[str, str]]]] = None,
+                         views: Optional[Dict[str, Dict[str, str]]] = None) -> int:
         visible_set = extraction.visible_name_set
         self.document.root_controller = extraction.root_controller
-        if extraction.namespace:
-            self.document.namespace = extraction.namespace
+        self.document.namespace = extraction.namespace
 
         summary_parts: List[str] = []
         total_skipped_hidden = 0
         first_applied_preset: Optional[str] = None
+        extra_count = 0
 
-        for pid, slot_map in dlg.parsed_assignments.items():
+        for pid, slot_map in assignments.items():
             preset_def = self.registry.get(pid)
             if preset_def is None:
                 continue
@@ -928,6 +1188,8 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
                 visible_controls=visible_set,
                 preserve_custom_buttons=True,
             )
+            page.limb_modes.update((views or {}).get(pid, {}))
+            extra_count = max(extra_count, extras.attach(page, (more or {}).get(pid, [])))
             total_skipped_hidden += len(res["skipped_hidden"])
             summary_parts.append(t("{name}: {count} assigned", name=t(preset_def.name), count=res["assigned_count"]))
             if first_applied_preset is None and res["assigned_count"] > 0:
@@ -935,7 +1197,7 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
 
         if first_applied_preset and first_applied_preset != self.document.active_preset:
             # Keep user's current preset if it was also updated; otherwise switch to updated preset
-            if self.document.active_preset not in dlg.parsed_assignments:
+            if self.document.active_preset not in assignments:
                 self.document.active_preset = first_applied_preset
 
         self._mark_dirty()
@@ -945,6 +1207,7 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
         if total_skipped_hidden:
             summary_msg += t(" ({count} hidden/invalid controls blocked)", count=total_skipped_hidden)
         self.show_status(summary_msg)
+        return extra_count
 
     # ---- Settings & About ----
 
@@ -955,6 +1218,7 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
             guides = bool(self._settings.get("show_template_guides", True))
             self.act_toggle_guides.setChecked(guides)
             self.canvas.set_show_template_guides(guides)
+            self._viewport_focus.set_enabled(bool(self._settings.get("viewport_to_front", True)))
             self.show_status(t("Settings saved."))
 
     def open_about_dialog(self) -> None:
@@ -965,11 +1229,10 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:
         self._close_ai_dialog()
-        # Remember the last saved .argus file for automatic reopen on next launch
-        if self.current_file and self.current_file.is_file():
-            self.session_store.set_last_saved_file(
-                self.current_file, scene_path=self.backend.get_current_scene_path()
-            )
+        self._viewport_focus.stop()
+        self._store_now()
+        self.backend.unwatch_scene(self._scene_watch)
+        self._scene_watch = []
         self.backend.remove_selection_callback(self._selection_job_id)
         self._selection_job_id = None
         super().closeEvent(event)
