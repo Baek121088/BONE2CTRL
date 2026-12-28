@@ -12,7 +12,7 @@ import time
 from maya import cmds
 
 from ..qt_compat import QtCore, QtWidgets, qt_enum
-from . import link, programs, services, tools
+from . import link, programs, services, tools, local
 
 STAGES = ("import", "textures", "names", "rig", "face", "organize", "check")
 CONTINUE = 2  # how often an AI that stops halfway is sent back to work
@@ -73,17 +73,30 @@ class Job(QtCore.QObject):
         self.stopped, self.running, self.result = False, False, None
         self.said, self._count, self._runner, self._server, self._folder = "", 0, None, None, ""
         self._worked = set()  # stages in which something was really done
-        self.box = tools.Toolbox(options, self._progress, self._set_plan, self._finish)
+        self.local = backend is local.LOCAL
+        if self.local:
+            from .local_tools import LocalBox
+            self.box = LocalBox(options, self._progress, self._set_plan, self._finish)
+            self._spec = self.box.spec
+        else:
+            self.box = tools.Toolbox(options, self._progress, self._set_plan, self._finish)
+            self._spec = tools.find_spec
         self.main = link.MainThread(self)
         self.steps = [{"title": (titles or {}).get(s, s), "status": "pending", "stage": s}
                       for s in (("textures", "check") if options.get("only_check") else STAGES)
                       if s != "import" or not options.get("character")] if not earlier else []
+        if self.local:
+            self.steps = []
         self.plan.connect(self._remember)
 
     # -- main thread --------------------------------------------------------------------------------
     def start(self):
         self.running = True
         self.plan.emit(self.steps)
+        if self.local:
+            self._runner = local.Assistant(self)
+            threading.Thread(target=self._local_work, name="BONE2CTRL Local", daemon=True).start()
+            return
         state = self.box.run("scene_status", {})[0]
         threading.Thread(target=self._work, args=(self._task(state),), name="BONE2CTRL AI", daemon=True).start()
 
@@ -121,7 +134,7 @@ class Job(QtCore.QObject):
         try:
             return self.box.run(name, args)
         finally:
-            spec = tools.find_spec(name)
+            spec = self._spec(name)
             if spec and spec["changes"] and not cmds.about(batch=True):
                 cmds.refresh()
 
@@ -162,7 +175,7 @@ class Job(QtCore.QObject):
         """(text, failed) for the AI. Called on a worker thread, once per tool call."""
         if self.stopped:
             raise link.Closed()
-        spec = tools.find_spec(name)
+        spec = self._spec(name)
         self._count += 1
         number, began = self._count, time.time()
         if spec is None:
@@ -173,7 +186,7 @@ class Job(QtCore.QObject):
         if spec["stage"]:
             self.main.call(lambda: self._advance(spec["stage"]))
         text, failed = self.main.call(lambda: self._run_here(name, args))
-        if spec["changes"] and not failed:
+        if (spec["changes"] or self.local) and not failed:
             self._worked.add(spec["stage"])
         if shown or failed:
             self.event.emit({"kind": "tool", "id": number, "name": name, "args": args, "text": text,
@@ -186,6 +199,20 @@ class Job(QtCore.QObject):
         if kind in ("text", "more"):
             self.said = (self.said + text)[-4000:]
         self.event.emit({"kind": kind, "text": text})
+
+    def _local_work(self):
+        error = ""
+        try:
+            self._runner.run()
+        except link.Closed:
+            return
+        except Exception as exc:
+            error = str(exc) or type(exc).__name__
+        if not self.stopped:
+            try:
+                self.main.call(lambda: self._close(error))
+            except link.Closed:
+                pass
 
     def _work(self, task):
         error, first = "", task.rsplit("\n", 1)[0]  # without the state at the start

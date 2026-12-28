@@ -1,0 +1,21 @@
+BONE2CTRL Local AI | Third-party notices
+
+The BONE2CTRL planner, preview, Maya tools and language integration are separate from the optional third-party model and CPU runtime.
+
+Qwen3-4B-Instruct-2507
+https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507
+Pre-quantized GGUF from Unsloth, used unchanged
+https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF
+Qwen3-4B-Instruct-2507-Q4_K_M.gguf, distributed separately as BONE2CTRL_Local.gguf, installed as LocalAI/qwen.gguf
+SHA-256 3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597
+Apache License 2.0, see Qwen-LICENSE.txt
+
+llama.cpp b13733 | CPU | Windows x64
+https://github.com/ggml-org/llama.cpp/releases/tag/b13733
+Unmodified subset of llama-b13733-bin-win-cpu-x64.zip
+Archive SHA-256 0fe30e1333eaf1ffa085372efd5b1830edf431259450a5ce5db07f465c0b0c68
+MIT license, see llama-LICENSE.txt
+LLVM OpenMP, see LICENSE-LLVM-OpenMP
+
+This integration does not distill, fine-tune or train on user data.
+

@@ -83,8 +83,8 @@ from .ui_style import (
 
 WIN_NAME = "kallosWindow"
 PRODUCT = "BONE2CTRL"
-VERSION = "0.0.4"
-VERSION_LABEL = "Release v0.0.4"
+VERSION = "0.0.5"
+VERSION_LABEL = "Release v0.0.5"
 _WINDOW = {"ref": None}
 
 
@@ -113,7 +113,7 @@ NAV = (
     )),
     ("4  Animate", (
         ("picker", "Picker", "Animation picker: click buttons to select controls. AI can lay the buttons out for you."),
-        ("overlap", "Apex Overlap", "Overlap, spring physics and surface jiggle for tails, hair, cloth and more."),
+        ("overlap", "overlap", "Select a chain, preview secondary motion, then bake to a layer or keys."),
         ("mocap", "Motion Capture", "Send the character to a motion capture tool and bring the motion back onto the controls."),
     )),
 )
@@ -393,6 +393,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName(WIN_NAME)
+        self.setWindowIcon(QtGui.QIcon(os.path.join(os.path.dirname(__file__), "resources", "bone2ctrl_shelf.png")))
         ver = maya_version_str()
         self.setWindowTitle("{} {} · Maya{}".format(PRODUCT, VERSION_LABEL, (" " + ver) if ver else ""))
         self.setWindowFlags(
@@ -576,6 +577,42 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         return f
 
     @staticmethod
+    def _heading(text):
+        """A small title inside a group, with a line after it."""
+        lbl = QtWidgets.QLabel(text)
+        lbl.setObjectName("SubHead")
+        line = QtWidgets.QFrame()
+        line.setObjectName("SubLine")
+        line.setFixedHeight(1)
+        lay = QtWidgets.QHBoxLayout()
+        lay.setContentsMargins(0, 6, 0, 0)
+        lay.setSpacing(8)
+        lay.addWidget(lbl)
+        lay.addWidget(line, 1)
+        return lay
+
+    @staticmethod
+    def _fields(*fields, stretches=None):
+        """Fields next to each other, each with its name above it: (name, widget or layout, tooltip)."""
+        g = QtWidgets.QGridLayout()
+        g.setHorizontalSpacing(12)
+        g.setVerticalSpacing(3)
+        for c, (name, item, tip) in enumerate(fields):
+            lbl = QtWidgets.QLabel(name)
+            g.addWidget(lbl, 0, c)
+            if isinstance(item, QtWidgets.QLayout):
+                g.addLayout(item, 1, c)
+                inside = [item.itemAt(i).widget() for i in range(item.count())]
+            else:
+                g.addWidget(item, 1, c)
+                inside = [item]
+            for w in [lbl] + inside:
+                if tip and w is not None:
+                    w.setToolTip(tip)
+            g.setColumnStretch(c, stretches[c] if stretches else 1)
+        return g
+
+    @staticmethod
     def _note(text):
         lbl = QtWidgets.QLabel(text)
         lbl.setObjectName("Subtle")
@@ -667,8 +704,6 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             else:
                 tip = T("Puts the options on this page back to their defaults. The scene and the rig are not changed. "
                         "Ctrl+Z brings your values back.")
-            if key == "overlap":
-                tip += "\n" + T("The captured chain, colliders and wind arrow stay. A running preview follows.")
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False: self._run(lambda: self._reset_page(key)))
             th.addWidget(b)
@@ -1242,7 +1277,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
     def _build_ai_page(self):
         self.ai = AiPanel(self)
         self.ai.busy.connect(self._ai_busy)
-        return self._page("ai", self.ai)
+        return self.ai
 
     def _build_home_page(self):
         intro = self._note(T("BONE2CTRL turns an MMD / VRM model into an animation-ready Maya rig. "
@@ -1287,7 +1322,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         for tip in (
             T("Ctrl+Z undoes any build step, and one slider drag is a single undo."),
             T("Ctrl+Z / Ctrl+Y also move the sliders back and forth with the scene."),
-            T("Picker and Apex Overlap are in the 4 Animate section of the menu."),
+            T("Picker and overlap are in the 4 Animate section of the menu."),
             T("Settings: change the language, hide help text, or turn safety options on and off."),
             T("Options you rarely need are inside the Advanced boxes. Click a box title to open it."),
             T("Errors are shown in the status line at the bottom of the window."),
@@ -1316,7 +1351,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             return self._page("import", box)
 
     # =========================================================================
-    # Pages: Picker (Arugs) and Apex Overlap, embedded with the toolbox theme
+    # Pages: Picker (Arugs) and overlap, embedded with the toolbox theme
     # =========================================================================
     def _embed_host(self, key):
         host = QtWidgets.QWidget()
@@ -1384,15 +1419,8 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
 
     def _open_overlap(self):
         def factory(host):
-            from .overlap.ui.main_window import ApexOverlapWindow
-
-            win = ApexOverlapWindow(parent=host, lang=language(), embedded=True)
-            # Language follows the BONE2CTRL setting, so the tool's own toggle is hidden.
-            for w in (getattr(win, "lbl_title", None), getattr(win, "lbl_badge", None),
-                      getattr(win, "btn_lang", None)):
-                if w is not None:
-                    w.hide()
-            return win
+            from .motion_ot.embedded import MotionPage
+            return MotionPage(host)
 
         self._mount("overlap", factory)
 
@@ -1578,35 +1606,26 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
     # =========================================================================
     def _build_joint_page(self):
         g1, v1 = self._group(T("1. Joint orient"),
-                             T("Fix joint axes before making controls. Skin-safe mode keeps the bound mesh intact."))
+                             T("Skip this step if the joint axes are already right. Skin-safe mode keeps the bound mesh intact."))
         self.chk_hier = self._check(T("Include child joints"), True)
         self.chk_skin_safe = self._check(T("Skin-safe mode"), True,
                                          T("Updates bindPreMatrix so a skinned mesh does not deform."))
         v1.addLayout(self._row(self.chk_hier, self.chk_skin_safe))
-        axes = QtWidgets.QGridLayout()
-        axes.setHorizontalSpacing(6)
+        v1.addLayout(self._heading(T("Axes")))
         self.prim = self._axis_pair("X", "+")
         self.sec = self._axis_pair("Y", "+")
         self.up = self._axis_pair("Y", "+")
-        for r, (label, pair) in enumerate(((T("Aim axis"), self.prim), (T("Up axis"), self.sec),
-                                           (T("World up"), self.up))):
-            lbl = QtWidgets.QLabel(label)
-            lbl.setAlignment(
-                qt_enum(QtCore.Qt, "AlignmentFlag", "AlignRight")
-                | qt_enum(QtCore.Qt, "AlignmentFlag", "AlignVCenter")
-            )
-            axes.addWidget(lbl, r, 0)
-            axes.addWidget(pair[0], r, 1)
-            axes.addWidget(pair[1], r, 2)
-        axes.setColumnStretch(1, 1)
-        axes.setColumnStretch(2, 1)
-        v1.addLayout(axes)
+        v1.addLayout(self._fields(
+            (T("Aim axis"), self._row(*self.prim, stretches=(3, 2)), T("Points along the bone, to the next joint.")),
+            (T("Up axis"), self._row(*self.sec, stretches=(3, 2)), T("Points to the side given by World up.")),
+            (T("World up"), self._row(*self.up, stretches=(3, 2)), T("The direction in the scene the up axis turns to."))))
+        v1.addSpacing(4)
+        v1.addWidget(self._btn(T("Orient joints"), self._orient, primary=True))
         v1.addLayout(self._grid([
             self._btn(T("Show axes"), lambda: self._axis(True)),
             self._btn(T("Hide axes"), lambda: self._axis(False)),
             self._btn(T("Orient to world"), self._orient_world),
         ], 3))
-        v1.addWidget(self._btn(T("Orient joints"), self._orient, primary=True))
         tw_g, twl = self._adv(T("Advanced: fine-tune rotation"))
         self.tw = [self._dspin(-360.0, 360.0, 0.0, 5.0, 1) for _ in range(3)]
         for sp, ax in zip(self.tw, "XYZ"):
@@ -1619,23 +1638,23 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         g2, v2 = self._group(T("2. Create FK controls"),
                              T("Select the top joint (for example the root) and press Create. "
                                "Controls are colored by side."))
-        form = self._form()
+        v2.addLayout(self._heading(T("Look")))
         self.cb_shape = self._combo([(s, T(s)) for s in SHAPES])
         self.cb_normal = self._combo(["X", "Y", "Z"])
+        self.cb_normal.setMinimumContentsLength(1)
         self.sp_size = self._dspin(0.01, 100.0, 1.0, 0.1)
         self.sp_fk_width = FloatSliderRow(0.5, 10.0, 2.0, step=0.5, decimals=1, scale_factor=10)
-        form.addRow(T("Shape"), self._row(self.cb_shape, T("Facing"), self.cb_normal, stretches=(2, 0, 1)))
-        form.addRow(T("Size"), self.sp_size)
-        form.addRow(T("Line width"), self.sp_fk_width)
-        colors = QtWidgets.QHBoxLayout()
-        for label, key in ((T("Left"), "left"), (T("Center"), "mid"), (T("Right"), "right")):
-            colors.addWidget(QtWidgets.QLabel(label))
-            colors.addWidget(self._color_button(key), 1)
-        form.addRow(T("Colors"), colors)
-        v2.addLayout(form)
+        v2.addLayout(self._fields((T("Shape"), self.cb_shape, ""), (T("Facing"), self.cb_normal, ""),
+                                  (T("Size"), self.sp_size, ""), stretches=(2, 1, 1)))
+        v2.addLayout(self._fields((T("Line width"), self.sp_fk_width, "")))
+        v2.addLayout(self._heading(T("Colors")))
+        v2.addLayout(self._fields(*[(label, self._color_button(key), "") for label, key in (
+            (T("Left"), "left"), (T("Center"), "mid"), (T("Right"), "right"))]))
+        v2.addLayout(self._heading(T("Connection")))
         self.chk_follow = self._check(T("Follow parent joint"), True)
         self.chk_scale = self._check(T("Scale constraint"))
         v2.addLayout(self._row(self.chk_follow, self.chk_scale))
+        v2.addSpacing(4)
         v2.addWidget(self._btn(T("Create FK controls"), self._create, primary=True))
         fadv_g, fal = self._adv(T("Advanced: skip rules"))
         self.chk_skip_fkik = self._check(T("Skip joints that belong to an IK/FK rig"), True)
@@ -2799,6 +2818,8 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         a.setCurrentText(axis)
         s = self._combo(["+", "-"])
         s.setCurrentText(sign)
+        for box in (a, s):
+            box.setMinimumContentsLength(1)
         return a, s
 
     @staticmethod

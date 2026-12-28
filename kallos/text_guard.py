@@ -19,7 +19,7 @@ from .math_utils import nodes_with_attr
 _COPY = "_ascii"
 # every text attribute of the tool that can hold a name in its own language
 _ATTRS = ("namae", "namae_en", "mmdOrigName", "mmdOrigNamespace", "mmdMorphInfo", "rtFacialAIPlan",
-          "rtJointBrowAttrs", "rtJointBrowMap", "apexChainLibraryJson")
+          "rtJointBrowAttrs", "rtJointBrowMap")
 _PLAIN = "".join(chr(i) for i in range(32, 127) if chr(i) not in '%"\\')
 _watching = []
 _waiting = []

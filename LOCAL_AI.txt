@@ -1,0 +1,112 @@
+BONE2CTRL   /   LOCAL AI                                      한국어 · EN
+
+설치
+  1   BONE2CTRL_v0.0.5.zip 전체를 로컬 폴더에 풉니다.
+  2   Maya 뷰포트에 BONE2CTRL_Install.py를 드래그합니다.
+  3   AI 어시스턴트에서 BONE2CTRL Local AI를 선택합니다. 경량 모드는 바로 작동합니다.
+      기존 CLI 4종과 API 3종은 그대로 사용할 수 있습니다.
+
+대화창
+  아래 ＋ 버튼으로 캐릭터 파일을 첨부하거나 현재 씬에서 선택하세요. Enter로 보내고 Shift+Enter로 줄을 바꿉니다.
+  실행 전에 작업 계획을 확인하세요. 보내기 버튼은 진행 중에 중지 버튼으로 바뀝니다.
+  작업 단계 표시를 누르면 체크리스트가 열립니다. 같은 대화에서 기존 캐릭터에 이어서 요청할 수 있습니다.
+  새 대화는 대화 기록과 첨부를 비우며 Maya 작업은 남습니다. 로컬 대화 기록은 파일에 저장하지 않습니다.
+  AI 제공자를 바꾸면 대화 문맥이 초기화됩니다. 외부 서비스의 기록 정책은 해당 서비스에 따릅니다.
+
+선택 설치 · Qwen3 4B 모델 · Windows x64
+  입력창 아래 모델 설치 또는 모델 설정을 누르세요.
+  1   별도로 받은 BONE2CTRL_Local.gguf가 있으면 2번으로 바로 이동하세요.
+      파일이 없으면 모델 다운로드를 눌러 브라우저에서 받으세요. Hugging Face에 연결됩니다.
+      파일 이름은 Qwen3-4B-Instruct-2507-Q4_K_M.gguf입니다. 두 파일의 내용은 같습니다.
+  2   모델 불러오기를 눌러 GGUF 파일을 선택하세요. 파일 크기와 SHA-256을 검사한 후
+      설치 폴더의 LocalAI/qwen.gguf에 복사합니다. 원본 다운로드 경로는 저장하지 않습니다.
+  3   “사용 가능”이 표시되면 자동 또는 Qwen3 4B를 선택하세요. 다시 시작할 필요가 없습니다.
+      모델을 제거하려면 Maya를 종료하고 설치 폴더의 LocalAI/qwen.gguf만 지우세요.
+      다운로드와 설치 복사본을 합쳐 약 5 GB의 공간이 필요합니다. 설치 후 다운로드 파일은 지워도 됩니다.
+      지원 모델 SHA-256
+      3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597
+
+로컬 모드
+  자동       사용 가능한 물리 메모리가 4 GiB 이상이고 Windows x64용 모델이 있으면
+             Qwen을 사용할 수 있습니다. 명확한 명령은 즉시 처리합니다. 그 외에는 경량 엔진을 사용합니다.
+  경량       모델을 불러오지 않습니다. 작업 목록과 명확한 지시, 골격과 스킨 분석,
+             이름 사전, 리깅, 검사 기능을 사용합니다. 메모리가 부족하면 먼저 선택하세요.
+  Qwen3 4B   이 PC의 CPU에서 자연어 해석과 사전 밖의 짧은 본 이름 번역, 리깅 조언을
+             지원합니다. CPU 사용량은 추론 스레드 상한입니다. Maya 자체의 사용량과 다릅니다.
+
+자주 쓰는 작업
+  캐릭터 파일을 고르거나 현재 씬에서 캐릭터를 선택합니다. UEModel 부품은 한꺼번에
+  고릅니다. 로컬 작업을 지정하면 해당 작업이 우선입니다. 자동에서 입력을 비워 두면
+  전체 세팅을 진행하며 이미 리그가 있는 캐릭터는 검사와 제한된 수리만 진행합니다.
+  변경하기 전에 계획과 옵션을 확인하세요. 실행을 누르기 전에 취소할 수 있습니다.
+
+  본 이름만 번역해 줘
+      원본 이름, 스킨, 골격과 사전으로 영어 표준 이름을 적용합니다. 리그 생성 전에 사용합니다.
+  기존 본 이름 유지하고 전체 세팅
+      이름 변경과 그에 따른 MMD 보조 본 정리를 생략합니다. 골격 감지가 불확실하면 중단합니다.
+  선택한 본 이름만 영어로 번역
+      씬에서 본을 직접 선택하세요. 이름이 겹치거나 확실하지 않은 본은 그대로 남을 수 있습니다.
+  팔은 IK, 다리는 FK로 전체 세팅. 손가락은 빼고 치마는 다리를 따라가게
+      퀵 메뉴 설정에서 요청한 항목만 바꿉니다. 필요한 경우 MMD 보조 본과 수식을
+      정리하고 스킨 가중치를 옮깁니다. 표정 보드가 있으면 재생성할 수 있습니다.
+  선택한 본에만 FK 컨트롤러 추가
+      파일 칸을 비우고 씬에서 본을 직접 선택합니다. 하위 본까지 확장하지 않습니다.
+  리그 검사만 해 줘  /  컨트롤러 크기 1.2배  /  팔 FK 다리 IK
+      기존 바디 리그를 유지합니다. 배율은 현재 커브 기준이며 연결된 커브는 제외됩니다.
+      IK/FK 전환은 양쪽 기준입니다. 키가 있거나 자동 키가 켜져 있으면 전환을 중단합니다.
+  머리카락 오버랩 강도 40 루프
+      파일을 비우고 애니메이션된 체인의 맨 위 컨트롤러를 선택하세요. 선택한 시간 범위
+      또는 재생 범위에 새 레이어를 만듭니다. 기존 결과가 있는 체인은 보호합니다.
+      골반이나 머리처럼 신체 본을 선택해도 부위를 감지하면 요청한 종류만 적용합니다.
+      치마와 리본은 같은 옷 종류입니다. 리본 하나만 바꾸려면 그 체인의 시작점을 직접 고르세요.
+  꼬리 오버랩 만화풍 강도 60 탄성 45 지연 30
+      사실적 또는 만화풍으로 요청하거나 스타일을 0부터 100까지 숫자로 지정합니다.
+  리깅 질문
+      Qwen 모드를 고르고 읽기 전용 질문을 선택하세요. 답변은 조언이며 검증이 필요합니다.
+
+주의
+  중요한 작업은 먼저 별도 저장하세요. 중지는 Maya가 실행 중인 단계가 끝날 때 적용됩니다.
+  완료한 단계는 남습니다. Ctrl+Z로 한 단계씩 취소할 수 있으나 UEModel 가져오기는 예외입니다.
+  본 이름은 영문 표준화를 지원합니다. 모호한 번역과 특수 리그는 직접 확인하세요.
+  텍스처 검사는 씬 전체를 확인합니다. 원본에 없는 이미지 파일은 복원하지 않습니다.
+  기존 리그 자동 삭제, 임의 스크립트 실행, 파일 저장과 외부 게시를 지원하지 않습니다.
+  신뢰하는 로컬 캐릭터 파일만 사용하세요. 로컬 모드는 모델 다운로드, 계정, 서버가 필요 없습니다.
+  네트워크 공유 주소는 로컬 AI에서 지원하지 않습니다. 캐릭터와 텍스처는 로컬 드라이브를 사용하세요.
+  선택 설치 언어 모델은 Qwen3-4B-Instruct-2507 Q4_K_M입니다. 사용자 파일로 모델을 훈련하지 않습니다.
+  사전에 없는 짧은 이름은 한 번에 최대 96개 단어를 모델로 번역합니다. 경량 모드에서는 사전만 사용합니다.
+  CLI 또는 API를 선택하면 해당 서비스의 전송 및 과금 정책이 적용됩니다.
+  Windows x64 이외 환경에서는 경량 모드를 사용하세요. 
+  모델과 실행 파일 검증에 실패하면 원본 ZIP을 다시 확인하세요.
+
+오버랩 / overlap
+  체인 시작점을 직접 선택하고 로컬 AI에 부위와 강도를 요청합니다. 루프는 명시할 때 켜집니다.
+  예시  머리카락 오버랩 물리 끄고 강도 40 루프
+  기존 애니메이션 레이어가 있는 대상은 보호합니다. 세부 설정은 4 애니메이트에서 조절하세요.
+  Select chain roots and request "hair overlap physics off strength 40 loop".
+  Local AI creates a new layer. Use the Animate page for manual control.
+
+
+
+
+
+
+
+
+
+ENGLISH
+  Extract the entire ZIP. Lite works immediately without a model file.
+  Drag BONE2CTRL_Install.py into the Maya viewport. Select BONE2CTRL Local AI in AI Assistance.
+  Attach a character with +. Enter sends the request. Shift+Enter inserts a line break. New chat clears the conversation.
+  Optional on Windows x64. Open Get model or Options below the input. Download opens Hugging Face in your browser.
+  Already have BONE2CTRL_Local.gguf? Skip Download. Choose Load model and select the GGUF.
+  The file is verified and copied into BONE2CTRL/LocalAI/qwen.gguf. No restart is required.
+  Auto uses the optional Windows x64 CPU model when at least 4 GiB of physical memory is available.
+  Lite uses native tasks and skeleton analysis without loading model weights. Existing CLI and API choices remain.
+  Choose a trusted character file or leave it blank for a scene character. Use an explicit task or a request such as
+  "Translate bone names only", "Full setup with IK arms and FK legs", "Add FK to selected joints only",
+  "Resize controls 1.2x" or "Check rig only". Blank Auto sets up a new character or tests an existing rig.
+  Check the plan before applying. Save a copy before editing. Previous steps remain after stopping.
+  UEModel import is not undoable. A full MMD setup may transfer skin weights, remove duplicate helpers
+  and rebuild a face board. Inspect results before animating. No external server is needed in local mode.
+  See THIRD_PARTY for model and runtime licenses. Local AI runs on this computer.
+

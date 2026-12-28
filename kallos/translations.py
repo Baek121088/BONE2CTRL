@@ -2833,18 +2833,18 @@ TR.update({
         '피커',
         'ピッカー',
         '拾取器'),
-    'Apex Overlap': (
-        'Apex 오버랩',
-        'Apex オーバーラップ',
-        'Apex 重叠'),
+    'overlap': (
+        '오버랩',
+        'オーバーラップ',
+        '重叠'),
     'Animation picker: click buttons to select controls. AI can lay the buttons out for you.': (
         '애니메이션 피커: 버튼을 클릭해 컨트롤러를 선택합니다. AI가 버튼 배치를 대신 해 줄 수 있습니다.',
         'アニメーションピッカー: ボタンをクリックしてコントローラーを選択します。AI がボタンを配置することもできます。',
         '动画拾取器：点击按钮选择控制器。也可以让 AI 自动排列按钮。'),
-    'Overlap, spring physics and surface jiggle for tails, hair, cloth and more.': (
-        '꼬리·머리카락·옷자락 등을 위한 오버랩, 스프링 물리, 표면 지글.',
-        '尻尾・髪・布などのためのオーバーラップ、スプリング物理、サーフェスジグル。',
-        '适用于尾巴、头发、布料等的重叠、弹簧物理和表面抖动。'),
+    'Select a chain, preview secondary motion, then bake to a layer or keys.': (
+        '체인을 선택하고 미리보기로 확인한 뒤 레이어 또는 원본 키에 베이크합니다.',
+        'チェーンを選び、プレビュー後にレイヤーまたはキーへベイクします。',
+        '选择链并预览，然后烘焙到图层或关键帧。'),
     'Animate with the picker': (
         '피커로 애니메이션',
         'ピッカーでアニメーション',
@@ -2905,10 +2905,10 @@ TR.update({
         'Ctrl+Z / Ctrl+Y를 누르면 씬과 함께 슬라이더도 이전 / 다음 값으로 움직입니다.',
         'Ctrl+Z / Ctrl+Y でシーンと一緒にスライダーも前後の値に戻ります。',
         'Ctrl+Z / Ctrl+Y 会让滑块随场景一起回到之前 / 之后的数值。'),
-    'Picker and Apex Overlap are in the 4 Animate section of the menu.': (
-        '피커와 Apex 오버랩은 메뉴의 4 애니메이트 항목에 있습니다.',
-        'ピッカーと Apex オーバーラップはメニューの 4 アニメートにあります。',
-        '拾取器和 Apex 重叠位于菜单的 4 动画 部分。'),
+    'Picker and overlap are in the 4 Animate section of the menu.': (
+        '피커와 오버랩은 메뉴의 4 애니메이트 항목에 있습니다.',
+        'ピッカーと オーバーラップはメニューの 4 アニメートにあります。',
+        '拾取器和 重叠位于菜单的 4 动画 部分。'),
     'Loading…': (
         '불러오는 중…',
         '読み込み中…',
@@ -3030,10 +3030,6 @@ TR.update({
         '이 페이지의 옵션을 기본값으로 되돌립니다. 씬과 리그는 바뀌지 않습니다. Ctrl+Z로 원래 값을 되살릴 수 있습니다.',
         'このページのオプションを初期値に戻します。シーンとリグは変わりません。Ctrl+Z で元の値に戻せます。',
         '将此页面的选项恢复为默认值。场景和绑定不会改变。按 Ctrl+Z 可找回原来的值。'),
-    'The captured chain, colliders and wind arrow stay. A running preview follows.': (
-        '지정한 체인, 충돌체, 바람 화살표는 그대로 둡니다. 켜져 있는 미리보기에는 바로 반영됩니다.',
-        '指定したチェーン、コライダー、風の矢印はそのまま残ります。実行中のプレビューにはすぐ反映されます。',
-        '已指定的链、碰撞体和风向箭头保持不变。正在运行的预览会立即更新。'),
     'Puts the button opacity, guides and zoom back to their defaults. Your picker buttons are not changed.': (
         '버튼 불투명도, 가이드 표시, 확대 비율을 기본값으로 되돌립니다. 만든 피커 버튼은 바뀌지 않습니다.',
         'ボタンの不透明度、ガイド表示、ズームを初期値に戻します。作成したピッカーボタンは変わりません。',
@@ -6408,4 +6404,32 @@ TR.update({  # bones read from the shape
         '빠진 부위가 있나요? 본 이름을 먼저 정리하세요. 본 이름 → 이름 자동 제안 또는 AI 프롬프트 복사(아무 챗봇). AI 어시스턴트에서 API 키나 CLI로 맡길 수도 있습니다.',
         '見つからない部位がありますか？先にボーン名を整えてください。ボーン名 → 名前を自動提案、または AI プロンプトをコピー（どのチャットボットでも可）。AI アシスタントに API キーや CLI で任せることもできます。',
         '有部位没找到？请先整理骨骼名称：骨骼名称 → 自动建议名称，或复制 AI 提示词（任意聊天机器人）。也可以用 API 密钥或 CLI 交给 AI 助手。'),
+    'Look': (
+        '모양과 크기',
+        '見た目',
+        '外观'),
+    'Axes': (
+        '축',
+        '軸',
+        '轴'),
+    'Connection': (
+        '연결',
+        '接続',
+        '连接'),
+    'Points along the bone, to the next joint.': (
+        '본을 따라 다음 조인트를 향하는 축입니다.',
+        'ボーンに沿って次のジョイントを向く軸です。',
+        '沿骨骼指向下一个关节的轴。'),
+    'Points to the side given by World up.': (
+        '월드 업이 정한 쪽을 향하는 축입니다.',
+        'ワールドアップで決めた側を向く軸です。',
+        '指向“世界向上”所定方向的轴。'),
+    'The direction in the scene the up axis turns to.': (
+        '업 축이 맞춰질 씬의 방향입니다.',
+        'アップ軸を合わせるシーンの方向です。',
+        '向上轴要对准的场景方向。'),
+    'Skip this step if the joint axes are already right. Skin-safe mode keeps the bound mesh intact.': (
+        '조인트 축이 이미 맞으면 건너뛰어도 됩니다. 스킨 안전 모드는 바인딩된 메시를 그대로 유지합니다.',
+        'ジョイントの軸がすでに正しければ、この手順は飛ばせます。スキンセーフモードはバインド済みメッシュをそのまま保ちます。',
+        '如果关节轴已经正确，可跳过此步。蒙皮安全模式会保持已绑定的网格不变。'),
 })

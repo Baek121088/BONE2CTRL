@@ -3201,6 +3201,28 @@ def link_knee_guard_pin(pv_ctrl):
                     cmds.connectAttr(pv_ctrl + ".Pin", n + ".inputX", force=True)
 
 
+def _link_guard_end(there, handle):
+    """Tell the knee guard where the IK handle is, without reading the handle. Returns the nodes it had to make.
+
+    The guard moves the pole vector of that same handle. Read from the handle itself, Maya's parallel and serial
+    evaluation see one ring of nodes (cycleCheck does not) and may solve the knee with the place the foot had in the
+    frame before. The group above the handle has the same place and is no part of the ring. Soft IK slides the handle
+    towards the hip; the guard only needs the direction from the hip, and that stays the same.
+    """
+    seat = parent_of(handle)
+    ends = [n for n in cmds.listRelatives(seat, children=True, type="transform", fullPath=True) or []
+            if "_ikStretch_end" in short_name(n)]  # with Soft IK the handle is not at its own place now
+    at = cmds.getAttr((ends[0] if ends else handle) + ".translate")[0]
+    made = []
+    if vlen(at) > 1e-4:
+        seat = cmds.group(empty=True, name=unique_name(short_name(there).replace("_there", "_at")), parent=seat)
+        seat = cmds.ls(seat, long=True)[0]
+        cmds.setAttr(seat + ".translate", *at, type="double3")
+        made.append(seat)
+    cmds.connectAttr(seat + ".worldMatrix[0]", there + ".matrixIn[0]", force=True)
+    return made
+
+
 def _guard_knee(limb_name, pv_ctrl, root, frame, space, p_end, created):
     """Keep the knee from turning over when the leg swings past a pole control that stays in place (Follow 0).
 
@@ -3244,7 +3266,7 @@ def _guard_knee(limb_name, pv_ctrl, root, frame, space, p_end, created):
     cmds.connectAttr(way + ".output3D", ahead + ".input1")
     # The front, square to the line the IK bends about: from the hip to the ankle, not to the foot control
     there, end = node("multMatrix", "there"), node("decomposeMatrix", "end")
-    cmds.connectAttr(handle[0] + ".worldMatrix[0]", there + ".matrixIn[0]")
+    created += _link_guard_end(there, handle[0])
     cmds.connectAttr(space + ".worldInverseMatrix[0]", there + ".matrixIn[1]")
     cmds.connectAttr(there + ".matrixSum", end + ".inputMatrix")
     reach, line, lean = node("plusMinusAverage", "reach"), node("vectorProduct", "line"), node("vectorProduct", "lean")

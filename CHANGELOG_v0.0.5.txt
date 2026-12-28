@@ -1,0 +1,33 @@
+BONE2CTRL Release v0.0.5
+
+오버랩 통합 · 4 애니메이트에서 물리와 마디 시간차, 레이어 미리보기와 충돌 방지를 사용합니다.
+
+다리 IK · 무릎이 어긋나던 문제를 고쳤습니다
+재생이나 스크럽을 할 때 무릎이 한 프레임 전 위치로 계산되어 살짝 떨리거나 어긋날 수 있던 문제입니다.
+새로 만드는 다리부터 적용됩니다. 이미 만든 다리는 다시 만들면 됩니다.
+
+FK 컨트롤러 메뉴 · 읽기 쉽게 다시 정리했습니다 (2 리그 > FK 컨트롤러)
+축 세 줄을 한 줄로 모으고, '모양과 크기', '색상', '연결'로 나눴습니다. 축마다 설명이 나옵니다. 기능은 그대로입니다.
+
+AI 어시스턴트 · BONE2CTRL Local AI
+인터넷 없이 이 컴퓨터에서 실행됩니다. 자동, 경량, Qwen3 4B CPU 중에서 고릅니다. 실행하기 전에 변경 계획을 보여 줍니다.
+본 이름 번역, 컨트롤러, 피커, 오버랩, 검사와 수리를 맡길 수 있습니다. 기존 CLI와 API도 그대로 쓸 수 있습니다. 자세한 내용은 LOCAL_AI.txt에 있습니다.
+
+업데이트한 뒤에는 Maya를 다시 켜세요.
+
+----------------------------------------------------------------------
+
+overlap integration · Physics, time offset, layer preview and collision controls in 4 Animate.
+
+Leg IK · The knee no longer lags
+While playing or scrubbing, the knee could be solved with the place of the frame before, so that it trembled or sat slightly wrong.
+This applies to legs you build from now on. Build a leg again to fix an existing one.
+
+FK Controls page · Easier to read (2 Rig > FK Controls)
+The three axis rows are one row, and the options are grouped into Look, Colors and Connection. Every axis explains itself. Nothing was taken away.
+
+AI Assistance · BONE2CTRL Local AI
+Runs on this computer without internet: Auto, Lite or Qwen3 4B CPU. It shows its plan before anything changes.
+It can translate joint names, build controls, create a picker, add overlap, check and repair. CLI and API options remain. See LOCAL_AI.txt.
+
+Restart Maya after the update.

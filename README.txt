@@ -1,24 +1,141 @@
-BONE2CTRL Release v0.0.4  |  Autodesk Maya 2022-2027  |  Windows / macOS / Linux
+BONE2CTRL   /   LOCAL AI                                      한국어 · EN
+
+설치
+  1   BONE2CTRL_v0.0.5.zip 전체를 로컬 폴더에 풉니다.
+  2   Maya 뷰포트에 BONE2CTRL_Install.py를 드래그합니다.
+  3   AI 어시스턴트에서 BONE2CTRL Local AI를 선택합니다. 경량 모드는 바로 작동합니다.
+      기존 CLI 4종과 API 3종은 그대로 사용할 수 있습니다.
+
+대화창
+  아래 ＋ 버튼으로 캐릭터 파일을 첨부하거나 현재 씬에서 선택하세요. Enter로 보내고 Shift+Enter로 줄을 바꿉니다.
+  실행 전에 작업 계획을 확인하세요. 보내기 버튼은 진행 중에 중지 버튼으로 바뀝니다.
+  작업 단계 표시를 누르면 체크리스트가 열립니다. 같은 대화에서 기존 캐릭터에 이어서 요청할 수 있습니다.
+  새 대화는 대화 기록과 첨부를 비우며 Maya 작업은 남습니다. 로컬 대화 기록은 파일에 저장하지 않습니다.
+  AI 제공자를 바꾸면 대화 문맥이 초기화됩니다. 외부 서비스의 기록 정책은 해당 서비스에 따릅니다.
+
+선택 설치 · Qwen3 4B 모델 · Windows x64
+  입력창 아래 모델 설치 또는 모델 설정을 누르세요.
+  1   별도로 받은 BONE2CTRL_Local.gguf가 있으면 2번으로 바로 이동하세요.
+      파일이 없으면 모델 다운로드를 눌러 브라우저에서 받으세요. Hugging Face에 연결됩니다.
+      파일 이름은 Qwen3-4B-Instruct-2507-Q4_K_M.gguf입니다. 두 파일의 내용은 같습니다.
+  2   모델 불러오기를 눌러 GGUF 파일을 선택하세요. 파일 크기와 SHA-256을 검사한 후
+      설치 폴더의 LocalAI/qwen.gguf에 복사합니다. 원본 다운로드 경로는 저장하지 않습니다.
+  3   “사용 가능”이 표시되면 자동 또는 Qwen3 4B를 선택하세요. 다시 시작할 필요가 없습니다.
+      모델을 제거하려면 Maya를 종료하고 설치 폴더의 LocalAI/qwen.gguf만 지우세요.
+      다운로드와 설치 복사본을 합쳐 약 5 GB의 공간이 필요합니다. 설치 후 다운로드 파일은 지워도 됩니다.
+      지원 모델 SHA-256
+      3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597
+
+로컬 모드
+  자동       사용 가능한 물리 메모리가 4 GiB 이상이고 Windows x64용 모델이 있으면
+             Qwen을 사용할 수 있습니다. 명확한 명령은 즉시 처리합니다. 그 외에는 경량 엔진을 사용합니다.
+  경량       모델을 불러오지 않습니다. 작업 목록과 명확한 지시, 골격과 스킨 분석,
+             이름 사전, 리깅, 검사 기능을 사용합니다. 메모리가 부족하면 먼저 선택하세요.
+  Qwen3 4B   이 PC의 CPU에서 자연어 해석과 사전 밖의 짧은 본 이름 번역, 리깅 조언을
+             지원합니다. CPU 사용량은 추론 스레드 상한입니다. Maya 자체의 사용량과 다릅니다.
+
+자주 쓰는 작업
+  캐릭터 파일을 고르거나 현재 씬에서 캐릭터를 선택합니다. UEModel 부품은 한꺼번에
+  고릅니다. 로컬 작업을 지정하면 해당 작업이 우선입니다. 자동에서 입력을 비워 두면
+  전체 세팅을 진행하며 이미 리그가 있는 캐릭터는 검사와 제한된 수리만 진행합니다.
+  변경하기 전에 계획과 옵션을 확인하세요. 실행을 누르기 전에 취소할 수 있습니다.
+
+  본 이름만 번역해 줘
+      원본 이름, 스킨, 골격과 사전으로 영어 표준 이름을 적용합니다. 리그 생성 전에 사용합니다.
+  기존 본 이름 유지하고 전체 세팅
+      이름 변경과 그에 따른 MMD 보조 본 정리를 생략합니다. 골격 감지가 불확실하면 중단합니다.
+  선택한 본 이름만 영어로 번역
+      씬에서 본을 직접 선택하세요. 이름이 겹치거나 확실하지 않은 본은 그대로 남을 수 있습니다.
+  팔은 IK, 다리는 FK로 전체 세팅. 손가락은 빼고 치마는 다리를 따라가게
+      퀵 메뉴 설정에서 요청한 항목만 바꿉니다. 필요한 경우 MMD 보조 본과 수식을
+      정리하고 스킨 가중치를 옮깁니다. 표정 보드가 있으면 재생성할 수 있습니다.
+  선택한 본에만 FK 컨트롤러 추가
+      파일 칸을 비우고 씬에서 본을 직접 선택합니다. 하위 본까지 확장하지 않습니다.
+  리그 검사만 해 줘  /  컨트롤러 크기 1.2배  /  팔 FK 다리 IK
+      기존 바디 리그를 유지합니다. 배율은 현재 커브 기준이며 연결된 커브는 제외됩니다.
+      IK/FK 전환은 양쪽 기준입니다. 키가 있거나 자동 키가 켜져 있으면 전환을 중단합니다.
+  머리카락 오버랩 강도 40 루프
+      파일을 비우고 애니메이션된 체인의 맨 위 컨트롤러를 선택하세요. 선택한 시간 범위
+      또는 재생 범위에 새 레이어를 만듭니다. 기존 결과가 있는 체인은 보호합니다.
+      골반이나 머리처럼 신체 본을 선택해도 부위를 감지하면 요청한 종류만 적용합니다.
+      치마와 리본은 같은 옷 종류입니다. 리본 하나만 바꾸려면 그 체인의 시작점을 직접 고르세요.
+  꼬리 오버랩 만화풍 강도 60 탄성 45 지연 30
+      사실적 또는 만화풍으로 요청하거나 스타일을 0부터 100까지 숫자로 지정합니다.
+  리깅 질문
+      Qwen 모드를 고르고 읽기 전용 질문을 선택하세요. 답변은 조언이며 검증이 필요합니다.
+
+주의
+  중요한 작업은 먼저 별도 저장하세요. 중지는 Maya가 실행 중인 단계가 끝날 때 적용됩니다.
+  완료한 단계는 남습니다. Ctrl+Z로 한 단계씩 취소할 수 있으나 UEModel 가져오기는 예외입니다.
+  본 이름은 영문 표준화를 지원합니다. 모호한 번역과 특수 리그는 직접 확인하세요.
+  텍스처 검사는 씬 전체를 확인합니다. 원본에 없는 이미지 파일은 복원하지 않습니다.
+  기존 리그 자동 삭제, 임의 스크립트 실행, 파일 저장과 외부 게시를 지원하지 않습니다.
+  신뢰하는 로컬 캐릭터 파일만 사용하세요. 로컬 모드는 모델 다운로드, 계정, 서버가 필요 없습니다.
+  네트워크 공유 주소는 로컬 AI에서 지원하지 않습니다. 캐릭터와 텍스처는 로컬 드라이브를 사용하세요.
+  선택 설치 언어 모델은 Qwen3-4B-Instruct-2507 Q4_K_M입니다. 사용자 파일로 모델을 훈련하지 않습니다.
+  사전에 없는 짧은 이름은 한 번에 최대 96개 단어를 모델로 번역합니다. 경량 모드에서는 사전만 사용합니다.
+  CLI 또는 API를 선택하면 해당 서비스의 전송 및 과금 정책이 적용됩니다.
+  Windows x64 이외 환경에서는 경량 모드를 사용하세요. 
+  모델과 실행 파일 검증에 실패하면 원본 ZIP을 다시 확인하세요.
+
+오버랩 / overlap
+  체인 시작점을 직접 선택하고 로컬 AI에 부위와 강도를 요청합니다. 루프는 명시할 때 켜집니다.
+  예시  머리카락 오버랩 물리 끄고 강도 40 루프
+  기존 애니메이션 레이어가 있는 대상은 보호합니다. 세부 설정은 4 애니메이트에서 조절하세요.
+  Select chain roots and request "hair overlap physics off strength 40 loop".
+  Local AI creates a new layer. Use the Animate page for manual control.
+
+
+
+
+
+
+
+
+
+ENGLISH
+  Extract the entire ZIP. Lite works immediately without a model file.
+  Drag BONE2CTRL_Install.py into the Maya viewport. Select BONE2CTRL Local AI in AI Assistance.
+  Attach a character with +. Enter sends the request. Shift+Enter inserts a line break. New chat clears the conversation.
+  Optional on Windows x64. Open Get model or Options below the input. Download opens Hugging Face in your browser.
+  Already have BONE2CTRL_Local.gguf? Skip Download. Choose Load model and select the GGUF.
+  The file is verified and copied into BONE2CTRL/LocalAI/qwen.gguf. No restart is required.
+  Auto uses the optional Windows x64 CPU model when at least 4 GiB of physical memory is available.
+  Lite uses native tasks and skeleton analysis without loading model weights. Existing CLI and API choices remain.
+  Choose a trusted character file or leave it blank for a scene character. Use an explicit task or a request such as
+  "Translate bone names only", "Full setup with IK arms and FK legs", "Add FK to selected joints only",
+  "Resize controls 1.2x" or "Check rig only". Blank Auto sets up a new character or tests an existing rig.
+  Check the plan before applying. Save a copy before editing. Previous steps remain after stopping.
+  UEModel import is not undoable. A full MMD setup may transfer skin weights, remove duplicate helpers
+  and rebuild a face board. Inspect results before animating. No external server is needed in local mode.
+  See THIRD_PARTY for model and runtime licenses. Local AI runs on this computer.
+
+
+
+----
+
+BONE2CTRL Release v0.0.5  |  Autodesk Maya 2022-2027  |  Windows / macOS / Linux
 =============================================================================
-MMD / VRM / UEModel 캐릭터 리깅 도구 (피커와 Apex Overlap 포함)
-MMD / VRM / UEModel control rig toolbox with a built-in Animation Picker and Apex Overlap.
+MMD / VRM / UEModel 캐릭터 리깅 도구 (피커와 overlap 포함)
+MMD / VRM / UEModel control rig toolbox with a built-in Animation Picker and overlap.
 
 
 설치 (한국어)
 -------------
-1. zip을 풀고 Maya를 켭니다.
+1. ZIP 전체를 풀고 Maya를 켭니다. 별도 모델이 없어도 설치할 수 있습니다.
 2. BONE2CTRL_Install.py 파일 하나를 Maya 뷰포트에 끌어다 놓습니다. 모든 Maya 버전에서 같은 파일을 씁니다.
 3. 설치가 끝나면 창이 열리고, 지금 셸프에 BONE2CTRL 버튼이 생깁니다. 받은 파일은 지워도 됩니다.
-관리자 권한, 추가 프로그램, 환경 변수가 필요 없습니다. Maya 버전이 여러 개면 버전마다 한 번씩 설치하세요.
+오버랩은 Maya 내장 모듈을 사용합니다. 별도 플러그인 설치는 필요하지 않습니다.
 
 업데이트: Maya를 껐다 켠 뒤 새 버전의 BONE2CTRL_Install.py를 똑같이 끌어다 놓습니다. 설정, 저장한 컨트롤러와 포즈는 그대로 남습니다.
 
 설치가 안 될 때
 - 끌어다 놓아도 반응이 없으면: Maya를 관리자 권한으로 실행하면 Windows가 끌어다 놓기를 막습니다. 보통 방법으로 켜거나,
   스크립트 에디터의 Python 탭에 아래 한 줄을 넣고 실행하세요(경로는 내 파일 위치로 바꾸세요).
-      exec(open(r"C:\Downloads\BONE2CTRL_Install.py", encoding="utf-8").read())
+      import runpy
+      runpy.run_path("C:/Downloads/BONE2CTRL_Install.py", run_name="__main__")
 - "파일을 쓰지 못했습니다"가 나오면: Windows 보안 > 랜섬웨어 방지 > 제어된 폴더 액세스나 백신이 Maya를 막고 있는지 확인하세요.
-- "신뢰할 수 없는 플러그인" 창이 나오면: kallos_ui_undo.py와 kallos_overlap_solver.py는 BONE2CTRL의 파일입니다. 허용을 누르세요.
+- "신뢰할 수 없는 플러그인" 창이 나오면: kallos_ui_undo.py는 BONE2CTRL의 파일입니다. 경로와 출처를 확인할 수 없으면 취소하세요.
 - Maya 2022는 기본 Python 3 모드로 켜세요(-pythonver 2 없이).
 
 제거: 문서/maya/<버전>/scripts/BONE2CTRL 폴더와 셸프 버튼을 지웁니다.
@@ -28,10 +145,11 @@ C:/ProgramData/BONE2CTRL (또는 C:/Users/Public/BONE2CTRL)에도 파일이 있�
 
 INSTALLATION
 ------------
-1. Unzip the archive and start Maya.
+1. Extract the archive and start Maya. No model file is required.
 2. Drag the single file  BONE2CTRL_Install.py  into the Maya viewport. The same file is for every Maya version.
 3. BONE2CTRL opens and a BONE2CTRL button is added to the current shelf. You may delete the downloaded files.
-No admin rights, pip packages (NumPy included) or environment variables are needed.
+No admin rights or environment variables are needed. Overlap Tool uses Maya built-ins.
+
 Several Maya versions on one computer: install once in each of them.
 It is installed to  Documents/maya/<version>/scripts/BONE2CTRL.
 
@@ -41,10 +159,11 @@ Settings, saved controls and poses are kept.
 If it does not install
 - Nothing happens when you drop the file: Windows blocks drag and drop into a Maya that runs as administrator. Start Maya
   the normal way, or run this line in the Python tab of the Script Editor (with the place of your file):
-      exec(open(r"C:\Downloads\BONE2CTRL_Install.py", encoding="utf-8").read())
+      import runpy
+      runpy.run_path("C:/Downloads/BONE2CTRL_Install.py", run_name="__main__")
 - "These files could not be written": check that Windows Security > Ransomware protection > Controlled folder access,
   or an antivirus program, does not block Maya.
-- Maya asks about an untrusted plug-in: kallos_ui_undo.py and kallos_overlap_solver.py belong to BONE2CTRL. Press Allow.
+- Maya asks about an untrusted plug-in: kallos_ui_undo.py belongs to BONE2CTRL. Cancel if you cannot verify the path and source.
 - Maya 2022: use the default Python 3 mode (without -pythonver 2).
 
 UNINSTALL
@@ -84,7 +203,7 @@ Materials 및 Textures 폴더는 모델 옆에 유지하세요. 다른 캐릭터
 경로에 한글·일본어·중국어가 있는 텍스처는 영어 이름의 복사본을 C:/ProgramData/BONE2CTRL에 만들어 씁니다. 원본 파일은 그대로입니다.
 Maya 씬에는 텍스처의 경로만 저장됩니다. 텍스처 폴더를 옮기거나 이름을 바꿔서 파일이 없으면 창 맨 위에 경고가 나옵니다.
 '텍스처 복구'를 누르면 자동으로 찾아 연결합니다. 그래도 남으면 '폴더 선택…'으로 들어 있는 폴더를 알려 주세요.
-모델이나 게임 리소스는 포함하지 않습니다.
+캐릭터 모델이나 게임 리소스는 포함하지 않습니다.
 이전 DynAO 연결은 BONE2CTRL을 열 때, 또는 연 상태에서 장면을 불러올 때 자동 복구됩니다. 변경을 유지하려면 장면을 저장하세요.
 Windows x64에는 ZSTD가 들어 있습니다. 다른 OS에서 ZSTD 파일을 열려면 시스템 libzstd가 필요합니다.
 
@@ -101,21 +220,57 @@ Windows x64 bundles Zstandard. Other platforms need system libzstd for ZSTD file
 
 TOOLS & WORKFLOW
 ----------------
-  AI         AI Assistance (Let an AI do everything)
+  AI         AI Assistance (BONE2CTRL Local AI, CLI and API)
   1 Prepare  Import Model (PMX / PMD / X / VRM 0.x & 1.0 / VRMA / glTF / UEModel / FBX /
              OBJ / USD / ABC / DAE / DXF / MA / MB), Bone Names
   2 Rig      Quick Menu (Auto Biped), FK Controls, Arms & Legs (IK/FK + Foot Roll + Finger
              Grip), Spine / Neck & Head, Mirror, Squash & Stretch, Face (Face Board + Morph Sliders),
              Control Library
   3 Finish   Control Style, Organize
-  4 Animate  Picker (Animation Picker with built-in AI), Apex Overlap (Overlap,
-             Spring/Verlet Physics, Colliders & Surface Jiggle), Motion Capture (RGBMoCap)
+  4 Animate  Picker, overlap, Motion Capture (RGBMoCap)
+
   Top bar    Character, Character light, Quick Start (step-by-step guide), Settings
 
 UNDO / REDO
 -----------
 Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z) undo and redo both Maya scene edits and
 BONE2CTRL slider/field values together. One slider drag records a single undo step.
+
+오버랩 (4 애니메이트)
+1. 본 또는 FK 컨트롤러를 선택하고 선택 담기를 누릅니다. 자식 포함과 첫 본 제외를 확인합니다.
+2. 물리는 스프링 반동을 계산합니다. 끄면 마디 시간차를 사용합니다. 3프레임부터 시작하세요.
+3. 미리보기로 계산하고 원본 보기로 비교합니다. 수치 변경 후 미리보기 갱신을 누릅니다.
+4. 기본값은 새 레이어입니다. 직접 베이크는 구간의 원본 키와 탄젠트를 수정합니다.
+5. 충돌 방지는 기본 OFF입니다. 체인을 담은 뒤 몸통 등의 본을 선택하고 충돌 방지 탭에서 선택 등록 후 체크하세요. 단독 피벗은 구, 직접 연결된 부모와 자식은 캡슐입니다. 공통 반경과 여유 거리는 cm 단위입니다. 메시 표면이나 자기 충돌은 계산하지 않습니다.
+씬을 바꾼 뒤에는 대상을 다시 담으세요. 루프는 중복 끝 프레임까지 포함해 계산합니다.
+기존에 만든 결과와 임시 레이어는 자동 삭제하지 않습니다. 중복 적용을 피하려면 기존 레이어를 음소거하세요.
+이전 도구의 바람, 충돌, 이동 채널, 메시 기반 변형, 전용 결과 편집 기능은 포함하지 않습니다.
+
+overlap (4 Animate)
+Select an FK chain and load the selection. Check descendants and root exclusion. Preview, compare, then bake.
+Physics follows a damped target. Disable it to use a per-link time offset. Collision defaults to OFF. After loading the chain, select body joints, click Set from selection in Collision, then enable it. Single pivots act as spheres and direct parent-child pairs as capsules. Shared radius and clearance use cm. No mesh or self collision.
+Keep the layer option enabled to preserve source keys. Direct bake edits original keys and tangents.
+Mute older results before a new pass. Existing layers are preserved. Legacy effects and result editing are not included.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 피커 (4 애니메이트 > 피커)
 1. '자동 지정'을 누릅니다. 내장 AI가 캐릭터를 찾아 몸, 손, 발 버튼을 만듭니다. 캐릭터가 여럿이면 원하는 캐릭터의 컨트롤러를 먼저 선택하세요.

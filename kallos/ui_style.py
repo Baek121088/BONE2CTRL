@@ -144,6 +144,8 @@ QSlider::groove:horizontal { height: 4px; background-color: %(field)s; border: 1
 QSlider::sub-page:horizontal { background-color: %(accent_lo)s; border-radius: 2px; }
 QSlider::handle:horizontal { width: 10px; margin: -6px 0px; background-color: #c8c8c8; border: 1px solid %(line)s; border-radius: 2px; }
 QSlider::handle:horizontal:hover { background-color: #ffffff; }
+QSlider::sub-page:horizontal:disabled { background-color: #4e4e4e; }
+QSlider::handle:horizontal:disabled { background-color: #6e6e6e; }
 
 /* Lists, tables, trees */
 QListWidget, QListView, QTreeView, QTableView, QTreeWidget, QTableWidget {
@@ -208,6 +210,8 @@ QLabel#PageTitle { font-size: 17px; font-weight: bold; }
 QLabel#StepNum { background-color: #5285a6; color: #ffffff; font-weight: bold;
                  border-radius: 10px; min-width: 20px; max-width: 20px; min-height: 20px; max-height: 20px; }
 QLabel#StepTitle { font-weight: bold; }
+QLabel#SubHead { font-weight: bold; color: #b9d3e6; }
+QFrame#SubLine { background-color: #4a4a4a; border: none; }
 QListWidget#Nav { border: none; background-color: palette(base); outline: 0; }
 QListWidget#Nav::item { padding: 6px 8px; border-radius: 3px; }
 QListWidget#Nav::item:selected { background-color: #5285a6; color: #ffffff; }
@@ -223,6 +227,8 @@ QLabel#PageTitle { font-size: 17px; font-weight: bold; color: #f2f2f2;
 QLabel#StepNum { background-color: %(accent)s; color: #ffffff; font-weight: bold; border-radius: 2px;
                  min-width: 20px; max-width: 20px; min-height: 20px; max-height: 20px; }
 QLabel#StepTitle { font-weight: bold; color: #f0f0f0; }
+QLabel#SubHead { font-weight: bold; color: #9cc8ec; }
+QFrame#SubLine { background-color: %(line)s; border: none; }
 QListWidget#Nav { border: 1px solid %(line)s; background-color: %(bg_dark)s; outline: 0; }
 QListWidget#Nav::item { padding: 5px 8px; border: none; color: %(text)s; }
 QListWidget#Nav::item:hover { background-color: #4a4a4a; }

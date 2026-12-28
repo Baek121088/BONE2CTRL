@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-BONE2CTRL.py - Maya 2022-2027 (Python 3 / PySide2 & PySide6)  Release v0.0.4
+BONE2CTRL.py - Maya 2022-2027 (Python 3 / PySide2 & PySide6)  Release v0.0.5
 
-MMD / VRM control rig toolbox with a built-in Picker and Apex Overlap.
+MMD / VRM control rig toolbox with a built-in Picker and overlap.
 Supports:
   - Direct import: `import BONE2CTRL; BONE2CTRL.show()`
   - Shelf exec(open(...).read()) without `__file__` defined
@@ -16,8 +16,8 @@ import sys
 from maya import cmds, mel
 
 INSTALL_FOLDER_NAME = "BONE2CTRL"
-VERSION = "0.0.4"
-VERSION_LABEL = "Release v0.0.4"
+VERSION = "0.0.5"
+VERSION_LABEL = "Release v0.0.5"
 _LOADED_MTIMES = {}
 
 

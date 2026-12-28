@@ -9,12 +9,12 @@ import time
 from maya import cmds
 
 from . import character, settings
-from .autorig import job, keys, programs, services
+from .autorig import job, keys, programs, services, local, local_plan
 from .i18n import T, language
 from .qt_compat import QtCore, QtGui, QtWidgets, is_valid, qt_enum
 from .ui_style import NoWheelComboBox
 
-BACKENDS = tuple(programs.ALL) + tuple(services.ALL)
+BACKENDS = (local.LOCAL,) + tuple(programs.ALL) + tuple(services.ALL)
 LANGUAGES = {"ko": "Korean", "ja": "Japanese", "zh": "Simplified Chinese", "en": "English"}
 PREFERRED = ("anthropic/claude-opus-5.6", "anthropic/claude-sonnet-5.6", "openai/gpt-6")  # first choice on OpenRouter
 EFFORT = {"none": "Off", "minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High",
@@ -26,6 +26,10 @@ STAGE_TITLES = {
     "check": "Final check and repairs",
 }
 TOOL_TITLES = {
+    "local_overlap": "overlap",
+    "picked_labels": "Reading the bone names", "picked_translate": "Translating the bone names",
+    "switch_limbs": "IK / FK", "color_controls": "Color · Controls",
+    "selected_fk": "FK · Selected", "resize_controls": "Resize · Controls",
     "scene_status": "Looking at the scene", "find_models": "Looking for model files",
     "inspect_model": "Reading the model file", "import_model": "Importing the character",
     "check_textures": "Checking the textures", "find_images": "Looking for image files",
@@ -63,6 +67,8 @@ def outcome(event):
     if event["state"] == "failed":
         return (event.get("text") or "").strip().replace("\n", " ")[:200]
     n = lambda k: d[k] if isinstance(d.get(k), int) else len(d.get(k) or ())
+    if name in ("selected_fk","resize_controls"):
+        return str(d.get("created", d.get("resized", 0)))
     if name == "find_models" or name == "find_images":
         return T("{} files").format(n("files"))
     if name == "inspect_model":
@@ -78,7 +84,7 @@ def outcome(event):
     if name == "list_bones":
         return T("{} bones · {} in the dictionary · {} words to translate").format(
             n("bones"), n("dictionary_renames"), n("words_to_translate"))
-    if name == "translate_bones":
+    if name in ("translate_bones","picked_translate"):
         return T("{} bones renamed").format(n("renamed"))
     if name == "clean_duplicate_bones":
         return T("{} bones removed").format(n("deleted_bones"))
@@ -89,7 +95,7 @@ def outcome(event):
     if name == "list_morphs":
         return T("{} morphs").format(n("count"))
     if name == "build_face":
-        return T("{} sliders · {} morphs").format(n("sliders"), n("morphs"))
+        return T("{} sliders · {} morphs").format(n("controls"), n("morphs"))
     if name == "organize":
         return T("{} layers").format(n("layers"))
     if name == "check_rig" or name == "finish":
@@ -152,7 +158,29 @@ class Log(QtWidgets.QTextEdit):
         cursor.movePosition(qt_enum(QtGui.QTextCursor, "MoveOperation", "End"))
         if not self.document().isEmpty():
             cursor.insertBlock()
+        fmt=QtGui.QTextBlockFormat()
+        fmt.setTopMargin(6)
+        cursor.setBlockFormat(fmt)
         return cursor
+
+    def speaker(self, name, mine):
+        self.end()
+        cursor=self._new_line()
+        fmt=cursor.blockFormat()
+        fmt.setTopMargin(18)
+        if mine:
+            fmt.setAlignment(qt_enum(QtCore.Qt,"AlignmentFlag","AlignRight"))
+        cursor.setBlockFormat(fmt)
+        self._write(cursor,name,"dim" if mine else "note",True)
+
+    def message(self,text):
+        cursor=self._new_line()
+        fmt=cursor.blockFormat()
+        fmt.setAlignment(qt_enum(QtCore.Qt,"AlignmentFlag","AlignRight"))
+        fmt.setLeftMargin(42)
+        fmt.setBottomMargin(5)
+        cursor.setBlockFormat(fmt)
+        self._write(cursor,text.replace("\\n","\\u2028"),"text",True)
 
     def _refill(self, cursor, parts):
         cursor.movePosition(qt_enum(QtGui.QTextCursor, "MoveOperation", "StartOfBlock"))
@@ -256,11 +284,11 @@ class _Finder(QtCore.QObject):
             pass  # the window was closed in the meantime
 
 
-class AiPanel(QtWidgets.QGroupBox):
+class AiPanel(QtWidgets.QWidget):
     busy = QtCore.Signal(bool)  # a run started or ended
 
     def __init__(self, box, parent=None):
-        super(AiPanel, self).__init__(T("Let an AI do everything"), parent)
+        super(AiPanel, self).__init__(parent)
         self.box = box  # the toolbox window
         self.memory = dict(settings.get("ai") or {})
         self.job, self._installed, self._models, self._summary, self._began = None, None, {}, "", 0
@@ -277,120 +305,354 @@ class AiPanel(QtWidgets.QGroupBox):
 
     # -- layout --------------------------------------------------------------------------------------
     def _build(self):
-        b, lay = self.box, QtWidgets.QVBoxLayout(self)
-        lay.setSpacing(6)
-        lay.addWidget(b._note(T(
-            "Choose a character file and press Start. The AI imports it, checks the textures, translates the bone names, "
-            "builds the rig and the face, organizes everything, then tests the result and repairs what it finds.")))
-        self.provider = NoWheelComboBox()
-        for p in BACKENDS:
-            self.provider.addItem(p.title, p.key)
-        self.model = NoWheelComboBox()
-        self.model.setEditable(True)
-        self.model.setInsertPolicy(qt_enum(QtWidgets.QComboBox, "InsertPolicy", "NoInsert"))
-        self.model.setMinimumContentsLength(14)
-        self.model.setSizeAdjustPolicy(qt_enum(
-            QtWidgets.QComboBox, "SizeAdjustPolicy", "AdjustToMinimumContentsLengthWithIcon"))
-        self.model.setToolTip(T("Type a part of the name to search. A name that is not in the list works as well."))
-        search = self.model.completer()
-        search.setFilterMode(qt_enum(QtCore.Qt, "MatchFlag", "MatchContains"))
-        search.setCompletionMode(qt_enum(QtWidgets.QCompleter, "CompletionMode", "PopupCompletion"))
-        self.effort = NoWheelComboBox()
-        self.effort.setToolTip(T("How long the AI thinks before it acts. Higher is slower and uses more of your limit."))
-        self.refresh = QtWidgets.QPushButton("↻")
-        self.refresh.setFixedWidth(34)
-        self.refresh.setToolTip(T("Look again for installed programs and their models"))
-        grid = QtWidgets.QGridLayout()
-        grid.setHorizontalSpacing(6)
-        grid.setVerticalSpacing(3)
-        for i, (name, w, stretch) in enumerate((("AI", self.provider, 3), (T("Model"), self.model, 4),
-                                                (T("Reasoning effort"), self.effort, 2), ("", self.refresh, 0))):
-            grid.addWidget(QtWidgets.QLabel(name), 0, i)
-            grid.addWidget(w, 1, i)
-            grid.setColumnStretch(i, stretch)
-        lay.addLayout(grid)
-        self.state = b._note("")
+        b, ko = self.box, language()=="ko"
+        W = QtWidgets
+        self.setObjectName("AiChat")
+        self.setStyleSheet("""
+        QWidget#AiChat {background:transparent;}
+        QFrame#ChatInput {background:#343434;border:1px solid #636363;border-radius:13px;}
+        QFrame#ChatInput[active="true"] {border:1px solid #74abe1;}
+        QFrame#ChatPlan,QFrame#ChatOptions {background:#3c3c3c;border:1px solid #575757;border-radius:9px;}
+        QPlainTextEdit#Ask,QTextEdit#Conversation {background:transparent; border:none; padding:2px; color:#f0f0f0;}
+        QPlainTextEdit#Ask {font-size:14px;}
+        QTextEdit#Conversation {font-size:14px;}
+        QPushButton#Send {background:#599bd6;color:white;border:0;border-radius:14px;font-size:19px;font-weight:bold;padding:0;}
+        QPushButton#Send:hover {background:#73afe5;}
+        QPushButton#Halt {background:#ddd;color:#343434;border:0;border-radius:14px;padding:0;}
+        QPushButton#Small {background:transparent;color:#dddddd;border:0;padding:2px 6px;border-radius:5px;}
+        QPushButton#Small:hover,QPushButton#Small:checked {background:#545454;color:white;}
+        QPushButton#Hint {text-align:left;border:1px solid #616161;background:#484848;color:#e6e6e6;border-radius:8px;padding:8px 12px;}
+        QPushButton#Hint:hover {border:1px solid #78ade0;background:#505962;}
+        QPushButton#Attach {border:none;background:#474747;color:#eeeeee;font-size:20px;border-radius:14px;padding:0;}
+        QPushButton#Attach:hover {background:#606060;}
+        QComboBox#ChatChoice {border:0;background:transparent;color:#ededed;padding:3px 20px 3px 5px;border-radius:4px;}
+        QComboBox#ChatChoice::drop-down {background:transparent;border:0;}
+        QComboBox#ChatChoice:hover {background:#505050;}
+        QLabel#ChatPrompt {font-size:21px;font-weight:bold;color:#ededed;}
+        QLabel#ChatSub {font-size:13px;color:#c8c8c8;}
+        """)
+        lay=W.QVBoxLayout(self)
+        lay.setContentsMargins(14,9,14,7)
+        lay.setSpacing(8)
+        def small(text,slot,tip=""):
+            item=b._btn(text,slot,tip=tip)
+            item.setObjectName("Small")
+            item.setSizePolicy(qt_enum(W.QSizePolicy,"Policy","Minimum"),qt_enum(W.QSizePolicy,"Policy","Fixed"))
+            return item
+        def row(parent=None):
+            h=W.QHBoxLayout(parent)
+            h.setContentsMargins(0,0,0,0)
+            h.setSpacing(6)
+            return h
+        self._has_chat=False
+        self._chat_provider=None
+        self._qa=[]
+        head=row()
+        title=W.QLabel("AI 어시스턴트" if ko else T("AI Assistance"))
+        title.setObjectName("PageTitle")
+        head.addWidget(title,1)
+        self.fresh=small("＋  새 대화" if ko else "＋  New chat",self._new_chat)
+        head.addWidget(self.fresh)
+        lay.addLayout(head)
+        self.state=b._note("")
         self.state.setOpenExternalLinks(True)
         lay.addWidget(self.state)
-
-        self.url = QtWidgets.QLineEdit()
-        self.url.setPlaceholderText(services.Custom.url)
-        self.url_row = self._line(T("Address"), self.url)
-        lay.addWidget(self.url_row)
-        self.key = QtWidgets.QLineEdit()
-        self.key.setEchoMode(qt_enum(QtWidgets.QLineEdit, "EchoMode", "Password"))
-        self.key_save = b._btn(T("Save key"), self._save_key)
-        self.key_drop = b._btn(T("Delete key"), self._drop_key)
-        self.key_row = self._line(T("API key"), self.key, self.key_save, self.key_drop)
-        lay.addWidget(self.key_row)
-
-        self.file = QtWidgets.QLineEdit()
-        self.file.setClearButtonEnabled(True)
-        self.file.setPlaceholderText(T("Empty: the character that is already in the scene"))
-        self.browse = b._btn(T("Browse…"), self._browse)
-        lay.addWidget(self._line(T("Character"), self.file, self.browse))
-        self.wish = QtWidgets.QPlainTextEdit()
-        self.wish.setFixedHeight(46)
-        self.wish.setPlaceholderText(T("Anything special? (optional)  For example: start the arms in IK, let the skirt "
-                                       "follow the legs"))
-        lay.addWidget(self.wish)
-        self.picker = b._check(T("Make the picker too"), bool(self.memory.get("picker", False)), T(
-            "When the rig is finished, the built-in AI of the picker makes the buttons for body, hands and feet. This part "
-            "runs on this computer and costs nothing."))
-        lay.addWidget(self.picker)
-        self.start_btn = b._btn(T("Start"), self._start, primary=True)
-        self.stop_btn = b._btn(T("Stop"), self.stop, danger=True)
-        self.stop_btn.setMinimumHeight(self.start_btn.minimumHeight())
-        lay.addLayout(b._row(self.start_btn, self.stop_btn, stretches=(3, 1)))
-        lay.addWidget(b._note(T(
-            "Names of bones, morphs, textures and files are sent to the AI service you choose. The model itself stays on "
-            "this computer. The rig uses the options of the Quick Menu page.")))
-
-        self.view = QtWidgets.QWidget()
-        v = QtWidgets.QVBoxLayout(self.view)
-        v.setContentsMargins(0, 4, 0, 0)
-        v.setSpacing(6)
-        self.plan_box = QtWidgets.QFrame()
-        self.plan_box.setObjectName("StepCard")
-        self.plan_lay = QtWidgets.QVBoxLayout(self.plan_box)
-        self.plan_lay.setContentsMargins(10, 8, 10, 8)
-        self.plan_lay.setSpacing(3)
-        v.addWidget(self.plan_box)
-        self.now = QtWidgets.QLabel("")
-        self.now.setTextFormat(qt_enum(QtCore.Qt, "TextFormat", "PlainText"))
-        self.now.setSizePolicy(qt_enum(QtWidgets.QSizePolicy, "Policy", "Ignored"),
-                               qt_enum(QtWidgets.QSizePolicy, "Policy", "Preferred"))
-        self.bar = QtWidgets.QProgressBar()
+        self.greeting=W.QWidget()
+        welcome=W.QVBoxLayout(self.greeting)
+        welcome.setContentsMargins(6,0,6,0)
+        welcome.setSpacing(11)
+        welcome.addStretch(3)
+        center=qt_enum(QtCore.Qt,"AlignmentFlag","AlignCenter")
+        badge=W.QLabel("✦")
+        badge.setStyleSheet("color:#80b9ec;font-size:38px;")
+        welcome.addWidget(badge,0,center)
+        prompt=W.QLabel("어떤 작업을 도와드릴까요?" if ko else "What would you like to rig?")
+        prompt.setObjectName("ChatPrompt")
+        welcome.addWidget(prompt,0,center)
+        self.intro=W.QLabel("캐릭터를 첨부하거나 씬에서 선택하세요." if ko else "Attach a character or select one in the scene.")
+        self.intro.setObjectName("ChatSub")
+        self.intro.setAlignment(center)
+        self.intro.setWordWrap(True)
+        welcome.addWidget(self.intro)
+        welcome.addSpacing(9)
+        self.examples=W.QWidget()
+        self.examples.setMaximumWidth(490)
+        sample=W.QGridLayout(self.examples)
+        sample.setContentsMargins(0,0,0,0)
+        sample.setSpacing(8)
+        pairs=([("본 이름 번역","본 이름만 영어로 번역해 줘"),("선택한 본에 FK 추가","선택한 본에만 FK 컨트롤러 추가해 줘"),
+                ("전체 리깅","팔은 IK, 다리는 FK로 전체 세팅"),("머리카락 오버랩","머리카락 오버랩 강도 40 루프")] if ko else
+               [("Translate bones","Translate bone names only"),("Add selected FK","Add FK to selected joints only"),
+                ("Full rig","Full setup with arms IK, legs FK"),("Hair overlap","Hair overlap strength 40 loop")])
+        for i,(label,q) in enumerate(pairs):
+            btn=W.QPushButton("↗    "+label)
+            btn.setObjectName("Hint")
+            btn.setMinimumHeight(42)
+            btn.setToolTip(q)
+            btn.clicked.connect(lambda _on=False,t=q:self._example(t))
+            sample.addWidget(btn,i//2,i%2)
+        sample.setColumnStretch(0,1)
+        sample.setColumnStretch(1,1)
+        wrap=row()
+        wrap.addStretch(1)
+        wrap.addWidget(self.examples,12)
+        wrap.addStretch(1)
+        welcome.addLayout(wrap)
+        welcome.addStretch(4)
+        self.log=Log()
+        self.log.setObjectName("Conversation")
+        self.log.setMinimumHeight(98)
+        self.log.document().setDocumentMargin(10)
+        self.log.hide()
+        lay.addWidget(self.greeting,1)
+        lay.addWidget(self.log,1)
+        self.plan_box=W.QFrame()
+        self.plan_box.setObjectName("ChatPlan")
+        plans=W.QVBoxLayout(self.plan_box)
+        plans.setContentsMargins(9,5,9,7)
+        plans.setSpacing(2)
+        self.plan_toggle=small("",self._toggle_plan)
+        self.plan_toggle.setCheckable(True)
+        self.plan_toggle.setChecked(True)
+        self.plan_toggle.setStyleSheet("text-align:left;font-weight:bold;")
+        plans.addWidget(self.plan_toggle)
+        self.plan_scroll=W.QScrollArea()
+        self.plan_scroll.setWidgetResizable(True)
+        self.plan_scroll.setFrameShape(qt_enum(W.QFrame,"Shape","NoFrame"))
+        self.plan_scroll.setStyleSheet("QScrollArea,QWidget#TaskList {background:transparent;}")
+        plan_list=W.QWidget()
+        plan_list.setObjectName("TaskList")
+        self.plan_lay=W.QVBoxLayout(plan_list)
+        self.plan_lay.setContentsMargins(7,3,7,3)
+        self.plan_lay.setSpacing(4)
+        self.plan_scroll.setWidget(plan_list)
+        plans.addWidget(self.plan_scroll)
+        lay.addWidget(self.plan_box)
+        self._plan_text=""
+        self.plan_box.hide()
+        self.now=W.QLabel("")
+        self.now.setTextFormat(qt_enum(QtCore.Qt,"TextFormat","PlainText"))
+        self.now.setSizePolicy(qt_enum(W.QSizePolicy,"Policy","Ignored"),qt_enum(W.QSizePolicy,"Policy","Preferred"))
+        self.bar=W.QProgressBar()
         self.bar.setTextVisible(False)
-        self.bar.setFixedHeight(6)
-        v.addWidget(self.now)
-        v.addWidget(self.bar)
-        self.log = Log()
-        v.addWidget(self.log)
-        self.picker_btn = b._btn(T("Open the picker"), lambda: b.go("picker"))
+        self.bar.setFixedHeight(3)
+        lay.addWidget(self.now)
+        lay.addWidget(self.bar)
+        self.picker_btn=small(T("Open the picker"),lambda:b.go("picker"))
         self.picker_btn.hide()
-        v.addWidget(self.picker_btn)
-        self.thoughts = b._check(T("Show what the AI is thinking"), bool(self.memory.get("thoughts", False)))
-        v.addWidget(self.thoughts)
-        self.more = QtWidgets.QLineEdit()
-        self.more.setPlaceholderText(T("Ask for more, for example: make the controls bigger"))
-        self.more_btn = b._btn(T("Continue"), self._continue)
-        self.more_row = self._line("", self.more, self.more_btn)
-        v.addWidget(self.more_row)
-        lay.addWidget(self.view)
-        self.view.hide()
-        self.more_row.hide()
+        lay.addWidget(self.picker_btn)
+        self.provider=NoWheelComboBox()
+        for provider in BACKENDS:
+            self.provider.addItem(provider.title,provider.key)
+        self.model=NoWheelComboBox()
+        self.model.setEditable(True)
+        self.model.setInsertPolicy(qt_enum(W.QComboBox,"InsertPolicy","NoInsert"))
+        self.model.setToolTip(T("Type a part of the name to search. A name that is not in the list works as well."))
+        search=self.model.completer()
+        search.setFilterMode(qt_enum(QtCore.Qt,"MatchFlag","MatchContains"))
+        search.setCompletionMode(qt_enum(W.QCompleter,"CompletionMode","PopupCompletion"))
+        for menu in (self.model,self.provider):
+            menu.setMinimumContentsLength(6)
+            menu.setSizeAdjustPolicy(qt_enum(W.QComboBox,"SizeAdjustPolicy","AdjustToMinimumContentsLengthWithIcon"))
+            menu.setObjectName("ChatChoice")
+        self.effort=NoWheelComboBox()
+        self.effort.setToolTip(T("How long the AI thinks before it acts. Higher is slower and uses more of your limit."))
+        self.refresh=small("↻",self.look,T("Look again for installed programs and their models"))
+        self.refresh.setFixedWidth(30)
+        self.settings_btn=small("모델 설정" if ko else "Options",self._toggle_settings)
+        self.settings_btn.setCheckable(True)
+        self.options_card=W.QFrame()
+        self.options_card.setObjectName("ChatOptions")
+        opt=W.QVBoxLayout(self.options_card)
+        opt.setContentsMargins(10,9,10,9)
+        opt.setSpacing(6)
+        self.url=W.QLineEdit()
+        self.url.setPlaceholderText(services.Custom.url)
+        self.url_row=self._line(T("Address"),self.url)
+        self.key=W.QLineEdit()
+        self.key.setEchoMode(qt_enum(W.QLineEdit,"EchoMode","Password"))
+        self.key_save=b._btn(T("Save key"),self._save_key)
+        self.key_drop=b._btn(T("Delete key"),self._drop_key)
+        self.key_row=self._line(T("API key"),self.key,self.key_save,self.key_drop)
+        self.model_state=W.QLabel()
+        self.model_state.setWordWrap(True)
+        self.get_weights=b._btn("모델 다운로드 ↗" if ko else "Download ↗",self._download_model)
+        self.load_weights=b._btn("모델 불러오기…" if ko else "Load model…",self._load_model)
+        self.weights_row=self._line("",self.model_state,self.get_weights,self.load_weights)
+        self.local_task=NoWheelComboBox()
+        for name in local_plan.LABELS:
+            if name!="clean":
+                self.local_task.addItem(local_plan.label(name,ko),name)
+        self.local_row=self._line("로컬 작업" if ko else "Local task",self.local_task)
+        for r in (self.url_row,self.key_row,self.weights_row,self.local_row):
+            opt.addWidget(r)
+        tune=row()
+        self.effort_title=W.QLabel()
+        self.effort_title.setMinimumWidth(72)
+        tune.addWidget(self.effort_title)
+        tune.addWidget(self.effort,1)
+        self.picker=b._check(T("Make the picker too"),bool(self.memory.get("picker",False)))
+        tune.addWidget(self.picker)
+        opt.addLayout(tune)
+        self.thoughts=b._check(T("Show what the AI is thinking"),bool(self.memory.get("thoughts",False)))
+        opt.addWidget(self.thoughts)
+        self.local_note=b._note("변경 전 계획을 확인하세요. 빈 요청은 전체 세팅입니다." if ko else
+                                "Review edits before applying. Blank requests use full setup.")
+        opt.addWidget(self.local_note)
+        lay.addWidget(self.options_card)
+        self.options_card.hide()
+        self.privacy=b._note(T("Names of bones, morphs, textures and files are sent to the AI service you choose. The model itself stays on this computer. The rig uses the options of the Quick Menu page."))
+        lay.addWidget(self.privacy)
+        self.file=W.QLineEdit(self)
+        self.file.hide()
+        self.attached=W.QLabel()
+        self.attached.setTextFormat(qt_enum(QtCore.Qt,"TextFormat","PlainText"))
+        self.attached.setSizePolicy(qt_enum(W.QSizePolicy,"Policy","Ignored"),qt_enum(W.QSizePolicy,"Policy","Preferred"))
+        remove=small("×",self.file.clear,"첨부 해제" if ko else "Remove attachment")
+        remove.setFixedWidth(28)
+        self.file_row=self._line(T("Character"),self.attached,remove)
+        self.file_row.hide()
+        self.file.textChanged.connect(lambda t:self.file_row.setVisible(bool(t)))
+        self.file.textChanged.connect(lambda t:self.attached.setText(job.file_name(t)))
+        lay.addWidget(self.file_row)
+        self.composer=W.QFrame()
+        self.composer.setObjectName("ChatInput")
+        composer=row(self.composer)
+        composer.setContentsMargins(9,8,9,8)
+        self.browse=small("＋",self._browse,T("Choose the character"))
+        self.browse.setObjectName("Attach")
+        self.wish=QtWidgets.QPlainTextEdit()
+        self.wish.setObjectName("Ask")
+        self.wish.setFixedHeight(42)
+        self.wish.setTabChangesFocus(True)
+        self.wish.installEventFilter(self)
+        self.wish.textChanged.connect(self._grow)
+        self._wish_hint="메시지를 입력하세요" if ko else "Type a message"
+        self._effort_tip=self.effort.toolTip()
+        self._model_tip=self.model.toolTip()
+        self.start_btn=b._btn("↑",self._send,tip="전송  Enter" if ko else "Send  Enter")
+        self.start_btn.setObjectName("Send")
+        self.stop_btn=b._btn("■",self.stop,tip=T("Stop"))
+        self.stop_btn.setObjectName("Halt")
+        for btn in (self.browse,self.start_btn,self.stop_btn):
+            btn.setFixedSize(29,29)
+            btn.setAccessibleName(btn.toolTip())
+        composer.addWidget(self.browse)
+        composer.addWidget(self.wish,1)
+        composer.addWidget(self.start_btn)
+        composer.addWidget(self.stop_btn)
+        lay.addWidget(self.composer)
+        footer=row()
+        footer.addWidget(self.provider,4)
+        footer.addWidget(self.model,5)
+        footer.addWidget(self.settings_btn)
+        footer.addWidget(self.refresh)
+        lay.addLayout(footer)
         self._show_running(False)
+        self.local_task.currentIndexChanged.connect(lambda *_:self._hint())
 
         self.provider.currentIndexChanged.connect(lambda *_a: self._provider_changed())
         self.model.currentIndexChanged.connect(lambda *_a: self._model_changed())
         self.model.lineEdit().editingFinished.connect(self._model_changed)
         self.effort.currentIndexChanged.connect(lambda *_a: self._remember())
         self.url.editingFinished.connect(self._url_changed)
-        self.refresh.clicked.connect(lambda *_a: self.look())
+
         self.thoughts.toggled.connect(lambda *_a: self._remember())
         self.picker.toggled.connect(lambda *_a: self._remember())
-        self.more.returnPressed.connect(self.more_btn.click)
+
+    def _toggle_plan(self):
+        expanded=self.plan_toggle.isChecked()
+        self.plan_scroll.setVisible(expanded)
+        self.plan_box.setFixedHeight(self.plan_toggle.sizeHint().height()+15+(self.plan_scroll.height() if expanded else 0))
+        self.plan_toggle.setText(("⌄  " if expanded else "›  ")+self._plan_text)
+
+    def _toggle_settings(self):
+        self.options_card.setVisible(self.settings_btn.isChecked())
+
+    def _grow(self):
+        lines=max(1,self.wish.document().size().height())
+        self.wish.setFixedHeight(int(min(110,max(42,lines*self.wish.fontMetrics().height()+19))))
+
+    def eventFilter(self, obj, event):
+        if obj is getattr(self,"wish",None):
+            kind=event.type()
+            E=QtCore.QEvent
+            if kind in (qt_enum(E,"Type","FocusIn"),qt_enum(E,"Type","FocusOut")):
+                self.composer.setProperty("active",kind==qt_enum(E,"Type","FocusIn"))
+                self.composer.style().unpolish(self.composer)
+                self.composer.style().polish(self.composer)
+            elif kind==qt_enum(E,"Type","KeyPress") and event.key() in (
+                    qt_enum(QtCore.Qt,"Key","Key_Return"),qt_enum(QtCore.Qt,"Key","Key_Enter")):
+                if not (event.modifiers() & qt_enum(QtCore.Qt,"KeyboardModifier","ShiftModifier")):
+                    if not event.isAutoRepeat() and self.job is None:
+                        self.start_btn.click()
+                    return True
+        return super(AiPanel,self).eventFilter(obj,event)
+
+    def _hint(self):
+        ko=language()=="ko"
+        if self.backend is local.LOCAL and self.local_task.currentData()!="auto":
+            hint=self.local_task.currentText()
+        elif self._has_chat:
+            hint="이어서 요청하세요" if ko else "Ask a follow-up"
+        else:
+            hint="메시지를 입력하세요   ·   Shift+Enter 줄바꿈" if ko else "Message   ·   Shift+Enter for a new line"
+        self.wish.setPlaceholderText(hint)
+
+    def _new_chat(self):
+        if self.job is not None:
+            return
+        self._has_chat=False
+        self._options={}
+        self._summary=""
+        self._qa=[]
+        self.job_character=""
+        self.log.reset()
+        self.log.hide()
+        self.greeting.show()
+        self.file.clear()
+        self.wish.clear()
+        self.local_task.setCurrentIndex(0)
+        self.plan_box.hide()
+        self.picker_btn.hide()
+        self._hint()
+        self.wish.setFocus()
+
+    def _send(self):
+        if self.job is not None:
+            return
+        text=self.wish.toPlainText().strip()
+        has_file=bool(self.file.text().strip())
+        if not text and not has_file and self.local_task.currentData()=="auto" and self._has_chat:
+            self.wish.setFocus()
+            return
+        if self._has_chat and not has_file and text and self.job_character and (
+                self.backend is not local.LOCAL or self.local_task.currentData()=="auto"):
+            self._continue()
+        else:
+            self._start()
+
+    def _chat_turn(self,request,options):
+        self._has_chat=True
+        self.greeting.hide()
+        self.log.show()
+        self.plan_toggle.setChecked(True)
+        self._toggle_plan()
+        self.settings_btn.setChecked(False)
+        self._toggle_settings()
+        ko=language()=="ko"
+        title=request or (self.local_task.currentText() if self.backend is local.LOCAL and
+                         self.local_task.currentData()!="auto" else ("전체 세팅" if ko else "Full setup"))
+        if options.get("file"):
+            title=job.file_name(options["file"].split("|")[0])+"   ·   "+title
+        self.log.speaker("나" if ko else "You",True)
+        self.log.message(title)
+        self.log.speaker(self.backend.title,False)
+        self.wish.clear()
+        self._last_query=request
+        self._hint()
+
+
 
     @staticmethod
     def _line(label, field, *buttons):
@@ -433,7 +695,11 @@ class AiPanel(QtWidgets.QGroupBox):
 
     def look(self):
         self._forget_models()
-        self.finder.look()
+        if self.backend is local.LOCAL:
+            self._installed = self._installed or {}
+        else:
+            self._installed = None
+            self.finder.look()
         self._provider_changed(remember=False)
 
     def _found(self, installed):
@@ -441,7 +707,7 @@ class AiPanel(QtWidgets.QGroupBox):
         for i, p in enumerate(BACKENDS):
             if p.key in installed:
                 self.provider.setItemText(i, p.title + ("" if installed[p.key] else "  ({})".format(T("not installed"))))
-        if not self.memory.get("provider"):  # first time: take one that is there
+        if not self.memory.get("provider") and self.backend is not local.LOCAL:
             here = next((i for i, p in enumerate(BACKENDS) if installed.get(p.key)), None)
             if here is not None:
                 self.provider.setCurrentIndex(here)
@@ -450,6 +716,31 @@ class AiPanel(QtWidgets.QGroupBox):
 
     def _provider_changed(self, remember=True):
         p = self.backend
+        here, ko = p is local.LOCAL, language() == "ko"
+        if self._chat_provider!=p.key:
+            if self._chat_provider is not None:
+                self._new_chat()
+            self._chat_provider=p.key
+            self.settings_btn.setChecked(self._is_service())
+            self._toggle_settings()
+        self.effort_title.setText(("CPU 사용량" if ko else "CPU load") if here else T("Reasoning effort"))
+        self.local_row.setVisible(here)
+        self.weights_row.setVisible(here and local.local_cpu.supported())
+        self.settings_btn.setText(("모델 설치" if ko else "Get model") if here and local.local_cpu.supported() and not local.local_cpu.available() else ("모델 설정" if ko else "Options"))
+        self.local_note.setVisible(here)
+        self.examples.setVisible(here)
+        self.privacy.setVisible(not here)
+        self.thoughts.setVisible(not here)
+        self.model.lineEdit().setReadOnly(here)
+        self._hint()
+        self.effort.setToolTip(("CPU 스레드 상한 2 / 4 / 8" if ko else "CPU thread limit 2 / 4 / 8")
+                               if here else self._effort_tip)
+        self.model.setToolTip(("자동은 여유 메모리 4 GiB 미만에서 경량 모드로 전환합니다." if ko else
+            "Auto switches to Lite below 4 GiB free RAM.") if here else self._model_tip)
+        if here:
+            self._models[p.key] = p.models(ko)
+        elif self._installed == {}:
+            self.finder.look()
         self.url_row.setVisible(p.key == "custom")
         self.key_row.setVisible(self._is_service())
         self.key.clear()
@@ -489,10 +780,12 @@ class AiPanel(QtWidgets.QGroupBox):
         wanted = (self.memory.get("models") or {}).get(p.key, "")
         box.blockSignals(True)
         box.clear()
-        if not self._is_service():
+        if p is local.LOCAL and wanted not in [m.id for m in rows]:
+            wanted = "auto"
+        if not self._is_service() and p is not local.LOCAL:
             box.addItem(T("Default of the program"), "")
         for m in rows:
-            box.addItem(m.label if m.label == m.id else "{}  ·  {}".format(m.label, m.id), m.id)
+            box.addItem(m.label if p is local.LOCAL or m.label == m.id else "{}  ·  {}".format(m.label, m.id), m.id)
         at = box.findData(wanted) if wanted else -1
         if at < 0 and not wanted:
             at = next((i for i in (box.findData(m) for m in PREFERRED) if i >= 0), 0) if rows or not self._is_service() \
@@ -524,6 +817,14 @@ class AiPanel(QtWidgets.QGroupBox):
         box.blockSignals(True)
         box.clear()
         usual = row.default if row is not None else ""
+        if self.backend is local.LOCAL:
+            box.addItem(T("Default") if levels else "—", "")
+            for key, count in zip(levels, (2,4,8)):
+                box.addItem(("최대 %d개" if language()=="ko" else "Up to %d") % count, key)
+            box.setCurrentIndex(max(0,box.findData(wanted)))
+            box.setEnabled(bool(levels) and self.job is None)
+            box.blockSignals(False)
+            return
         box.addItem(T("Default") + (" ({})".format(T(EFFORT.get(usual, usual))) if usual else ""), "")
         for e in levels:
             box.addItem("{} ({})".format(T(EFFORT[e]), e) if e in EFFORT else e, e)
@@ -533,6 +834,8 @@ class AiPanel(QtWidgets.QGroupBox):
 
     def _model_changed(self):
         self._fill_efforts()
+        if self.backend is local.LOCAL:
+            self._show_state()
         self._remember()
 
     def _url_changed(self):
@@ -551,7 +854,18 @@ class AiPanel(QtWidgets.QGroupBox):
     def _show_state(self, error=""):
         p = self.backend
         link = '<a style="color:#8fb9e0" href="{0}">{0}</a>'.format(p.site) if p.site else ""
-        if self._is_service():
+        if p is local.LOCAL:
+            ko = language()=="ko"
+            mode = self.model_id()
+            loaded = local.local_cpu.available()
+            status = ("사용 가능" if ko else "Ready") if loaded else ("선택 설치" if ko else "Optional")
+            self.model_state.setText("Qwen3 4B  ·  %s  ·  2.5 GB" % status)
+            lite = mode=="lite" or mode=="auto" and not local.local_cpu.enough_memory()
+            engine = ("경량 엔진" if ko else "Lite") if lite else "Qwen3 4B"
+            text = ('<b style="color:#7fcfb4">●  %s</b> &nbsp;·&nbsp; %s &nbsp;·&nbsp; %s' %
+                    ("오프라인" if ko else "Offline", engine,
+                     "API 키 및 GPU 불필요" if ko else "No API key or GPU needed"))
+        elif self._is_service():
             where = keys.where(p.key)
             self.key.setPlaceholderText({
                 "saved": T("Saved. Type a new key to replace it."),
@@ -592,14 +906,56 @@ class AiPanel(QtWidgets.QGroupBox):
         self._show_state()
         self.box._toast(T("Key deleted."))
 
+    def _download_model(self):
+        ko = language()=="ko"
+        ok, cancel = ("브라우저 열기", "취소") if ko else ("Open browser", "Cancel")
+        msg = ("Hugging Face에서 Unsloth의 Qwen3 4B 모델을 받습니다. 약 2.5 GB입니다.\n"
+               "브라우저가 외부 사이트에 연결됩니다. 플러그인은 씬이나 요청을 보내지 않습니다.\n"
+               "다운로드가 끝나면 ‘모델 불러오기’에서 GGUF 파일을 고르세요." if ko else
+               "Download Unsloth Qwen3 4B from Hugging Face (2.5 GB).\n"
+               "Your browser will connect to the site. The plugin sends no scene or request text.\n"
+               "Choose Load model and select the downloaded GGUF file.")
+        if cmds.confirmDialog(title="BONE2CTRL Local AI", message=msg, button=[ok,cancel],
+                              defaultButton=ok, cancelButton=cancel, dismissString=cancel)==ok:
+            if not QtGui.QDesktopServices.openUrl(QtCore.QUrl(local.local_cpu.DOWNLOAD)):
+                raise RuntimeError("브라우저를 열 수 없습니다. / Cannot open the browser.")
+
+    def _load_model(self):
+        ko = language()=="ko"
+        path,_ = QtWidgets.QFileDialog.getOpenFileName(
+            self,"Qwen3-4B-Instruct-2507 Q4_K_M","","GGUF (*.gguf)")
+        if not path:
+            return
+        dlg = QtWidgets.QProgressDialog("모델 복사 및 SHA-256 검증 중" if ko else "Copying and verifying SHA-256",
+                                        "취소" if ko else "Cancel",0,100,self)
+        dlg.setWindowTitle("BONE2CTRL Local AI")
+        dlg.setWindowModality(qt_enum(QtCore.Qt,"WindowModality","ApplicationModal"))
+        dlg.setMinimumDuration(0)
+        dlg.setValue(0)
+        def tick(n):
+            if n!=dlg.value():
+                dlg.setValue(n)
+            return not dlg.wasCanceled()
+        try:
+            if not local.local_cpu.install_model(path,tick):
+                return
+        finally:
+            dlg.hide()
+            dlg.deleteLater()
+        self._provider_changed(remember=False)
+        self.model.setCurrentIndex(self.model.findData("auto"))
+        self._show_state()
+        self._remember()
+
     def _browse(self):
         from .mmd_studio import formats
         start = os.path.dirname(self.file.text().split("|")[0]) or self.memory.get("folder", "")
         paths, _filter = QtWidgets.QFileDialog.getOpenFileNames(self, T("Choose the character"), start, formats.FILE_FILTER)
         if paths:
             self.file.setText("|".join(paths) if all(p.lower().endswith(".uemodel") for p in paths) else paths[0])
-            self.memory["folder"] = os.path.dirname(paths[0])
-            self._remember()
+            if self.backend is not local.LOCAL:
+                self.memory["folder"] = os.path.dirname(paths[0])
+                self._remember()
 
     # -- running --------------------------------------------------------------------------------------
     def _check_choice(self):
@@ -619,7 +975,19 @@ class AiPanel(QtWidgets.QGroupBox):
         path = self.file.text().strip().strip('"')
         options = self.box._ai_options()
         options.update(file="", paths=[], character="")
-        if path:
+        if self.backend is local.LOCAL and local_plan.motion_request(self.wish.toPlainText(),self.local_task.currentData()):
+            if path:
+                raise RuntimeError("파일을 비우고 체인을 선택하세요." if language()=="ko" else "Clear the file and select the chain.")
+        elif self.backend is local.LOCAL and (self.local_task.currentData()=="advice" or
+                not path and self.local_task.currentData()=="auto" and local_plan.question(self.wish.toPlainText())):
+            self.local_task.setCurrentIndex(self.local_task.findData("advice"))
+            people = [p for p in character.find() if p]
+            if people:
+                mine = character.choose(people=people)
+                options["character"] = cmds.ls(character.top_of(mine), uuid=True)[0]
+        elif path:
+            if self.backend is local.LOCAL:
+                local.validate_path(path)
             missing = [f for f in path.split("|") if not os.path.isfile(f)]
             if missing and not os.path.isdir(path):
                 raise RuntimeError(T("There is no such file: {}").format(missing[0]))
@@ -627,15 +995,19 @@ class AiPanel(QtWidgets.QGroupBox):
             options["file"] = "" if os.path.isdir(path) else path
         else:
             people = [p for p in character.find() if p]
+            if not people and self.backend is local.LOCAL and self.local_task.currentData()=="auto" and self.wish.toPlainText().strip():
+                self.local_task.setCurrentIndex(self.local_task.findData("advice"))
+                self._summary=""
+                self._run(options,self.wish.toPlainText().strip(),"")
+                return
             if not people:
                 raise RuntimeError(T("There is no character in the scene. Choose a character file first."))
             mine = character.choose(people=people)  # asks for one when it is not clear
-            if not self._agree(mine, options):
+            if self.backend is not local.LOCAL and not self._agree(mine, options):
                 return
             options["character"] = cmds.ls(character.top_of(mine), uuid=True)[0]
-            options["paths"] = self._model_files(mine)
+            options["paths"] = self._model_files(mine, local_only=self.backend is local.LOCAL)
         self._summary = ""
-        self.log.reset()
         self._run(options, self.wish.toPlainText().strip(), "")
 
     def _agree(self, mine, options):
@@ -658,7 +1030,7 @@ class AiPanel(QtWidgets.QGroupBox):
         return True
 
     @staticmethod
-    def _model_files(joints):
+    def _model_files(joints, local_only=False):
         """Where the character came from, to look for missing textures there."""
         import json
         from .mmd_studio import maya_textures
@@ -668,24 +1040,50 @@ class AiPanel(QtWidgets.QGroupBox):
                 path = json.loads(cmds.getAttr(node + ".mmdModernModel") or '""')
             except (ValueError, TypeError, RuntimeError):
                 continue
+            if local_only and (not isinstance(path, str) or not all(local.local_path(p) for p in path.split("|"))):
+                continue
             if path and path not in out and os.path.isdir(os.path.dirname(path.split("|")[0])):
                 out.append(path)
         return out
 
     def _continue(self):
-        text = self.more.text().strip()
+        text = self.wish.toPlainText().strip()
         if not text:
             raise RuntimeError(T("Write what the AI should do next."))
         self._check_choice()
         options = dict(self._options, file="", may_replace_rig=True, only_check=False, note="")
         options.update({k: v for k, v in self.box._ai_options().items()})
         options["character"] = self.job_character or options.get("character", "")
-        self.more.clear()
-        self.log.line(("❯  " + text, "note", True))
         self._run(options, text, self._summary or "(no report)")
+
+    def _example(self, text):
+        self.local_task.setCurrentIndex(0)
+        self.wish.setPlainText(text)
+        self.wish.setFocus()
+
+    def _confirm_local(self, preview):
+        ok, cancel = (("실행", "취소") if language()=="ko" else ("Apply", "Cancel"))
+        return cmds.confirmDialog(title=local.LOCAL.title, message=preview, icon="question",
+                                  button=[ok, cancel], defaultButton=ok, cancelButton=cancel, dismissString=cancel) == ok
 
     def _run(self, options, request, earlier):
         p = self.backend
+        if p is local.LOCAL:
+            picked = cmds.ls(selection=True, long=True, type="joint") or []
+            options.update(local_task="auto" if earlier else self.local_task.currentData(),
+                           local_confirm=self._confirm_local, local_picker=self.picker.isChecked(),
+                           local_built=False, local_joints=cmds.ls(picked, uuid=True) if picked else [],
+                           may_replace_rig=False)
+            if local_plan.motion_request(request,options["local_task"]):
+                from .motion_ot.bridge import play_range
+                nodes = cmds.ls(selection=True, long=True, type="transform") or []
+                options.update(local_chain=cmds.ls(nodes,uuid=True) if nodes else [],local_range=play_range())
+            elif earlier and not options.get("character") and self.local_task.currentData()=="advice":
+                options["local_task"] = "advice"
+            elif earlier and not options.get("character"):
+                raise RuntimeError(T("There is no character in the scene. Choose a character file first."))
+        if p is local.LOCAL:
+            options["local_chat"]=list(self._qa)
         self._options = options
         request = "\n".join(t for t in (options.get("note"), request) if t)
         service = self._is_service()
@@ -698,8 +1096,7 @@ class AiPanel(QtWidgets.QGroupBox):
         self.job.over.connect(self._over)
         self._began, self._doing, self._percent = time.time(), T("Starting {}…").format(p.title), None
         self.log.begin()
-        self.view.show()
-        self.more_row.hide()
+        self._chat_turn(request,options)
         self.picker_btn.hide()
         self._show_running(True)
         self.busy.emit(True)
@@ -724,9 +1121,14 @@ class AiPanel(QtWidgets.QGroupBox):
 
     def _show_running(self, on):
         for w in (self.provider, self.model, self.effort, self.refresh, self.url_row, self.key_row, self.file, self.browse,
-                  self.wish, self.picker, self.start_btn):
+                  self.wish, self.picker, self.start_btn, self.local_row, self.weights_row, self.examples):
             w.setEnabled(not on)
+        self.start_btn.setVisible(not on)
+        self.stop_btn.setVisible(on)
         self.stop_btn.setEnabled(on)
+        self.fresh.setEnabled(not on)
+        self.settings_btn.setEnabled(not on)
+        self.file_row.setEnabled(not on)
         self.now.setVisible(on)
         self.bar.setVisible(on)
 
@@ -741,7 +1143,8 @@ class AiPanel(QtWidgets.QGroupBox):
         elif kind == "progress":
             self._percent = e["percent"]
         elif kind in ("more", "text"):
-            self.log.stream(e["text"])
+            if self.backend is not local.LOCAL:
+                self.log.stream(e["text"])
             self._doing = T("Writing…")
         elif kind == "think":
             self._doing = T("Thinking…")
@@ -761,6 +1164,10 @@ class AiPanel(QtWidgets.QGroupBox):
                 w.hide()
                 w.deleteLater()
         self.plan_box.setVisible(bool(steps))
+        count=sum(1 for step in steps if step["status"]=="completed")
+        self._plan_text=("작업 단계" if language()=="ko" else "Steps")+"    %d / %d" % (count,len(steps))
+        self.plan_scroll.setFixedHeight(min(145,10+len(steps)*(self.fontMetrics().height()+5)))
+        self._toggle_plan()
         for s in steps:
             lbl = QtWidgets.QLabel("{}  {}".format(MARK[s["status"]], s["title"]))
             lbl.setTextFormat(qt_enum(QtCore.Qt, "TextFormat", "PlainText"))
@@ -790,31 +1197,45 @@ class AiPanel(QtWidgets.QGroupBox):
         left = problem_texts(check.get("problems"))
         if r["finished"]:
             self._summary = r["summary"]
-            self.log.line(("✔  " + T("Done in {}").format(took), "done", True))
-            self.log.stream(r["summary"])
+            answer=self._options.pop("local_answer",None)
+            if answer:
+                self._qa=(self._qa+[(self._last_query[:180],answer[:280])])[-2:]
+                self.plan_box.hide()
+            else:
+                self._qa=[]
+                self.log.line(("✔  " + T("Done in {}").format(took), "done", True))
+            self.log.stream(answer or r["summary"])
             self.log.end()
             if left:
                 self.log.line((T("Still open: {}").format(" · ".join(left)), "run"))
             elif check.get("passed"):
                 self.log.line((T("Final check: {} tests, no problems").format(len(check["passed"])), "done"))
-            if self.picker.isChecked():
+            if self.picker.isChecked() and (self.backend is not local.LOCAL or self._options.get("local_built")):
                 self._make_picker()
             self.box._toast(T("The AI is done.") if not left else T("The AI is done. Some points are still open."))
         elif r["stopped"]:
             self._summary = r["summary"] or "The user stopped the run."
+            self._options.pop("local_answer",None)
             self.log.line(("■  " + T("Stopped. What was done so far stays; Ctrl+Z takes it back step by step."), "run", True))
             self.box._toast(T("The AI was stopped."))
         else:
             self._summary = r["summary"]
+            self._options.pop("local_answer",None)
             unfinished = r["error"] == "unfinished"
             self.log.line(("✘  " + (T("The AI ended before the job was finished. Another model or a higher effort may do "
                                       "better.") if unfinished else T("The AI could not go on: {}").format(r["error"][:600])),
                            "failed", True))
-            if not unfinished and not self._is_service() and _ACCOUNT.search(r["error"]):
+            if not unfinished and self.backend is not local.LOCAL and not self._is_service() and _ACCOUNT.search(r["error"]):
                 self.log.line((T("If it is about signing in, open {} once in a terminal and sign in there.").format(
                     self.backend.title), "dim"))
             self.box._toast(T("The AI could not finish the job."))
-        self.more_row.show()
+        self.plan_toggle.setChecked(False)
+        self._toggle_plan()
+        if self.job_character or r["finished"]:
+            self.file.clear()
+        self.local_task.setCurrentIndex(0)
+        self._hint()
+        self.wish.setFocus()
 
     def _make_picker(self):
         """The rig is done: its buttons as well. Whatever goes wrong here leaves the rig alone."""

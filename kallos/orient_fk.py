@@ -109,7 +109,7 @@ def _collect_skin_bindings(joints):
             continue
         w_old = world_matrix(j)
         for dst_plug in conns:
-            # dst_plug looks like "skin_Evelyn.matrix[42]"
+            # dst_plug looks like "skin_character.matrix[42]"
             if ".matrix[" not in dst_plug:
                 continue
             sc = dst_plug.split(".")[0]

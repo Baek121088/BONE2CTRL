@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-BONE2CTRL - Drag & Drop Installer (Maya 2022 - 2027)                   Release v0.0.4
+BONE2CTRL - Drag & Drop Installer (Maya 2022 - 2027)                   Release v0.0.5
 
   1. Unzip the whole archive anywhere.
   2. Drag this file (install_drag_and_drop.py) into the Maya viewport.
@@ -26,21 +26,21 @@ import time
 
 from maya import cmds, mel
 
-VERSION = "0.0.4"
-VERSION_LABEL = "Release v0.0.4"
+VERSION = "0.0.5"
+VERSION_LABEL = "Release v0.0.5"
 INSTALL_FOLDER_NAME = "BONE2CTRL"
 PACKAGE = "kallos"
 ENTRY = "BONE2CTRL.py"
 SHELF_LABEL = "BONE2CTRL"
 OLD_SHELF_LABEL = "KALLOS"  # name of this tool up to KALLOS Beta v0.0.4
-SHELF_ANNOTATION = "BONE2CTRL " + VERSION_LABEL + " - MMD / VRM control rig toolbox · Picker · Apex Overlap"
-ICON = os.path.join(PACKAGE, "resources", "bone2ctrl_icon.png")
+SHELF_ANNOTATION = "BONE2CTRL " + VERSION_LABEL + " - MMD / VRM control rig toolbox · Picker · overlap"
+ICON = os.path.join(PACKAGE, "resources", "bone2ctrl_shelf.png")
 TOP_LEVEL_FILES = (
     ENTRY,
     "__init__.py",
     "install_drag_and_drop.py",
     "README.txt",
-    "CHANGELOG_v0.0.4.txt",
+    "CHANGELOG_v0.0.5.txt",
 )
 
 MESSAGES = {
@@ -208,7 +208,14 @@ def _package_files(src_dir):
 def _same_file(a, b):
     try:
         with open(a, "rb") as one, open(b, "rb") as two:
-            return one.read() == two.read()
+            if os.path.getsize(a) != os.path.getsize(b):
+                return False
+            while True:
+                first = one.read(1024 * 1024)
+                if first != two.read(1024 * 1024):
+                    return False
+                if not first:
+                    return True
     except (IOError, OSError):
         return False
 
