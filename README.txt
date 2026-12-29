@@ -1,7 +1,7 @@
 BONE2CTRL   /   LOCAL AI                                      한국어 · EN
 
 설치
-  1   BONE2CTRL_v0.0.7.zip 전체를 로컬 폴더에 풉니다.
+  1   BONE2CTRL_v0.0.8.zip 전체를 로컬 폴더에 풉니다.
   2   Maya 뷰포트에 BONE2CTRL_Install.py를 드래그합니다.
   3   AI 어시스턴트에서 BONE2CTRL Local AI를 선택합니다. 경량 모드는 바로 작동합니다.
       기존 CLI 4종과 API 3종은 그대로 사용할 수 있습니다.
@@ -142,7 +142,7 @@ ENGLISH
 
 ----
 
-BONE2CTRL Release v0.0.7  |  Autodesk Maya 2022-2027  |  Windows / macOS / Linux
+BONE2CTRL Release v0.0.8  |  Autodesk Maya 2022-2027  |  Windows / macOS / Linux
 =============================================================================
 MMD / VRM / UEModel 캐릭터 리깅 도구 (피커와 overlap 포함)
 MMD / VRM / UEModel control rig toolbox with a built-in Animation Picker and overlap.

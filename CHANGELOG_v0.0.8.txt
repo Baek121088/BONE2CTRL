@@ -1,0 +1,25 @@
+BONE2CTRL Release v0.0.8
+
+피커가 사라지지 않습니다
+마우스를 뷰포트로 옮기면 피커가 'Picker' 탭만 남기고 사라지던 문제를 고쳤습니다. 이제 피커는 계속 보이고, 단축키는 뷰포트에서 바로 먹습니다.
+Maya 창은 피커가 절반 이상 Maya 밖에 있을 때만 피커 앞으로 옵니다. 피커에 마우스를 올리면 다시 앞으로 옵니다.
+따로 떼어낸 뷰포트 창을 클릭해도 피커를 가리지 않습니다.
+
+텍스처 경고를 끌 수 있습니다
+없는 텍스처를 알리는 경고에 X 버튼이 생겼습니다. 다른 텍스처가 없어지면 다시 나옵니다.
+
+0.0.7 수정본을 다시 받은 분은 이미 같은 내용을 쓰고 있습니다.
+업데이트한 뒤에는 Maya를 다시 켜세요.
+
+----------------------------------------------------------------------
+
+The picker no longer disappears
+With the mouse on the viewport, the picker vanished and left only a Picker tab. Now it stays visible, and the hot keys work in the viewport at once.
+Maya's window comes in front of the picker only when at least half of the picker lies beside Maya. Move the mouse onto the picker and it is in front again.
+A torn off viewport does not cover the picker when you click it.
+
+The texture warning can be closed
+The warning about missing textures has an X. It comes back when other textures are missing.
+
+If you downloaded the revised 0.0.7, you already have these changes.
+Restart Maya after the update.

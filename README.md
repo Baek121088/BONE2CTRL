@@ -6,25 +6,25 @@ A control rig toolbox for MMD / VRM / UEModel characters in Autodesk Maya, with 
 애니메이션을 만든 캐릭터는 렌더링용으로 Blender와 Unreal Engine 5에 보낼 수 있습니다.
 The animated character can be sent to Blender and Unreal Engine 5 for rendering.
 
-**v0.0.7** · Maya 2022–2027 · Windows / macOS / Linux
+**v0.0.8** · Maya 2022–2027 · Windows / macOS / Linux
 
 ## 설치
 
-1. [Releases](../../releases/latest)에서 `BONE2CTRL_v0.0.7.zip`을 받아 압축을 풉니다.
+1. [Releases](../../releases/latest)에서 `BONE2CTRL_v0.0.8.zip`을 받아 압축을 풉니다.
 2. `BONE2CTRL_Install.py`를 Maya 뷰포트에 끌어다 놓습니다.
 3. 셸프에 생긴 BONE2CTRL 버튼으로 엽니다.
 
 소스에서 바로 설치하려면 이 저장소를 받은 뒤 `install_drag_and_drop.py`를 뷰포트에 끌어다 놓으세요.
-사용법과 문제 해결은 [README.txt](README.txt), 바뀐 점은 [CHANGELOG_v0.0.7.txt](CHANGELOG_v0.0.7.txt)에 있습니다.
+사용법과 문제 해결은 [README.txt](README.txt), 바뀐 점은 [CHANGELOG_v0.0.8.txt](CHANGELOG_v0.0.8.txt)에 있습니다.
 
 ## Install
 
-1. Download `BONE2CTRL_v0.0.7.zip` from [Releases](../../releases/latest) and unzip it.
+1. Download `BONE2CTRL_v0.0.8.zip` from [Releases](../../releases/latest) and unzip it.
 2. Drag `BONE2CTRL_Install.py` into the Maya viewport.
 3. Open it with the BONE2CTRL button on the shelf.
 
 To install from source, get this repository and drag `install_drag_and_drop.py` into the viewport instead.
-See [README.txt](README.txt) for usage and troubleshooting and [CHANGELOG_v0.0.7.txt](CHANGELOG_v0.0.7.txt) for changes.
+See [README.txt](README.txt) for usage and troubleshooting and [CHANGELOG_v0.0.8.txt](CHANGELOG_v0.0.8.txt) for changes.
 
 ## AI
 

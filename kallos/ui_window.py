@@ -87,8 +87,8 @@ from .ui_style import (
 
 WIN_NAME = "kallosWindow"
 PRODUCT = "BONE2CTRL"
-VERSION = "0.0.7"
-VERSION_LABEL = "Release v0.0.7"
+VERSION = "0.0.8"
+VERSION_LABEL = "Release v0.0.8"
 _WINDOW = {"ref": None}
 
 
