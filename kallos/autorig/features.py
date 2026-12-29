@@ -1252,6 +1252,25 @@ def _mocap_in(box, start=1, fingers=True):
     return {k: done[k] for k in ("controls", "first", "last", "missing")}
 
 
+@feature("export.program", "Blender · Unreal", "블렌더 · 언리얼로 내보내기", "Send to Blender or Unreal",
+         "The animated character with materials, for rendering. alembic keeps free stretch exactly, fbx keeps bones. The folder and "
+         "the Unreal project are those of the page Blender · Unreal.",
+         r"(?:블[렌랜]더|언리얼|\bblender|\bunreal|\bue\s?5).{0,20}(?:내보|보내|넘겨|옮겨|익스포트|export|send)|"
+         r"(?:export|send).{0,30}(?:blender|unreal|\bue\s?5)",
+         program=({"type": "string", "enum": ["blender", "unreal"]}, "", True),
+         file=({"type": "string", "enum": ["fbx", "alembic"]}, "Default: alembic with free stretch, else fbx", False))
+def _program(box, program, file=None):
+    from .. import render_export, settings
+    kept = settings.get("export") or {}
+    if file is None:
+        file = "alembic" if render_export.has_stretch() else "fbx"
+    done = render_export.export(program, kept.get("folder") or render_export.suggested_folder(),
+                                shape="exact" if file == "alembic" else "bones", size=render_export.life_size(render_export.height()),
+                                project=kept.get("project") or None, progress=box.progress)
+    return {"folder": done["folder"], "opens_in": os.path.basename(done["result"] or ""), "frames": done["frames"], "file": file,
+            "warnings": [w[:200] for w in done["warnings"]]}
+
+
 OVERLAP = {"hair": "hair", "bangs": "hair", "skirt": "skirt", "cloth": "skirt", "sleeve": "skirt", "cape": "skirt",
            "ribbon": "skirt", "belt": "skirt", "ear": "ear", "tail": "tail", "accessory": "charm", "flesh": "flesh"}
 
@@ -1292,7 +1311,8 @@ def _overlap(box, found, loop=False, first=None, last=None, **use):
 # -- the window -------------------------------------------------------------------------------------
 PAGES = {"import": "Import", "bones": "Bone Names", "fk": "FK Controls", "quick": "Quick Menu", "limbs": "Arms & Legs",
          "spine": "Spine & Head", "stretch": "Squash & Stretch", "face": "Face", "library": "Control Library", "mirror": "Mirror",
-         "style": "Control Style", "organize": "Organize", "picker": "Picker", "overlap": "Overlap", "mocap": "Motion Capture"}
+         "style": "Control Style", "organize": "Organize", "picker": "Picker", "overlap": "Overlap", "mocap": "Motion Capture",
+         "export": "Blender · Unreal"}
 
 
 @feature("picker.make", "Picker", "피커 만들기", "Make the picker", "Buttons for all controls of the character, placed by the built-in picker AI.",

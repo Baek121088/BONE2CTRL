@@ -1,7 +1,7 @@
 BONE2CTRL   /   LOCAL AI                                      한국어 · EN
 
 설치
-  1   BONE2CTRL_v0.0.6.zip 전체를 로컬 폴더에 풉니다.
+  1   BONE2CTRL_v0.0.7.zip 전체를 로컬 폴더에 풉니다.
   2   Maya 뷰포트에 BONE2CTRL_Install.py를 드래그합니다.
   3   AI 어시스턴트에서 BONE2CTRL Local AI를 선택합니다. 경량 모드는 바로 작동합니다.
       기존 CLI 4종과 API 3종은 그대로 사용할 수 있습니다.
@@ -89,6 +89,20 @@ BONE2CTRL   /   LOCAL AI                                      한국어 · EN
   Windows x64 이외 환경에서는 경량 모드를 사용하세요. 
   모델과 실행 파일 검증에 실패하면 원본 ZIP을 다시 확인하세요.
 
+블렌더 · 언리얼로 내보내기
+  5 내보내기 > 블렌더 · 언리얼에서 보낼 곳을 고르고 아래 큰 버튼을 누르세요. 씬은 바뀌지 않습니다.
+  Blender           재질까지 들어간 .blend 파일이 만들어집니다. 4.2 이상이 필요합니다.
+  Unreal Engine 5   프로젝트를 고르면 캐릭터, 재질, 레벨 시퀀스가 /Game/BONE2CTRL에 들어갑니다.
+                    먼저 언리얼에서 그 프로젝트를 닫으세요. 처음에는 몇 분 걸립니다. Esc로 멈출 수 있습니다.
+  다시 보내기       고쳐서 저장한 .blend와 언리얼에서 고친 재질, 레벨 시퀀스는 덮어쓰지 않습니다.
+  본과 표정 (FBX)   가볍고, 받은 프로그램에서 동작을 더 고칠 수 있습니다.
+  Alembic           보이는 모양을 프레임마다 저장합니다. 자유 스트레치가 있으면 이것을 쓰세요.
+  본이 아니라 디포머로 움직이는 메시는 FBX에서 달라질 수 있습니다. 다르면 알려 주니 Alembic으로 보내세요.
+  조명과 셰이더 효과는 옮기지 않습니다. 툰 셰이딩은 받은 프로그램에서 따로 만드세요.
+  AI에게 "블렌더로 내보내줘", "언리얼로 보내줘"라고 말해도 됩니다.
+  Export > Blender · Unreal sends the animated character with materials and a camera. The scene stays as it is.
+  Use Exact shape (Alembic) for free stretch and meshes moved by deformers. Lights and toon shading are not sent.
+
 오버랩 / overlap
   체인 시작점을 직접 선택하고 로컬 AI에 부위와 강도를 요청합니다. 루프는 명시할 때 켜집니다.
   예시  머리카락 오버랩 물리 끄고 강도 40 루프
@@ -128,7 +142,7 @@ ENGLISH
 
 ----
 
-BONE2CTRL Release v0.0.6  |  Autodesk Maya 2022-2027  |  Windows / macOS / Linux
+BONE2CTRL Release v0.0.7  |  Autodesk Maya 2022-2027  |  Windows / macOS / Linux
 =============================================================================
 MMD / VRM / UEModel 캐릭터 리깅 도구 (피커와 overlap 포함)
 MMD / VRM / UEModel control rig toolbox with a built-in Animation Picker and overlap.

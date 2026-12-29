@@ -621,7 +621,7 @@ def _fbx(command):
     return mel.eval(command)
 
 
-def _write_fbx(path, nodes):
+def _write_fbx(path, nodes, animation=False):
     if not cmds.pluginInfo("fbxmaya", q=True, loaded=True):
         cmds.loadPlugin("fbxmaya", quiet=True)
     _fbx("FBXPushSettings")
@@ -632,7 +632,7 @@ def _write_fbx(path, nodes):
                             ("IncludeChildren", 1), ("EmbeddedTextures", 0), ("BakeComplexAnimation", 0),
                             ("InAscii", 0)):
             _fbx("FBXExport{} -v {}".format(name, value))
-        _fbx("FBXProperty Export|IncludeGrp|Animation -v 0")
+        _fbx("FBXProperty Export|IncludeGrp|Animation -v {}".format(int(animation)))
         cmds.select(nodes, replace=True)
         _fbx('FBXExport -f "{}" -s'.format(path.replace("\\", "/")))
     finally:

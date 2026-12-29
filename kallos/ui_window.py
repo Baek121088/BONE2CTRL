@@ -86,8 +86,8 @@ from .ui_style import (
 
 WIN_NAME = "kallosWindow"
 PRODUCT = "BONE2CTRL"
-VERSION = "0.0.6"
-VERSION_LABEL = "Release v0.0.6"
+VERSION = "0.0.7"
+VERSION_LABEL = "Release v0.0.7"
 _WINDOW = {"ref": None}
 
 
@@ -118,6 +118,9 @@ NAV = (
         ("picker", "Picker", "Animation picker: click buttons to select controls. AI can lay the buttons out for you."),
         ("overlap", "overlap", "Select a chain, preview secondary motion, then bake to a layer or keys."),
         ("mocap", "Motion Capture", "Send the character to a motion capture tool and bring the motion back onto the controls."),
+    )),
+    ("5  Export", (
+        ("export", "Blender · Unreal", "Send the animated character to Blender or Unreal Engine 5 for rendering. This scene stays as it is."),
     )),
 )
 
@@ -410,6 +413,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             | qt_enum(QtCore.Qt, "WindowType", "WindowMaximizeButtonHint")
             | qt_enum(QtCore.Qt, "WindowType", "WindowCloseButtonHint")
         )
+        self.setFocusPolicy(qt_enum(QtCore.Qt, "FocusPolicy", "ClickFocus"))  # a click on empty ground leaves a field
         self.setMinimumSize(MIN_WIDTH, MIN_HEIGHT)
         self.S = settings.load()
         self.setFont(ui_font(12))
@@ -1036,6 +1040,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             "picker": (self._build_picker_page, self._open_picker),
             "overlap": (self._build_overlap_page, self._open_overlap),
             "mocap": (self._build_mocap_page, None),
+            "export": (self._build_export_page, lambda: self.export_page.refresh()),
         }
         self._page_meta = {}
         for _sec, pages in NAV + (("", TOP_PAGES),):
@@ -2666,6 +2671,12 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         if done["more_layers"]:
             msg += " · " + T("only the first take was used")
         self._toast(msg)
+
+    def _build_export_page(self):
+        from .ui_export import ExportPage
+
+        self.export_page = ExportPage(self)
+        return self.export_page.page
 
     # =========================================================================
     # Page: Control style

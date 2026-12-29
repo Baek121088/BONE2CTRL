@@ -1,0 +1,67 @@
+BONE2CTRL Release v0.0.7
+
+블렌더와 언리얼 엔진 5로 내보냅니다
+맨 아래에 5 내보내기 > 블렌더 · 언리얼이 생겼습니다. 애니메이션이 들어간 캐릭터를 렌더링용으로 보냅니다. 재질, 텍스처, 표정, 카메라가 함께 갑니다.
+지금 씬은 바뀌지 않습니다. 복사본을 만들어 내보낸 뒤 지웁니다.
+
+블렌더
+재질까지 들어간 .blend 파일이 만들어집니다. '블렌더로 열기'를 누르면 바로 열립니다. 블렌더 4.2 이상이 필요합니다.
+
+언리얼 엔진 5
+프로젝트를 고르면 캐릭터, 재질, 레벨 시퀀스가 /Game/BONE2CTRL에 들어갑니다. 먼저 언리얼에서 그 프로젝트를 닫아 주세요. 처음에는 몇 분 걸립니다.
+프로젝트를 고르지 않으면 파일만 만듭니다. 언리얼의 Tools > Execute Python Script로 폴더 안의 unreal_import.py를 실행하면 됩니다.
+
+다시 보내도 내가 고친 것은 남습니다
+애니메이션을 고쳐 다시 보내도, 블렌더에서 고쳐 저장한 .blend는 덮어쓰지 않고 새 파일을 따로 만듭니다(예: 이름_2.blend).
+Alembic으로 보냈다면 고쳐 둔 .blend의 동작도 새것으로 바뀝니다. 프레임 구간은 직접 맞추세요.
+언리얼에서 고친 재질, 텍스처, 레벨 시퀀스도 그대로 두고 캐릭터와 동작만 바꿉니다.
+
+두 가지 방식
+본과 표정(FBX)은 가볍고, 받은 프로그램에서 동작을 더 고칠 수 있습니다.
+보이는 모양 그대로(Alembic)는 프레임마다 모양을 저장합니다. 자유 스트레치도 그대로 남습니다. 자유 스트레치가 있으면 자동으로 선택됩니다.
+
+정확한지 스스로 확인합니다
+내보낸 결과를 Maya의 원본과 비교하고, 다르면 어느 메시가 몇 cm 다른지 알려 줍니다. 언리얼의 Alembic은 비교하지 않습니다.
+작은 MMD 캐릭터는 실제 사람 크기로 키워서 보냅니다. Maya와 같은 크기도 고를 수 있습니다.
+
+AI 어시스턴트
+"블렌더로 내보내줘", "언리얼로 보내줘"라고 말해도 됩니다. 폴더와 프로젝트는 내보내기 화면에서 고른 것을 씁니다.
+추론 강도(낮음, 보통, 높음, 최대 등)를 입력창 아래, 모델 이름 옆에서 바로 고릅니다. 모델이 지원하는 단계만 보입니다.
+첨부한 파일은 입력창 안에 카드로 따로 보이고, 보낸 뒤에도 말풍선과 나뉘어 표시됩니다.
+모델 목록은 버튼을 다시 누르면 닫힙니다. 다른 곳을 누르면 입력창의 파란 테두리가 사라집니다.
+
+업데이트한 뒤에는 Maya를 다시 켜세요.
+
+----------------------------------------------------------------------
+
+Export to Blender and Unreal Engine 5
+There is a new page at the bottom: 5 Export > Blender · Unreal. It sends the animated character for rendering, with materials, textures, expressions and a camera.
+Your scene stays as it is. Copies are exported and then deleted.
+
+Blender
+You get a .blend file with the materials in place. Open in Blender opens it right away. Blender 4.2 or newer is needed.
+
+Unreal Engine 5
+Choose a project, and the character, its materials and a level sequence are put into /Game/BONE2CTRL. Close that project in Unreal first. The first time takes some minutes.
+Without a project only the files are written. In Unreal, run unreal_import.py from the folder with Tools > Execute Python Script.
+
+What you changed stays when you send again
+A .blend that you changed and saved is not overwritten. The new one gets a name of its own, such as name_2.blend.
+With Alembic, the motion in the file you changed becomes the new one as well. Set its frame range yourself.
+Materials, textures and level sequences you changed in Unreal stay too. Only the character and its motion are replaced.
+
+Two ways
+Bones and expressions (FBX) is light, and the motion can still be edited in the other program.
+Exact shape (Alembic) stores the shape of every frame, so free stretch stays as it is. It is chosen by itself when the character has free stretch.
+
+It checks itself
+The result is compared with the original in Maya. If something differs, you are told which mesh and by how many cm. Alembic in Unreal is not compared.
+Small MMD characters are sent in life size. The size of Maya can be chosen as well.
+
+AI Assistance
+"Export to Blender" and "Send this character to Unreal" work too. The folder and the project are those of the export page.
+The reasoning effort (low, medium, high, maximum and so on) is now chosen below the input field, next to the model. Only the levels of the model are shown.
+Attached files are cards of their own in the input field, and stay apart from your message after sending.
+A second click on the model button closes its list. A click elsewhere takes the blue frame off the input field.
+
+Restart Maya after the update.

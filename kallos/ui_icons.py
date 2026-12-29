@@ -39,6 +39,9 @@ def draw(p, kind, x, y, size, color):
     elif kind == "folder":
         _line(p, color, 1.4, [(-7, -5.5), (-2, -5.5), (-.4, -3.3), (7, -3.3), (7, 5.5), (-7, 5.5)], True)
         _line(p, color, 1.4, [(-7, -.6), (7, -.6)])
+    elif kind == "file":  # a sheet with a folded corner
+        _line(p, color, 1.3, [(-5, -7), (1.5, -7), (5, -3.5), (5, 7), (-5, 7)], True)
+        _line(p, color, 1.3, [(1.5, -7), (1.5, -3.5), (5, -3.5)])
     elif kind == "refresh":  # two half turns, each with its arrow head
         for turn in (0, 180):
             p.save()

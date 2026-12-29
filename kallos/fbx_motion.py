@@ -336,6 +336,15 @@ def rename_bones(source, target, names):
 
     The scene the file came from keeps its names, which its rig and its other files rely on.
     """
+    _rename(source, target, lambda uid, _old: names.get(uid), (b"Model",))
+
+
+def rename_objects(source, target, names):
+    """Copy a binary FBX with other names for nodes and materials: {old name: new name}."""
+    _rename(source, target, lambda _uid, old: names.get(old), (b"Model", b"Material"))
+
+
+def _rename(source, target, new_name, kinds):
     with open(source, "rb") as f:
         data = f.read()
     version = struct.unpack_from("<I", data, 23)[0]
@@ -357,12 +366,15 @@ def rename_bones(source, target, names):
             while q < end and data[q:q + head.size] != empty:
                 q = node(q, True)
             out.append(data[q:end])
-        elif name == b"Model" and inside:
-            uid = struct.unpack_from("<q", data, body + 1)[0]  # type letter and id, then type letter and name
-            if uid in names and data[body:body + 1] == b"L" and data[body + 9:body + 10] == b"S":
+        elif name in kinds and inside:
+            # type letter and id, then type letter and name
+            wanted = None
+            if data[body:body + 1] == b"L" and data[body + 9:body + 10] == b"S":
                 old = struct.unpack_from("<I", data, body + 10)[0]
-                kind = data[body + 14:body + 14 + old].partition(b"\0")[2]
-                new = names[uid].encode("utf-8") + b"\0" + kind
+                was, _, kind = data[body + 14:body + 14 + old].partition(b"\0")
+                wanted = new_name(struct.unpack_from("<q", data, body + 1)[0], was.decode("utf-8", "replace"))
+            if wanted:
+                new = wanted.encode("utf-8") + b"\0" + kind
                 out.append(data[p + head.size:body + 10] + struct.pack("<I", len(new)) + new
                            + data[body + 14 + old:body + size])
                 moved += len(new) - old

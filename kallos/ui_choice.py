@@ -2,6 +2,8 @@
 """A chooser like the model menu of today's AI apps: a quiet button with the name on it, and a list with a search field, a
 second line per entry and a check mark. The combo box it stands for stays hidden and keeps the entries and the choice."""
 
+import time
+
 from . import ui_scale
 from .i18n import T
 from .qt_compat import QtCore, QtGui, QtWidgets, enum_int, qt_enum
@@ -133,6 +135,10 @@ class _Card(QtWidgets.QFrame):
         self.list.setCurrentRow(max(0, combo.currentIndex()))
         ui_scale.fit(self)
 
+    def closeEvent(self, event):
+        super(_Card, self).closeEvent(event)
+        self.button.list_closed()
+
     def paintEvent(self, _event):
         p = QtGui.QPainter(self)
         p.setRenderHint(qt_enum(QtGui.QPainter, "RenderHint", "Antialiasing"))
@@ -151,7 +157,7 @@ class _Card(QtWidgets.QFrame):
         above, below = corner.y() - room.top(), room.bottom() - corner.y() - b.height()
         extra = ui_scale.px(20) + (self.search.sizeHint().height() + ui_scale.px(14) if self.search.isVisibleTo(self) else 0)
         height = min(rows + extra, _px(b, 420), max(above, below) - 8)
-        width = min(max(b.width(), _px(b, 300)), room.width() - 12)
+        width = min(max(b.width(), _px(b, b.wide)), room.width() - 12)
         self.resize(width, height)
         x = min(max(corner.x(), room.left() + 6), room.right() - width - 6)
         self.move(x, corner.y() - height - 5 if above >= below else corner.y() + b.height() + 5)
@@ -204,13 +210,16 @@ class _Card(QtWidgets.QFrame):
 class ChoiceButton(QtWidgets.QPushButton):
     typed = QtCore.Signal()  # a name that is not in the list was entered
 
-    def __init__(self, combo, free=False, parent=None):
-        """`free`: names that are not in the list may be typed (the combo box has to be editable)."""
+    def __init__(self, combo, free=False, parent=None, wide=300, quiet=False):
+        """`free`: names that are not in the list may be typed (the combo box has to be editable). `wide`: smallest width of
+        the list. `quiet`: a second choice, written in grey."""
         super(ChoiceButton, self).__init__(parent)
-        self.combo, self.free = combo, free
+        self.combo, self.free, self.wide, self.quiet = combo, free, wide, quiet
+        self._open_now, self._closed, self._same_click, self._by_key = False, 0.0, False, False
         self.setObjectName("Choice")
-        self.setMinimumWidth(70)
+        self.setMinimumWidth(50 if quiet else 70)
         self.setSizePolicy(qt_enum(QtWidgets.QSizePolicy, "Policy", "Maximum"), qt_enum(QtWidgets.QSizePolicy, "Policy", "Fixed"))
+        self.pressed.connect(self._pressed)
         self.clicked.connect(self._open)
         combo.currentIndexChanged.connect(lambda *_a: self.sync())
         combo.hide()
@@ -236,26 +245,47 @@ class ChoiceButton(QtWidgets.QPushButton):
         return QtCore.QSize(m.horizontalAdvance(self.text()) + _px(self, 38), m.height() + _px(self, 12))
 
     def minimumSizeHint(self):
-        return QtCore.QSize(_px(self, 70), self.sizeHint().height())
+        return QtCore.QSize(_px(self, 50 if self.quiet else 70), self.sizeHint().height())
 
     def type_name(self, text):
         self.combo.setEditText(text)
         self.sync()
         self.typed.emit()
 
+    def _pressed(self):
+        """A click on the button while its list is open closes the list first and arrives here right after."""
+        self._same_click = time.time() - self._closed < .2
+
     def _open(self):
-        if self.combo.count() or self.free:
+        if self._same_click:
+            self._same_click = False
+        elif self.combo.count() or self.free:
+            self._open_now = True
             _Card(self).open_at()
+            self.update()
+
+    def list_closed(self):
+        self._open_now, self._closed = False, time.time()
+        # Qt does not notice that the mouse left while the list was open: the button would stay marked.
+        self.setAttribute(qt_enum(QtCore.Qt, "WidgetAttribute", "WA_UnderMouse"),
+                          self.rect().contains(self.mapFromGlobal(QtGui.QCursor.pos())))
+        self.update()
+
+    def focusInEvent(self, event):
+        """Marked as chosen only when the keyboard went here, not after a click."""
+        self._by_key = event.reason() in (qt_enum(QtCore.Qt, "FocusReason", "TabFocusReason"),
+                                          qt_enum(QtCore.Qt, "FocusReason", "BacktabFocusReason"))
+        super(ChoiceButton, self).focusInEvent(event)
 
     def paintEvent(self, _event):
         p = QtGui.QPainter(self)
         p.setRenderHint(qt_enum(QtGui.QPainter, "RenderHint", "Antialiasing"))
         on = self.isEnabled()
-        if on and (self.underMouse() or self.hasFocus() or self.isDown()):
+        if on and (self.underMouse() or self.isDown() or self._open_now or self.hasFocus() and self._by_key):
             p.setPen(qt_enum(QtCore.Qt, "PenStyle", "NoPen"))
             p.setBrush(QtGui.QColor("#565656" if self.isDown() or self.underMouse() else "#4c4c4c"))
             p.drawRoundedRect(QtCore.QRectF(self.rect()), 8, 8)
-        color = QtGui.QColor(_TEXT if on else "#8a8a8a")
+        color = QtGui.QColor((_DIM if self.quiet else _TEXT) if on else "#8a8a8a")
         pad, arrow = _px(self, 10), _px(self, 18)
         font = QtGui.QFont(self.font())
         font.setWeight(qt_enum(QtGui.QFont, "Weight", "Medium"))

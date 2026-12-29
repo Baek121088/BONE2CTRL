@@ -64,6 +64,7 @@ VALUE = {  # words for the choices of an argument, tried from top to bottom
     "shapes": r"모양만|shape", "check": r"확인|검사|check", "fk": r"fk|이동", "scale": r"스케일|scale|비저빌",
     "world": r"월드|world", "root": r"루트|root", "parent": r"부모|parent", "main": r"메인|main", "chest": r"가슴|chest",
     "head": r"머리|head", "hips": r"골반|엉덩이|힙|hips?", "hand_or_foot": r"손|발|hand|foot", "original": r"원래|기본|original",
+    "blender": r"블[렌랜]더|blender", "unreal": r"언리얼|unreal|\bue", "fbx": r"fbx|본\s*애니", "alembic": r"alembic|알렘빅|모양\s*그대로",
     "Heel": r"뒤꿈치|뒷꿈치|heel", "Ball": r"앞꿈치|볼\b|ball", "ToeTip": r"발끝|toe", "Full": r"고정|잠|lock|full",
     "Linear": r"직선|linear", "Smooth": r"부드|smooth", "Sharp": r"날카|sharp", "pole": r"폴|무릎|팔꿈치|pole", "ik": r"손|발|ik",
     "IK": r"(?<![a-z])ik(?![a-z])", "FK": r"(?<![a-z])fk(?![a-z])",
@@ -71,7 +72,8 @@ VALUE = {  # words for the choices of an argument, tried from top to bottom
 PAGE = {"import": r"가져오기|임포트|import", "bones": r"본\s*이름|bone names?", "fk": r"fk", "quick": r"퀵|quick", "limbs": r"팔|다리|limb",
         "spine": r"척추|spine", "stretch": r"스트레치|stretch", "face": r"얼굴|표정|face", "library": r"라이브러리|library",
         "mirror": r"미러|mirror", "style": r"스타일|style", "organize": r"정리|organize", "picker": r"피커|picker",
-        "overlap": r"오버랩|overlap", "mocap": r"모캡|모션|mocap"}
+        "overlap": r"오버랩|overlap", "mocap": r"모캡|모션|mocap",
+        "export": r"블[렌랜]더|언리얼|내보내기|blender|unreal|export"}
 POSE = (("Fist", r"주먹|fist"), ("V", r"브이|\bv\b|peace"), ("Point", r"가리|point"), ("Heart", r"하트|heart"),
         ("Microphone", r"마이크|microphone"), ("Relax", r"편안|힘\s*빼|릴렉스|relax"), ("Happy", r"웃|행복|기쁜|happy|smil"),
         ("Angry", r"화난|화내|분노|angry"), ("Sad", r"슬[픈프퍼]|우울|sad"), ("Shy", r"부끄|수줍|shy"),
@@ -205,6 +207,8 @@ def arguments(row, text, size=None, found=(), masked=""):
         elif key in ("x", "y", "z") and rule["type"] == "number":
             m = re.search(r"(?<![a-z])" + key + r"\s*(?:축|axis)?\s*(?:으로|로|을|를|=|:|by)?\s*(-?\d+(?:\.\d+)?)", text)
             value = float(m.group(1)) if m else None
+        elif choice and key in ("program", "file"):
+            value = next((v for v in VALUE if v in choice and re.search(VALUE[v], text, re.I)), None)
         elif choice and key in ("action", "at", "to", "on_off", "what", "contact", "space", "curve", "control"):
             value = next((v for v in VALUE if v in choice and re.search(VALUE[v], masked or text)), None)
         if value is not None and value != "":

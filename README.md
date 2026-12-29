@@ -3,25 +3,28 @@
 MMD / VRM / UEModel 캐릭터를 위한 Autodesk Maya 컨트롤 리그 도구입니다. 애니메이션 피커와 오버랩이 들어 있습니다.
 A control rig toolbox for MMD / VRM / UEModel characters in Autodesk Maya, with a built-in animation picker and overlap.
 
-**v0.0.6** · Maya 2022–2027 · Windows / macOS / Linux
+애니메이션을 만든 캐릭터는 렌더링용으로 Blender와 Unreal Engine 5에 보낼 수 있습니다.
+The animated character can be sent to Blender and Unreal Engine 5 for rendering.
+
+**v0.0.7** · Maya 2022–2027 · Windows / macOS / Linux
 
 ## 설치
 
-1. [Releases](../../releases/latest)에서 `BONE2CTRL_v0.0.6.zip`을 받아 압축을 풉니다.
+1. [Releases](../../releases/latest)에서 `BONE2CTRL_v0.0.7.zip`을 받아 압축을 풉니다.
 2. `BONE2CTRL_Install.py`를 Maya 뷰포트에 끌어다 놓습니다.
 3. 셸프에 생긴 BONE2CTRL 버튼으로 엽니다.
 
 소스에서 바로 설치하려면 이 저장소를 받은 뒤 `install_drag_and_drop.py`를 뷰포트에 끌어다 놓으세요.
-사용법과 문제 해결은 [README.txt](README.txt), 바뀐 점은 [CHANGELOG_v0.0.6.txt](CHANGELOG_v0.0.6.txt)에 있습니다.
+사용법과 문제 해결은 [README.txt](README.txt), 바뀐 점은 [CHANGELOG_v0.0.7.txt](CHANGELOG_v0.0.7.txt)에 있습니다.
 
 ## Install
 
-1. Download `BONE2CTRL_v0.0.6.zip` from [Releases](../../releases/latest) and unzip it.
+1. Download `BONE2CTRL_v0.0.7.zip` from [Releases](../../releases/latest) and unzip it.
 2. Drag `BONE2CTRL_Install.py` into the Maya viewport.
 3. Open it with the BONE2CTRL button on the shelf.
 
 To install from source, get this repository and drag `install_drag_and_drop.py` into the viewport instead.
-See [README.txt](README.txt) for usage and troubleshooting and [CHANGELOG_v0.0.6.txt](CHANGELOG_v0.0.6.txt) for changes.
+See [README.txt](README.txt) for usage and troubleshooting and [CHANGELOG_v0.0.7.txt](CHANGELOG_v0.0.7.txt) for changes.
 
 ## AI
 
@@ -39,6 +42,8 @@ The window looks for a new version in the GitHub releases when it opens. It can 
 
 실제로 실행해 시험한 것은 Windows의 Maya 2025입니다. 다른 버전은 문법과 Autodesk 문서로만 확인했습니다. 결과를 [Issues](../../issues)에 알려 주시면 도움이 됩니다.
 Only Maya 2025 on Windows was actually run. The other versions were checked for syntax and against Autodesk's documentation. Reports in [Issues](../../issues) are welcome.
+내보내기는 Blender 5.3과 Unreal Engine 5.9에서 시험했습니다.
+The export was tested with Blender 5.3 and Unreal Engine 5.9.
 
 ## License
 
@@ -52,7 +57,9 @@ Ask in [Issues](../../issues) before you re-upload, share, sell or bundle BONE2C
 
 ### Third-party parts
 
-These keep their own licenses. `kallos/mmd_studio/libzstd.dll` is Zstandard 1.5.7 by Meta Platforms, Inc., under the [BSD license](kallos/mmd_studio/ZSTD_LICENSE.txt).
+`kallos/render_export/blender_build.py`, the script that runs inside Blender, is by BAEK and under the MIT License written in the file.
+
+The parts below keep their own licenses. `kallos/mmd_studio/libzstd.dll` is Zstandard 1.5.7 by Meta Platforms, Inc., under the [BSD license](kallos/mmd_studio/ZSTD_LICENSE.txt).
 `kallos/han_table.py` is generated from Unicode CLDR data, under the [Unicode License v3](kallos/UNICODE_LICENSE.txt).
 Format reference for `.uemodel`: [UEFormat](https://github.com/h4lfheart/UEFormat).
 The CPU runtime in `kallos/local_cpu` is llama.cpp (MIT) with LLVM OpenMP. See [NOTICE.txt](kallos/local_cpu/NOTICE.txt).

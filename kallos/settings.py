@@ -36,6 +36,9 @@ DEFAULTS = {
     "update_hidden": "",
     # size of the window in percent, for each screen; a screen that is not here gets the size that fits it (ui_scale.py)
     "ui_scale": {},
+    # export to Blender and Unreal: the Blender the user has chosen ("" = look for it), what was chosen last
+    "blender_path": "",
+    "export": {},
     # Advanced Skeleton NameMatcher custom folder override (empty = auto-detect)
     "as_namematcher_dir": "",
 }

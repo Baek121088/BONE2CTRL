@@ -137,7 +137,47 @@ def problem_texts(rows):
 
 
 ICON = "icon:"  # a drawn mark instead of text (ui_icons.py)
-BUBBLE = enum_int(qt_enum(QtGui.QTextFormat, "Property", "UserProperty")) + 7  # marks the blocks the user wrote
+BUBBLE = enum_int(qt_enum(QtGui.QTextFormat, "Property", "UserProperty")) + 7  # marks the blocks the user wrote: 1 text, 2 a file
+SHOWN_FILES = 3  # more than these are only counted
+
+
+class FileCard(QtWidgets.QFrame):
+    """An attached file in the input field: a sheet, its name, its kind and a cross."""
+
+    def __init__(self, path, remove):
+        super(FileCard, self).__init__()
+        self.setObjectName("FileCard")
+        self.setToolTip(path)
+        name = os.path.basename(path.rstrip("/\\"))
+        self.name, self.kind = os.path.splitext(name)[0] or name, os.path.splitext(name)[1].lstrip(".").upper()
+        lay = QtWidgets.QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 5, 0)
+        lay.addStretch(1)
+        self.cross = IconButton("cross", remove, "첨부 해제" if language() == "ko" else "Remove attachment", 10)
+        self.cross.setObjectName("Small")
+        self.cross.setFixedSize(20, 20)
+        lay.addWidget(self.cross)
+        self.setSizePolicy(qt_enum(QtWidgets.QSizePolicy, "Policy", "Maximum"), qt_enum(QtWidgets.QSizePolicy, "Policy", "Fixed"))
+
+    def sizeHint(self):
+        words = max(self.fontMetrics().horizontalAdvance(t) for t in (self.name, self.kind))
+        return QtCore.QSize(min(px(210), words + px(38) + px(34)), px(44))
+
+    def minimumSizeHint(self):
+        return QtCore.QSize(px(90), px(44))
+
+    def paintEvent(self, event):
+        super(FileCard, self).paintEvent(event)
+        p, m = QtGui.QPainter(self), self.fontMetrics()
+        ui_icons.draw(p, "file", px(20), self.height() / 2.0, px(20), COLOR["note"] if self.isEnabled() else "#7a7a7a")
+        area = QtCore.QRect(px(38), 0, self.width() - px(38) - px(28), self.height())
+        middle, right = self.height() // 2, qt_enum(QtCore.Qt, "TextElideMode", "ElideRight")
+        p.setFont(self.font())
+        p.setPen(QtGui.QColor("#f0f0f0" if self.isEnabled() else "#8a8a8a"))
+        p.drawText(area.left(), middle - m.descent() - px(1), m.elidedText(self.name, right, area.width()))
+        p.setPen(QtGui.QColor(COLOR["dim"]))
+        p.drawText(area.left(), middle + m.ascent() + px(1), m.elidedText(self.kind, right, area.width()))
+        p.end()
 
 
 class Log(QtWidgets.QTextEdit):
@@ -208,15 +248,17 @@ class Log(QtWidgets.QTextEdit):
         cursor.setBlockFormat(fmt)
         self._write(cursor,name,"note",True)
 
-    def _bubble_format(self, text):
+    def _bubble_format(self, text, kind=1):
         """Margins of a message of the user: at the right edge, as wide as its longest line and never wider than 80 %."""
         room=self.viewport().width()-2*self.document().documentMargin()
         metrics=QtGui.QFontMetricsF(self.font())
-        longest=max(metrics.horizontalAdvance(line) for line in text.split("\u2028"))+4
+        longest=max(metrics.horizontalAdvance(line.replace("\ufffc","")) for line in text.split("\u2028"))+4
+        if kind==2:
+            longest+=self.fontMetrics().height()
         fmt=QtGui.QTextBlockFormat()
-        fmt.setProperty(BUBBLE,True)
+        fmt.setProperty(BUBBLE,kind)
         fmt.setTopMargin(px(24))
-        fmt.setBottomMargin(px(14))
+        fmt.setBottomMargin(px(2) if kind==2 else px(14))
         fmt.setRightMargin(px(14))
         fmt.setLeftMargin(max(room*.2,room-px(14)-longest))
         return fmt
@@ -257,7 +299,7 @@ class Log(QtWidgets.QTextEdit):
 
     def _reflow(self):
         for block in list(self._bubbles()):
-            fmt=self._bubble_format(block.text())
+            fmt=self._bubble_format(block.text(),int(block.blockFormat().property(BUBBLE)))
             if abs(fmt.leftMargin()-block.blockFormat().leftMargin())>1:
                 QtGui.QTextCursor(block).setBlockFormat(fmt)
 
@@ -265,8 +307,6 @@ class Log(QtWidgets.QTextEdit):
         """What the user wrote stands on a background of its own, as in other AI chats."""
         p=QtGui.QPainter(self.viewport())
         p.setRenderHint(qt_enum(QtGui.QPainter,"RenderHint","Antialiasing"))
-        p.setPen(qt_enum(QtCore.Qt,"PenStyle","NoPen"))
-        p.setBrush(QtGui.QColor("#5a6673"))
         down=self.verticalScrollBar().value()
         for block in self._bubbles():
             lay=block.layout()
@@ -279,9 +319,21 @@ class Log(QtWidgets.QTextEdit):
                 box.setRight(max(box.right(),line.x()+line.width()))  # every bubble ends at the same edge
             box.translate(lay.position())
             box.translate(0,-down)
+            sheet=int(block.blockFormat().property(BUBBLE))==2
+            p.setPen(QtGui.QColor("#666666") if sheet else qt_enum(QtCore.Qt,"PenStyle","NoPen"))
+            p.setBrush(QtGui.QColor("#3b3b3b" if sheet else "#5a6673"))
             p.drawRoundedRect(box.adjusted(-px(13),-px(8),px(13),px(8)),px(9),px(9))
         p.end()
         super(Log,self).paintEvent(event)
+
+    def files(self,names):
+        """The files that go with a message: each in a frame of its own above it."""
+        rest=len(names)-SHOWN_FILES
+        for name in names[:SHOWN_FILES]+(["+ {}".format(rest)] if rest>0 else []):
+            cursor=self._new_line()
+            cursor.setBlockFormat(self._bubble_format("  "+name,2))
+            self._icon(cursor,"file","note")
+            self._write(cursor,"  "+name,"text")
 
     def message(self,text):
         cursor=self._new_line()
@@ -416,6 +468,7 @@ class AiPanel(QtWidgets.QWidget):
         b, ko = self.box, language()=="ko"
         W = QtWidgets
         self.setObjectName("AiChat")
+        self.setFocusPolicy(qt_enum(QtCore.Qt,"FocusPolicy","ClickFocus"))  # a click beside the input field leaves it
         self.setStyleSheet("""
         QWidget#AiChat {background:transparent;}
         QFrame#ChatInput {background:#343434;border:1px solid #636363;border-radius:9px;}
@@ -436,6 +489,8 @@ class AiPanel(QtWidgets.QWidget):
         QPushButton#Hint:hover {border:1px solid #78ade0;background:#505962;}
         QPushButton#Attach {border:none;background:transparent;color:#cfcfcf;border-radius:5px;padding:0;}
         QPushButton#Attach:hover {background:#4d4d4d;color:#ffffff;}
+        QFrame#FileCard {background:#424242;border:1px solid #616161;border-radius:8px;}
+        QLabel#More {color:#c8c8c8;}
         QComboBox#ChatChoice {border:0;background:transparent;color:#ededed;padding:3px 20px 3px 5px;border-radius:4px;}
         QComboBox#ChatChoice::drop-down {background:transparent;border:0;}
         QComboBox#ChatChoice:hover {background:#505050;}
@@ -573,6 +628,7 @@ class AiPanel(QtWidgets.QWidget):
         self.model_btn.typed.connect(self._model_changed)
         self.effort=NoWheelComboBox()
         self.effort.setToolTip(T("How long the AI thinks before it acts. Higher is slower and uses more of your limit."))
+        self.effort_btn=ChoiceButton(self.effort,parent=self,wide=190,quiet=True)
         self.refresh=IconButton("refresh",lambda:b._act(self.look),T("Look again for installed programs and their models"),14)
         self.refresh.setObjectName("Small")
         self.refresh.setFixedSize(28,24)
@@ -604,7 +660,7 @@ class AiPanel(QtWidgets.QWidget):
         for r in (self.url_row,self.key_row,self.weights_row,self.local_row):
             opt.addWidget(r)
         tune=row()
-        self.effort_title=W.QLabel()
+        self.effort_title=W.QLabel("CPU 사용량" if ko else "CPU load")  # only the local AI: it has no levels of thinking
         self.effort_title.setMinimumWidth(72)
         tune.addWidget(self.effort_title)
         tune.addWidget(self.effort,1)
@@ -622,21 +678,16 @@ class AiPanel(QtWidgets.QWidget):
         lay.addWidget(self.privacy)
         self.file=W.QLineEdit(self)
         self.file.hide()
-        self.attached=W.QLabel()
-        self.attached.setTextFormat(qt_enum(QtCore.Qt,"TextFormat","PlainText"))
-        self.attached.setSizePolicy(qt_enum(W.QSizePolicy,"Policy","Ignored"),qt_enum(W.QSizePolicy,"Policy","Preferred"))
-        remove=IconButton("cross",self.file.clear,"첨부 해제" if ko else "Remove attachment",13)
-        remove.setObjectName("Small")
-        remove.setFixedWidth(28)
-        self.file_row=self._line(T("Character"),self.attached,remove)
+        self.file_row=W.QWidget()
+        self.file_lay=row(self.file_row)
         self.file_row.hide()
-        self.file.textChanged.connect(lambda t:self.file_row.setVisible(bool(t)))
-        self.file.textChanged.connect(lambda t:self.attached.setText(job.file_name(t)))
-        lay.addWidget(self.file_row)
+        self.file.textChanged.connect(lambda _t:self._show_files())
         self.composer=W.QFrame()
         self.composer.setObjectName("ChatInput")
-        composer=row(self.composer)
-        composer.setContentsMargins(9,8,9,8)
+        self.composer.setFocusPolicy(qt_enum(QtCore.Qt,"FocusPolicy","ClickFocus"))
+        composer=W.QVBoxLayout(self.composer)
+        composer.setContentsMargins(9,9,9,8)
+        composer.setSpacing(6)
         self.browse=IconButton("folder",lambda:b._act(self._browse),T("Choose the character"),17)
         self.browse.setObjectName("Attach")
         self.wish=QtWidgets.QPlainTextEdit()
@@ -654,11 +705,15 @@ class AiPanel(QtWidgets.QWidget):
         self.stop_btn.setObjectName("Halt")
         for btn in (self.browse,self.start_btn,self.stop_btn):
             btn.setFixedSize(30,30)
-        bottom=qt_enum(QtCore.Qt,"AlignmentFlag","AlignBottom")  # beside the last line, also when the text grows
-        composer.addWidget(self.browse,0,bottom)
-        composer.addWidget(self.wish,1)
-        composer.addWidget(self.start_btn,0,bottom)
-        composer.addWidget(self.stop_btn,0,bottom)
+        self.composer.setFocusProxy(self.wish)
+        composer.addWidget(self.file_row)
+        composer.addWidget(self.wish)
+        below=row()
+        below.addWidget(self.browse)
+        below.addStretch(1)
+        below.addWidget(self.start_btn)
+        below.addWidget(self.stop_btn)
+        composer.addLayout(below)
         lay.addWidget(self.composer)
         footer=row()
         for hidden in (self.provider,self.model):  # they keep the entries; the buttons show them
@@ -666,6 +721,7 @@ class AiPanel(QtWidgets.QWidget):
             hidden.hide()
         footer.addWidget(self.provider_btn)
         footer.addWidget(self.model_btn)
+        footer.addWidget(self.effort_btn)
         footer.addStretch(1)
         footer.addWidget(self.settings_btn)
         footer.addWidget(self.refresh)
@@ -703,6 +759,26 @@ class AiPanel(QtWidgets.QWidget):
         shown = not self.plan_box.isHidden()
         self._show_plan(self._steps)
         self.plan_box.setVisible(shown)
+
+    def _show_files(self):
+        """One card for each attached file, in the input field."""
+        while self.file_lay.count():
+            old=self.file_lay.takeAt(0).widget()
+            if old is not None:
+                old.hide()
+                old.deleteLater()
+        paths=[p for p in self.file.text().split("|") if p.strip()]
+        for path in paths[:SHOWN_FILES]:
+            card=FileCard(path,lambda gone=path:self.file.setText("|".join(p for p in paths if p!=gone)))
+            self.file_lay.addWidget(card)
+            ui_scale.fit(card)
+        if len(paths)>SHOWN_FILES:
+            more=QtWidgets.QLabel("+ {}".format(len(paths)-SHOWN_FILES))
+            more.setObjectName("More")
+            more.setToolTip("\n".join(paths[SHOWN_FILES:]))
+            self.file_lay.addWidget(more)
+        self.file_lay.addStretch(1)
+        self.file_row.setVisible(bool(paths))
 
     def _toggle_settings(self):
         self.options_card.setVisible(self.settings_btn.isChecked())
@@ -782,11 +858,12 @@ class AiPanel(QtWidgets.QWidget):
         ko=language()=="ko"
         title=request or (self.local_task.currentText() if self.backend is local.LOCAL and
                          self.local_task.currentData()!="auto" else ("전체 세팅" if ko else "Full setup"))
-        if options.get("file"):
-            title=job.file_name(options["file"].split("|")[0])+"   ·   "+title
+        self._sent=self.file.text()
+        self.log.files([os.path.basename(p) for p in (options.get("file") or "").split("|") if p])
         self.log.message(title)
         self.log.speaker(self.backend.title)
         self.wish.clear()
+        self.file.clear()
         self._last_query=request
         self._hint()
 
@@ -861,7 +938,8 @@ class AiPanel(QtWidgets.QWidget):
             self._chat_provider=p.key
             self.settings_btn.setChecked(self._is_service())
             self._toggle_settings()
-        self.effort_title.setText(("CPU 사용량" if ko else "CPU load") if here else T("Reasoning effort"))
+        self.effort_title.setVisible(here)
+        self.effort.setVisible(here)
         self.local_row.setVisible(here)
         self.weights_row.setVisible(here and local.local_cpu.supported())
         self.settings_btn.setText(("모델 설치" if ko else "Get model") if here and local.local_cpu.supported() and not local.local_cpu.available() else ("모델 설정" if ko else "Options"))
@@ -966,13 +1044,21 @@ class AiPanel(QtWidgets.QWidget):
             box.setCurrentIndex(max(0,box.findData(wanted)))
             box.setEnabled(bool(levels) and self.job is None)
             box.blockSignals(False)
+            self.effort_btn.hide()
             return
-        box.addItem(T("Default") + (" ({})".format(T(EFFORT.get(usual, usual))) if usual else ""), "")
+        # The usual level of the model is sent as "": then a model without this setting works as well.
+        if usual not in levels:
+            box.addItem(T("Default"), "")
         for e in levels:
-            box.addItem("{} ({})".format(T(EFFORT[e]), e) if e in EFFORT else e, e)
-        box.setCurrentIndex(max(0, box.findData(wanted)))
-        box.setEnabled(bool(levels) and self.job is None)
+            box.addItem(T(EFFORT.get(e, e)), "" if e == usual else e)
+            if e == usual:
+                box.setItemData(box.count() - 1, T("Default"), NOTE)
+        box.setItemData(0, T("Reasoning effort"), SECTION)
+        box.setCurrentIndex(max(0, box.findData("" if wanted == usual else wanted)))
         box.blockSignals(False)
+        self.effort_btn.setVisible(bool(levels))
+        self.effort_btn.setEnabled(self.job is None)
+        self.effort_btn.sync()
 
     def _model_changed(self):
         self._fill_efforts()
@@ -1261,6 +1347,7 @@ class AiPanel(QtWidgets.QWidget):
         except Exception:
             self.job.running = False
             self._ended()
+            self.file.setText(self._sent)
             raise
 
     @staticmethod
@@ -1281,7 +1368,7 @@ class AiPanel(QtWidgets.QWidget):
             self.job.stop()
 
     def _show_running(self, on):
-        for w in (self.provider, self.model, self.provider_btn, self.model_btn, self.effort, self.refresh, self.url_row, self.key_row, self.file, self.browse,
+        for w in (self.provider, self.model, self.provider_btn, self.model_btn, self.effort, self.effort_btn, self.refresh, self.url_row, self.key_row, self.file, self.browse,
                   self.wish, self.picker, self.start_btn, self.local_row, self.weights_row, self.examples):
             w.setEnabled(not on)
         self.start_btn.setVisible(not on)
@@ -1414,8 +1501,8 @@ class AiPanel(QtWidgets.QWidget):
             self.box.go(page)
         self.plan_toggle.setChecked(False)
         self._toggle_plan()
-        if self.job_character or r["finished"]:
-            self.file.clear()
+        if not (self.job_character or r["finished"]):
+            self.file.setText(self._sent)  # for another try
         self.local_task.setCurrentIndex(0)
         self._hint()
         self.wish.setFocus()

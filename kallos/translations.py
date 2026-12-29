@@ -6574,3 +6574,134 @@ TR.update({  # bones read from the shape
         '今すぐ確認',
         '立即检查'),
 })
+TR.update({  # export to Blender and Unreal
+    '5  Export': ('5  내보내기', '5  書き出し', '5  导出'),
+    'Blender · Unreal': ('블렌더 · 언리얼', 'Blender · Unreal', 'Blender · Unreal'),
+    'Send the animated character to Blender or Unreal Engine 5 for rendering. This scene stays as it is.': (
+        '애니메이션이 들어간 캐릭터를 렌더링용으로 블렌더나 언리얼 엔진 5에 보냅니다. 지금 씬은 바뀌지 않습니다.',
+        'アニメーション付きのキャラクターを、レンダリング用に Blender または Unreal Engine 5 へ送ります。このシーンは変わりません。',
+        '将带动画的角色发送到 Blender 或 Unreal Engine 5 进行渲染。当前场景不会改变。'),
+    '1. Where to': ('1. 어디로', '1. 送り先', '1. 发送到'),
+    '2. What to send': ('2. 무엇을', '2. 内容', '2. 内容'),
+    'Only write the files': ('파일만 만들기', 'ファイルだけ書き出す', '仅生成文件'),
+    'The character goes into the folder BONE2CTRL of this project. Close the project first.': (
+        '이 프로젝트의 BONE2CTRL 폴더에 들어갑니다. 먼저 프로젝트를 닫아 주세요.',
+        'このプロジェクトの BONE2CTRL フォルダーに入ります。先にプロジェクトを閉じてください。',
+        '角色会放入该项目的 BONE2CTRL 文件夹。请先关闭项目。'),
+    'With a project, the character, its materials and a level sequence are put in by themselves. Close the project in Unreal first. The first time takes some minutes.': (
+        '프로젝트를 고르면 캐릭터, 재질, 레벨 시퀀스가 자동으로 들어갑니다. 먼저 언리얼에서 프로젝트를 닫아 주세요. 처음에는 몇 분 걸립니다.',
+        'プロジェクトを選ぶと、キャラクター、マテリアル、レベルシーケンスが自動で入ります。先に Unreal でプロジェクトを閉じてください。初回は数分かかります。',
+        '选择项目后，会自动放入角色、材质和关卡序列。请先在 Unreal 中关闭该项目。第一次需要几分钟。'),
+    'Bones and expressions (FBX)': ('본과 표정 (FBX)', 'ボーンと表情 (FBX)', '骨骼和表情 (FBX)'),
+    'Light, and you can go on animating it there.': (
+        '가볍고, 그쪽에서 애니메이션을 이어서 고칠 수 있습니다.', '軽く、送り先でもアニメーションを続けて編集できます。', '体积小，之后还能继续编辑动画。'),
+    'Exact shape (Alembic)': ('보이는 모양 그대로 (Alembic)', '見たままの形 (Alembic)', '保持所见形状 (Alembic)'),
+    'Every frame looks as in Maya, also with free stretch. It has no bones there, and the file is large.': (
+        '자유 스트레치까지 모든 프레임이 Maya와 똑같습니다. 대신 본이 없고 파일이 큽니다.',
+        'フリーストレッチも含め、全フレームが Maya と同じ形になります。ボーンはなく、ファイルは大きくなります。',
+        '包括自由拉伸在内，每一帧都与 Maya 相同。但没有骨骼，文件较大。'),
+    'This character has free stretch. Only Exact shape (Alembic) keeps it as it is.': (
+        '자유 스트레치가 있는 캐릭터입니다. Alembic이라야 모양이 그대로 옮겨집니다.',
+        'フリーストレッチのあるキャラクターです。形がそのまま残るのは Alembic だけです。',
+        '该角色带有自由拉伸，只有 Alembic 能保持形状不变。'),
+    'Frames': ('프레임', 'フレーム', '帧'),
+    'From the time slider': ('타임 슬라이더 구간', 'タイムスライダーの範囲', '使用时间滑块范围'),
+    'As in Maya': ('Maya와 같게', 'Maya と同じ', '与 Maya 相同'),
+    'Life size': ('실제 사람 크기', '実寸大', '真人大小'),
+    'MMD models are about 20 cm tall in Maya. Light and focus look right at life size.': (
+        'MMD 모델은 Maya에서 키가 20cm쯤입니다. 실제 크기로 보내야 조명과 초점이 자연스럽습니다.',
+        'MMD モデルは Maya では身長 20 cm ほどです。実寸大にするとライトとピントが自然になります。',
+        'MMD 模型在 Maya 中约 20 厘米高。使用真人大小时，灯光和对焦更自然。'),
+    'Camera': ('카메라', 'カメラ', '摄像机'),
+    'No camera': ('카메라 없음', 'カメラなし', '无摄像机'),
+    'Folder': ('폴더', 'フォルダー', '文件夹'),
+    'Send to Blender': ('블렌더로 보내기', 'Blender へ送る', '发送到 Blender'),
+    'Send to Unreal': ('언리얼로 보내기', 'Unreal へ送る', '发送到 Unreal'),
+    'Result': ('결과', '結果', '结果'),
+    'Open in Blender': ('블렌더로 열기', 'Blender で開く', '在 Blender 中打开'),
+    'Open in Unreal': ('언리얼로 열기', 'Unreal で開く', '在 Unreal 中打开'),
+    'Open the folder': ('폴더 열기', 'フォルダーを開く', '打开文件夹'),
+    'frames {} to {}': ('{}~{} 프레임', '{}～{} フレーム', '第 {} 至 {} 帧'),
+    'In the Content Browser: {} · level sequence {}': (
+        '콘텐츠 브라우저: {} · 레벨 시퀀스 {}', 'コンテンツブラウザ: {} · レベルシーケンス {}', '内容浏览器：{} · 关卡序列 {}'),
+    'Hidden meshes were left out: {}': (
+        '숨겨진 메시는 빠졌습니다: {}', '非表示のメッシュは含まれません: {}', '已略过隐藏的网格：{}'),
+    'Esc: stop': ('Esc: 중단', 'Esc: 中止', 'Esc：停止'),
+    'Looking at the character': ('캐릭터 확인 중', 'キャラクターを確認中', '正在检查角色'),
+    'Copying meshes and textures': ('메시와 텍스처 복사 중', 'メッシュとテクスチャをコピー中', '正在复制网格和贴图'),
+    'Writing the shape of every frame': ('프레임마다 모양 저장 중', '各フレームの形を書き出し中', '正在写入每帧形状'),
+    'Writing bones and expressions': ('본과 표정 저장 중', 'ボーンと表情を書き出し中', '正在写入骨骼和表情'),
+    'Making the Blender file': ('블렌더 파일 만드는 중', 'Blender ファイルを作成中', '正在生成 Blender 文件'),
+    'Filling the Unreal project (the first time takes some minutes)': (
+        '언리얼 프로젝트에 넣는 중 (처음에는 몇 분 걸립니다)', 'Unreal プロジェクトに追加中（初回は数分かかります）', '正在放入 Unreal 项目（第一次需要几分钟）'),
+    'Stopped. The exported files are in the folder.': (
+        '중단했습니다. 내보낸 파일은 폴더에 있습니다.', '中止しました。書き出したファイルはフォルダーにあります。', '已停止。导出的文件在文件夹中。'),
+    'The other program did not finish in time.': (
+        '상대 프로그램이 제시간에 끝나지 않았습니다.', '相手のプログラムが時間内に終わりませんでした。', '对方程序未能按时完成。'),
+    'Open Blender, go to Scripting, open blender_build.py from the folder and press Run.': (
+        '블렌더의 Scripting 화면에서 폴더 안의 blender_build.py를 열고 실행을 누르면 됩니다.',
+        'Blender の Scripting 画面で、フォルダー内の blender_build.py を開いて実行してください。',
+        '请在 Blender 的 Scripting 界面打开文件夹中的 blender_build.py 并运行。'),
+    'In Unreal: Tools > Execute Python Script, choose unreal_import.py from the folder (turn on the Python Editor Script Plugin first).': (
+        '언리얼에서 Python Editor Script Plugin을 켠 뒤, 툴 > Python 스크립트 실행에서 폴더 안의 unreal_import.py를 고르면 됩니다.',
+        'Unreal で Python Editor Script Plugin を有効にし、ツール > Python スクリプトを実行 からフォルダー内の unreal_import.py を選んでください。',
+        '请在 Unreal 中启用 Python Editor Script Plugin，然后在 工具 > 执行 Python 脚本 中选择文件夹里的 unreal_import.py。'),
+    'see log.txt in the folder': ('폴더의 log.txt를 확인하세요', 'フォルダーの log.txt をご確認ください', '请查看文件夹中的 log.txt'),
+    'Blender was not found. Choose it on this page.': (
+        '블렌더를 찾지 못했습니다. 이 페이지에서 골라 주세요.', 'Blender が見つかりません。このページで選んでください。', '未找到 Blender。请在此页面选择。'),
+    'Blender was not found. Choose it, or only the files are written.': (
+        '블렌더를 찾지 못했습니다. 고르지 않으면 파일만 만듭니다.', 'Blender が見つかりません。選ばない場合はファイルだけ書き出します。', '未找到 Blender。若不选择，则仅生成文件。'),
+    'This is not Blender: {}': ('블렌더가 아닙니다: {}', 'Blender ではありません: {}', '这不是 Blender：{}'),
+    'Blender {} or newer is needed.': ('블렌더 {} 이상이 필요합니다.', 'Blender {} 以降が必要です。', '需要 Blender {} 或更高版本。'),
+    'Blender could not make the file: {}': (
+        '블렌더에서 파일을 만들지 못했습니다: {}', 'Blender でファイルを作成できませんでした: {}', 'Blender 无法生成文件：{}'),
+    'In Blender the character differs from Maya by up to {:.2f} cm.': (
+        '블렌더의 캐릭터가 Maya와 최대 {:.2f}cm 다릅니다.', 'Blender のキャラクターは Maya と最大 {:.2f} cm 違います。', 'Blender 中的角色与 Maya 最多相差 {:.2f} 厘米。'),
+    'This project belongs to Unreal Engine 4. Version 5 is needed.': (
+        '언리얼 엔진 4 프로젝트입니다. 버전 5가 필요합니다.', 'Unreal Engine 4 のプロジェクトです。バージョン 5 が必要です。', '这是 Unreal Engine 4 项目，需要版本 5。'),
+    'This is no Unreal project: {}': ('언리얼 프로젝트가 아닙니다: {}', 'Unreal プロジェクトではありません: {}', '这不是 Unreal 项目：{}'),
+    'The Unreal Engine of this project was not found.': (
+        '이 프로젝트의 언리얼 엔진을 찾지 못했습니다.', 'このプロジェクトの Unreal Engine が見つかりません。', '未找到该项目使用的 Unreal Engine。'),
+    'The project is open in Unreal. Close it first.': (
+        '프로젝트가 언리얼에서 열려 있습니다. 먼저 닫아 주세요.', 'プロジェクトが Unreal で開いています。先に閉じてください。', '该项目正在 Unreal 中打开，请先关闭。'),
+    'The project is open in Unreal. Close it and export again, or do it there.': (
+        '프로젝트가 언리얼에서 열려 있습니다. 닫고 다시 내보내거나 언리얼에서 직접 가져오세요.',
+        'プロジェクトが Unreal で開いています。閉じてもう一度書き出すか、Unreal 側で読み込んでください。',
+        '该项目正在 Unreal 中打开。请关闭后重新导出，或在 Unreal 中手动导入。'),
+    'Unreal could not import the files: {}': (
+        '언리얼에서 파일을 가져오지 못했습니다: {}', 'Unreal でファイルを読み込めませんでした: {}', 'Unreal 无法导入文件：{}'),
+    'In Unreal the bones differ from Maya by up to {:.2f} cm.': (
+        '언리얼의 본 위치가 Maya와 최대 {:.2f}cm 다릅니다.', 'Unreal のボーン位置は Maya と最大 {:.2f} cm 違います。', 'Unreal 中的骨骼与 Maya 最多相差 {:.2f} 厘米。'),
+    'The engine made its own normals.': (
+        '언리얼이 노멀을 새로 계산했습니다. 음영이 조금 다를 수 있습니다.', 'Unreal が法線を再計算しました。陰影が少し変わることがあります。', 'Unreal 重新计算了法线，明暗可能略有不同。'),
+    'Without a material: {}': ('재질이 연결되지 않은 부분: {}', 'マテリアルのない部分: {}', '没有材质的部分：{}'),
+    'Set the scene to a normal frame rate (24, 30 or 60 for example) first.': (
+        '먼저 씬의 프레임 속도를 24, 30, 60 같은 일반 값으로 바꿔 주세요.', '先にシーンのフレームレートを 24、30、60 などにしてください。', '请先将场景帧率设为 24、30、60 等常规值。'),
+    'The last frame is before the first one.': ('끝 프레임이 시작 프레임보다 앞에 있습니다.', '終了フレームが開始フレームより前です。', '结束帧早于开始帧。'),
+    'The character has no visible mesh.': ('캐릭터에 보이는 메시가 없습니다.', 'キャラクターに表示中のメッシュがありません。', '角色没有可见的网格。'),
+    'The file is open in another program: {}': ('다른 프로그램에서 파일을 열고 있습니다: {}', 'ファイルが別のプログラムで開かれています: {}', '文件正被其他程序打开：{}'),
+    'Cannot write into this folder: {}': ('이 폴더에 저장할 수 없습니다: {}', 'このフォルダーに保存できません: {}', '无法写入该文件夹：{}'),
+    'The mesh {} was changed after it was bound to the bones, so it cannot be sent with bones. Use Exact shape (Alembic).': (
+        '메시 {}는 본에 연결된 뒤 모양이 바뀌어 본과 함께 보낼 수 없습니다. Alembic을 사용하세요.',
+        'メッシュ {} はバインド後に変更されているため、ボーン付きでは送れません。Alembic を使ってください。',
+        '网格 {} 在绑定后被修改，无法随骨骼发送。请使用 Alembic。'),
+    'Some bones are skewed by the free stretch. FBX cannot store that: use Exact shape (Alembic) to keep the shape.': (
+        '자유 스트레치로 비스듬히 늘어난 본이 있습니다. FBX에는 저장되지 않으니, 모양을 그대로 옮기려면 Alembic을 사용하세요.',
+        'フリーストレッチで斜めに変形したボーンがあります。FBX には保存できないため、形を保つには Alembic を使ってください。',
+        '自由拉伸使部分骨骼产生斜切，FBX 无法保存。要保持形状，请使用 Alembic。'),
+    '{} differs from Maya by up to {:.2f} cm (frame {}). Use Exact shape (Alembic) if you see it.': (
+        '{}이(가) Maya와 최대 {:.2f}cm 다릅니다 ({} 프레임). 눈에 띄면 Alembic을 사용하세요.',
+        '{} は Maya と最大 {:.2f} cm 違います（{} フレーム）。目立つ場合は Alembic を使ってください。',
+        '{} 与 Maya 最多相差 {:.2f} 厘米（第 {} 帧）。如果明显，请使用 Alembic。'),
+    '{} pictures were not found: {}': ('찾지 못한 텍스처 {}개: {}', '見つからないテクスチャ {} 枚: {}', '未找到 {} 张贴图：{}'),
+    'Some materials are simplified: {}': ('단순하게 바뀐 재질: {}', '簡略化されたマテリアル: {}', '已简化的材质：{}'),
+})
+TR['There is no character with bones in this scene.'] = (
+    '이 씬에 본이 있는 캐릭터가 없습니다.', 'このシーンにはボーンのあるキャラクターがありません。', '此场景中没有带骨骼的角色。')
+TR['You changed these in Unreal, so they stay as they are: {}'] = (
+    '언리얼에서 고친 것은 그대로 두었습니다: {}', 'Unreal で変更したものはそのまま残しました: {}', '在 Unreal 中修改过的内容保持不变：{}')
+TR['You changed {} in Blender, so it stays as it is. The new file is {}.'] = (
+    '블렌더에서 고친 {} 파일은 그대로 두었습니다. 새 파일은 {}입니다.', 'Blender で変更した {} はそのまま残しました。新しいファイルは {} です。',
+    '在 Blender 中修改过的 {} 保持不变。新文件是 {}。')
+TR['The motion in {} is the new one too. Only its frame range is the old one.'] = (
+    '{} 안의 동작도 새것으로 바뀝니다. 프레임 구간만 예전 그대로입니다.', '{} の動きも新しくなります。フレーム範囲だけが以前のままです。', '{} 中的动作也会更新，只有帧范围保持原样。')
