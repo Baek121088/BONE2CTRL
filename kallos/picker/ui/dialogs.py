@@ -921,9 +921,9 @@ class SettingsDialog(QtWidgets.QDialog):
         layout.addWidget(self.guides_chk)
 
         self.front_chk = QtWidgets.QCheckBox(t("Viewport first: while the mouse is over Maya's viewport, it gets the keyboard and shows in front"))
-        self.front_chk.setToolTip(t("The hot keys work at once. The picker window keeps its place and its look, it is only "
-                                    "behind Maya's window. Move the mouse to the part that still shows, or to the small "
-                                    "Picker tab when nothing shows, and it is in front again."))
+        self.front_chk.setToolTip(t("The hot keys work at once. The picker always stays visible: Maya's window comes in front of "
+                                    "it only when at least half of the picker lies beside Maya. Move the mouse onto the "
+                                    "picker and it is in front again."))
         self.front_chk.setChecked(bool(cfg.get("viewport_to_front", True)))
         layout.addWidget(self.front_chk)
 

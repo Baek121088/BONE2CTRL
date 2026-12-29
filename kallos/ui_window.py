@@ -67,6 +67,7 @@ from . import char_light, layers, ui_undo
 from .mmd_studio import texture_recovery
 from .updates import Notice
 from .ui_ai import AiPanel
+from .ui_icons import IconButton
 from .ui_character import CharacterBox
 from .ui_state import InputTracker
 from .math_utils import SHAPES, resolve_path, short_name
@@ -1088,6 +1089,9 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
     # =========================================================================
     # Warning at the very top: textures without a file
     # =========================================================================
+    _alert_hidden = frozenset()  # (node, path) of the textures whose warning was closed
+    _alert_lost = ()
+
     def _build_texture_alert(self):
         bar = QtWidgets.QFrame()
         bar.setObjectName("TextureAlert")
@@ -1109,6 +1113,10 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             b.setMinimumHeight(BUTTON_HEIGHT)
             row.addWidget(b)
             self._ai_waits += (b,)
+        cross = IconButton("cross", self._hide_texture_alert,
+                           T("Hide this warning. It comes back when other textures are missing."), 14)
+        cross.setFixedSize(px(26), BUTTON_HEIGHT)
+        row.addWidget(cross)
         bar.hide()
         self._alert = bar
         self._alert_tried = ()  # nodes that a search did not find
@@ -1135,12 +1143,18 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         if texture_recovery.listener == self._textures_soon:
             texture_recovery.listener = None
 
+    def _hide_texture_alert(self):
+        """Not again for these textures as long as Maya runs, also not after the window was opened anew."""
+        type(self)._alert_hidden = self._alert_hidden | set(self._alert_lost)
+        self._alert.hide()
+
     def _sync_textures(self):
         try:
             lost = texture_recovery.missing()
         except RuntimeError:
             return  # a scene is being loaded: its event comes after this
-        self._alert.setVisible(bool(lost))
+        self._alert_lost = lost
+        self._alert.setVisible(not set(lost) <= self._alert_hidden)
         if not lost:
             self._alert_tried = ()
             return

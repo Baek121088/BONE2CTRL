@@ -1,12 +1,12 @@
-"""Maya's window comes in front while the mouse is over the viewport. The picker's window stays as it is.
+"""The viewport comes first while the mouse is over it. The picker's window never disappears.
 
 The picker's window floats above Maya, so it covers a part of the viewport, and after a click on a picker button
 the hot keys (W, E, R, F, Alt + drag) still go to the picker. With this helper:
 
-    mouse on the viewport   Maya's window lies in front of the picker and has the keyboard. The picker keeps its
-                            place, its size and its look: it is only behind
-    mouse on the picker     (the part that still shows) the picker is in front again
-    nothing of it shows     a small tab at the edge of the viewport brings it back
+    mouse on the viewport   the viewport has the keyboard. When at least half of the picker lies beside Maya, Maya's
+                            window also comes in front of it. Otherwise, for example with Maya on the full screen,
+                            the picker stays in front: behind Maya it would be gone
+    mouse on the picker     the picker is in front again
 
 Windows keeps an owned window above its owner, so the picker has another owner while it is behind.
 A few times a second it looks where the mouse is, and only while the picker is open and the mouse has moved.
@@ -18,11 +18,10 @@ import sys
 from typing import Any, Callable, Optional
 
 from kallos.qt_compat import QtCore, QtGui, QtWidgets, is_valid, qt_enum
-from kallos.picker.i18n import t
 
 INTERVAL_MS = 90
 STEADY = 2  # looks in a row with the mouse on the viewport, so that passing over it changes nothing
-PEEK = 28  # pixels of the picker that have to show beside Maya to find it with the mouse
+SHOWN = 0.5  # share of the picker that has to stay visible when Maya comes in front of it
 
 _TYPING = (QtWidgets.QLineEdit, QtWidgets.QPlainTextEdit, QtWidgets.QTextEdit, QtWidgets.QAbstractSpinBox)
 
@@ -38,6 +37,7 @@ class _Windows:
         u.GetWindowLongPtrW.restype = u.SetWindowLongPtrW.restype = ctypes.c_void_p
         u.GetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int]
         u.SetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+        u.GetWindow.restype, u.GetWindow.argtypes = ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_uint]
         u.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p] + [ctypes.c_int] * 4 + [ctypes.c_uint]
 
     def owner(self, window: int) -> int:
@@ -46,26 +46,30 @@ class _Windows:
     def set_owner(self, window: int, owner: int) -> None:
         self._u.SetWindowLongPtrW(window, -8, owner or None)
 
+    def is_above(self, window: int, other: int) -> bool:
+        for _ in range(2000):  # the pile can change meanwhile
+            other = self._u.GetWindow(other, 3)
+            if not other or other == window:
+                return bool(other)
+        return False
+
     def put(self, window: int, below: int = 0) -> None:
         """Right behind another window, or on top."""
         self._u.SetWindowPos(window, below or None, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200)
 
 
-class _Tab(QtWidgets.QLabel):
-    """Shown at the edge of the viewport when Maya covers the picker completely."""
+def _edges(rect: QtCore.QRect) -> tuple:
+    return rect.x(), rect.y(), rect.x() + rect.width(), rect.y() + rect.height()
 
-    wanted = QtCore.Signal()
 
-    def __init__(self, main: QtWidgets.QWidget) -> None:
-        kind = lambda name: qt_enum(QtCore.Qt, "WindowType", name)
-        super().__init__(main, kind("Tool") | kind("FramelessWindowHint") | kind("WindowDoesNotAcceptFocus"))
-        self.setAttribute(qt_enum(QtCore.Qt, "WidgetAttribute", "WA_ShowWithoutActivating"))
-        self.setText(t("Picker"))
-        self.setToolTip(t("Move the mouse here to bring the picker back to the front"))
-        self.setStyleSheet("background: #5285a6; color: white; padding: 6px 10px; font-size: 12px; font-weight: bold;")
-
-    def enterEvent(self, event) -> None:
-        self.wanted.emit()
+def _beside(box: tuple, cover: tuple) -> list:
+    """The parts of a rectangle that another one leaves free. Both as left, top, right, bottom."""
+    left, top, right, bottom = box
+    a, b, c, d = max(left, cover[0]), max(top, cover[1]), min(right, cover[2]), min(bottom, cover[3])
+    if a >= c or b >= d:
+        return [box]
+    parts = [(left, top, right, b), (left, d, right, bottom), (left, b, a, d), (c, b, right, d)]
+    return [p for p in parts if p[0] < p[2] and p[1] < p[3]]
 
 
 class ViewportFocus(QtCore.QObject):
@@ -79,8 +83,9 @@ class ViewportFocus(QtCore.QObject):
         self._enabled = enabled
         self._native = _Windows() if sys.platform == "win32" else None
         self._behind: Optional[QtWidgets.QWidget] = None  # the picker's window while Maya lies in front of it
+        self._front: Optional[QtWidgets.QWidget] = None  # the window in front of it
+        self._torn: Optional[QtWidgets.QWidget] = None  # a torn off viewport that must not cover the picker
         self._owner = 0
-        self._tab: Optional[_Tab] = None
         self._holder: Optional[QtWidgets.QWidget] = None  # never shown, see _send_behind
         self._left = False  # the picker's window has lost the keyboard since it went behind
         self._on_picker = 0
@@ -128,6 +133,11 @@ class ViewportFocus(QtCore.QObject):
             elif self._left:
                 self.to_front()  # chosen with Alt + Tab
                 return
+            if not is_valid(self._front) or not self._stays_visible(self._behind, self._front):
+                self.to_front()  # Maya was moved or made larger and would cover it now
+                return
+        elif self._torn is not None:
+            self._stay_above()
         pos = QtGui.QCursor.pos()
         if pos == self._last and (self._done or self._steady == 0) and not self._on_picker:
             return
@@ -184,11 +194,25 @@ class ViewportFocus(QtCore.QObject):
                 view = view_window  # an icon of the viewport's own tool bar
             area = QtCore.QRect(view.mapToGlobal(QtCore.QPoint(0, 0)), view.size())
             if self._native is not None and self._behind is None and window.frameGeometry().intersects(area):
-                self._send_behind(window, view_window, area)
+                if self._stays_visible(window, view_window):
+                    self._send_behind(window, view_window)
+                elif view_window is not self._main:
+                    self._torn = view_window
         view_window.activateWindow()
+        if self._torn is not None:
+            self._stay_above()
         self._backend.focus_panel(panel)
 
-    def _send_behind(self, window: QtWidgets.QWidget, front: QtWidgets.QWidget, area: QtCore.QRect) -> None:
+    def _stay_above(self) -> None:
+        """Maya's own window is always below the picker. A torn off viewport is not: each click brings it up."""
+        window, torn = self._picker.window(), self._torn
+        if not is_valid(torn) or not torn.isVisible() or not window.isVisible():
+            self._torn = None
+        elif QtGui.QGuiApplication.applicationState() == qt_enum(QtCore.Qt, "ApplicationState", "ApplicationActive") \
+                and not self._native.is_above(int(window.winId()), int(torn.winId())):
+            self._native.put(int(window.winId()))
+
+    def _send_behind(self, window: QtWidgets.QWidget, front: QtWidgets.QWidget) -> None:
         if self._holder is None or not is_valid(self._holder):
             self._holder = QtWidgets.QWidget(None, qt_enum(QtCore.Qt, "WindowType", "Tool"))
         mine = int(window.winId())
@@ -197,36 +221,27 @@ class ViewportFocus(QtCore.QObject):
         self._native.set_owner(mine, int(self._holder.winId()))
         self._left = False
         self._native.put(mine, below=int(front.winId()))
-        self._behind = window
-        if not self._peeks_out(window, front):
-            if self._tab is None or not is_valid(self._tab):
-                self._tab = _Tab(self._main)
-                self._tab.wanted.connect(self.to_front)
-            self._tab.adjustSize()
-            # Over the picker's own place: were it beside, the mouse would be on the viewport again as soon as the
-            # picker comes, and the windows would change places without end
-            place = area.intersected(window.frameGeometry())
-            self._tab.move(max(place.left(), place.right() - self._tab.width() + 1), place.center().y())
-            self._tab.show()
+        self._behind, self._front, self._torn = window, front, None
+
+    def _stays_visible(self, window: QtWidgets.QWidget, front: QtWidgets.QWidget) -> bool:
+        """At least half of the picker lies beside Maya, so nobody has to look for it once it is behind."""
+        frame = window.frameGeometry()
+        seen = [_edges(frame.intersected(area)) for area in self._screens() if frame.intersects(area)]
+        for cover in (front, self._main):  # a torn off viewport, and Maya's window, which comes up with the next click
+            if is_valid(cover) and cover.isVisible():
+                seen = [part for box in seen for part in _beside(box, _edges(cover.frameGeometry()))]
+        shown = sum((right - left) * (bottom - top) for left, top, right, bottom in seen)
+        return shown >= SHOWN * frame.width() * frame.height()
 
     @staticmethod
-    def _peeks_out(window: QtWidgets.QWidget, front: QtWidgets.QWidget) -> bool:
-        """A part beside Maya, on a screen, that is large enough to reach with the mouse."""
-        for screen in QtGui.QGuiApplication.screens():
-            seen = window.frameGeometry().intersected(screen.availableGeometry())
-            over = front.frameGeometry()
-            wide = max(over.left() - seen.left(), seen.right() - over.right())
-            high = max(over.top() - seen.top(), seen.bottom() - over.bottom())
-            if not seen.isEmpty() and (wide >= PEEK or high >= PEEK):
-                return True
-        return False
+    def _screens() -> list:
+        return [screen.availableGeometry() for screen in QtGui.QGuiApplication.screens()]
 
     def to_front(self) -> None:
         """The usual order: the picker above Maya."""
+        self._torn = None
         self._steady, self._done, self._on_picker = 0, False, 0
-        window, self._behind = self._behind, None
-        if self._tab is not None and is_valid(self._tab):
-            self._tab.hide()
+        window, self._behind, self._front = self._behind, None, None
         if window is None or not is_valid(window):
             return
         mine = int(window.winId())

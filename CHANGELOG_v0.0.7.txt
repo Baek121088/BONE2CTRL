@@ -30,6 +30,10 @@ AI 어시스턴트
 첨부한 파일은 입력창 안에 카드로 따로 보이고, 보낸 뒤에도 말풍선과 나뉘어 표시됩니다.
 모델 목록은 버튼을 다시 누르면 닫힙니다. 다른 곳을 누르면 입력창의 파란 테두리가 사라집니다.
 
+고친 것 (0.0.7 수정본)
+피커가 'Picker' 탭만 남기고 사라지던 문제를 고쳤습니다. 이제 마우스를 뷰포트로 옮겨도 피커는 계속 보이고, 단축키는 뷰포트에서 바로 먹습니다.
+없는 텍스처를 알리는 경고를 X로 끌 수 있습니다. 다른 텍스처가 없어지면 다시 나옵니다.
+
 업데이트한 뒤에는 Maya를 다시 켜세요.
 
 ----------------------------------------------------------------------
@@ -63,5 +67,9 @@ AI Assistance
 The reasoning effort (low, medium, high, maximum and so on) is now chosen below the input field, next to the model. Only the levels of the model are shown.
 Attached files are cards of their own in the input field, and stay apart from your message after sending.
 A second click on the model button closes its list. A click elsewhere takes the blue frame off the input field.
+
+Fixed (0.0.7, revised)
+The picker no longer disappears and leaves only a Picker tab. It stays visible when the mouse is on the viewport, and the hot keys work there at once.
+The warning about missing textures can be closed with an X. It comes back when other textures are missing.
 
 Restart Maya after the update.

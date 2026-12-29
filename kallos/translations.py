@@ -6525,6 +6525,10 @@ TR.update({  # bones read from the shape
         'API 키로 연결',
         'APIキーで接続',
         '使用 API 密钥'),
+    'Hide this warning. It comes back when other textures are missing.': (
+        '이 경고를 숨깁니다. 다른 텍스처가 없어지면 다시 나옵니다.',
+        'この警告を隠します。別のテクスチャが見つからないときは、また表示します。',
+        '隐藏此警告。当其他纹理缺失时会再次显示。'),
     'Hide this version': (
         '이 버전 알림 숨기기',
         'このバージョンの通知を隠す',

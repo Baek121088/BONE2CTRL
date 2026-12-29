@@ -354,9 +354,7 @@ TR = {
     "Foot Edge (bulge left)": ("발 옆면 (왼쪽 볼록)", "足の側面 (左にふくらむ)", "脚侧边 (向左凸)"),
     "Foot Edge (bulge right)": ("발 옆면 (오른쪽 볼록)", "足の側面 (右にふくらむ)", "脚侧边 (向右凸)"),
     "Heel Cup": ("뒤꿈치 컵", "ヒールカップ", "脚跟杯"),
-    "The hot keys work at once. The picker window keeps its place and its look, it is only behind Maya's window. Move the mouse to the part that still shows, or to the small Picker tab when nothing shows, and it is in front again.": ("단축키가 바로 먹습니다. 피커 창은 위치도 모습도 그대로이고 Maya 창 뒤에 있을 뿐입니다. 보이는 부분에 마우스를 올리면 다시 앞으로 옵니다. 완전히 가려졌을 때는 작은 '피커' 탭에 마우스를 올리세요.", "ホットキーがすぐに効きます。ピッカーは位置も見た目もそのままで、Maya のウィンドウの後ろにあるだけです。見えている部分にマウスを乗せると前に戻ります。完全に隠れたときは小さな「ピッカー」タブにマウスを乗せてください。", "快捷键立即生效。拾取器的位置和外观不变，只是位于 Maya 窗口后面。将鼠标移到露出的部分即可回到前面；完全被遮住时，请移到小的“拾取器”标签上。"),
-    "Picker": ("피커", "ピッカー", "拾取器"),
-    "Move the mouse here to bring the picker back to the front": ("마우스를 올리면 피커가 다시 앞으로 옵니다", "マウスを乗せるとピッカーが前に戻ります", "将鼠标移到此处，拾取器会回到前面"),
+    "The hot keys work at once. The picker always stays visible: Maya's window comes in front of it only when at least half of the picker lies beside Maya. Move the mouse onto the picker and it is in front again.": ("단축키가 바로 먹습니다. 피커는 늘 보입니다. 피커가 절반 이상 Maya 밖에 있을 때만 Maya 창이 앞으로 옵니다. 피커에 마우스를 올리면 다시 앞으로 옵니다.", "ホットキーがすぐに効きます。ピッカーは常に見えています。ピッカーの半分以上が Maya の外にあるときだけ、Maya のウィンドウが手前に来ます。ピッカーにマウスを乗せると前に戻ります。", "快捷键立即生效。拾取器始终可见：只有当拾取器至少一半位于 Maya 之外时，Maya 窗口才会移到前面。将鼠标移到拾取器上即可回到前面。"),
     "ABOUT_HTML": (
         "<p>Autodesk Maya (2022–2027)용 AI 보조 애니메이션 피커입니다.</p>"
         "<p><b>실행 환경:</b> {runtime}<br><b>파일 형식:</b> <code>.argus</code></p><hr>"

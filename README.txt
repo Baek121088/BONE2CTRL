@@ -230,7 +230,7 @@ LAUNCH FROM THE SCRIPT EDITOR (Python)
 Materials 및 Textures 폴더는 모델 옆에 유지하세요. 다른 캐릭터와 함께 쓰는 텍스처는 가까운 폴더에서 이름으로 찾습니다.
 경로에 한글·일본어·중국어가 있는 텍스처는 영어 이름의 복사본을 C:/ProgramData/BONE2CTRL에 만들어 씁니다. 원본 파일은 그대로입니다.
 Maya 씬에는 텍스처의 경로만 저장됩니다. 텍스처 폴더를 옮기거나 이름을 바꿔서 파일이 없으면 창 맨 위에 경고가 나옵니다.
-'텍스처 복구'를 누르면 자동으로 찾아 연결합니다. 그래도 남으면 '폴더 선택…'으로 들어 있는 폴더를 알려 주세요.
+'텍스처 복구'를 누르면 자동으로 찾아 연결합니다. 그래도 남으면 '폴더 선택…'으로 들어 있는 폴더를 알려 주세요. 경고는 X로 끌 수 있습니다.
 캐릭터 모델이나 게임 리소스는 포함하지 않습니다.
 이전 DynAO 연결은 BONE2CTRL을 열 때, 또는 연 상태에서 장면을 불러올 때 자동 복구됩니다. 변경을 유지하려면 장면을 저장하세요.
 Windows x64에는 ZSTD가 들어 있습니다. 다른 OS에서 ZSTD 파일을 열려면 시스템 libzstd가 필요합니다.
@@ -241,6 +241,7 @@ folders nearby. No models or game assets are included.
 Textures with other than English letters in their path are used through copies with English names in C:/ProgramData/BONE2CTRL.
 Your own files are not renamed. A Maya scene stores only the paths of its textures. When files are gone from their place, a
 warning appears at the very top of the window: press Recover textures. For the ones that stay missing, use Choose folder…
+The X closes the warning.
 Cloth with a lining on the same place becomes a mesh of its own (..._Lined) that is drawn from its front only.
 Of two hairs made for with and without a hat only the fitting one is shown.
 Opening BONE2CTRL or loading a scene while it is open automatically repairs old DynAO connections. Save the scene to keep changes.
@@ -308,7 +309,7 @@ Mute older results before a new pass. Existing layers are preserved. Legacy effe
 확신도와 근거, 옵션은 AI 메뉴 > 'AI 지정'에 있습니다. 챗봇, API, 로컬 에이전트도 AI 메뉴에 있으며 꼭 쓸 필요는 없습니다.
 내장 AI는 이 컴퓨터에서만 실행되고 아무것도 보내지 않습니다. 직접 고친 내용은 사용자 폴더의 .arugs/learned_rigs.json에 저장하며, 'AI 지정' 창에서 지울 수 있습니다.
 두 다리로 선 캐릭터용입니다. 네발 동물, 소품, 이름에 뜻이 없는 리그는 비는 버튼이 많습니다. 채운 뒤 한 번 확인하세요.
-마우스를 뷰포트로 옮기면 Maya 창이 피커 앞으로 오고 단축키가 바로 먹습니다. 피커 창은 위치도 모습도 그대로입니다. 보이는 부분에 마우스를 올리면 다시 앞으로 옵니다. 완전히 가려졌을 때는 작은 '피커' 탭에 마우스를 올리세요. 피커 설정에서 끌 수 있습니다(Windows).
+마우스를 뷰포트로 옮기면 단축키가 바로 먹습니다. 피커는 사라지지 않습니다. 피커가 절반 이상 Maya 밖에 있을 때만 Maya 창이 앞으로 오고, 피커에 마우스를 올리면 다시 앞으로 옵니다. 피커 설정에서 끌 수 있습니다(Windows).
 AI 어시스턴트에서 '피커도 함께 만들기'를 켜면 리그가 끝난 뒤 피커도 만듭니다. 저장하지 않은 다른 캐릭터의 피커가 열려 있으면 .arugs/backup에 보관합니다.
 
 Picker (4 Animate > Picker)
@@ -319,7 +320,7 @@ Buttons of controllers that are not in the scene are hidden. Hip, a second neck,
 How sure it is of each button, the reasons and the options are in AI menu > AI Assign. The chatbot, API and local agent ways are in the AI menu too; you do not need them.
 The built-in AI runs only on this computer and sends nothing. Your corrections are kept in .arugs/learned_rigs.json in your user folder. The AI Assign window can clear them.
 It is made for characters on two legs. Four-legged animals, props and rigs with meaningless names keep many empty places. Look over the result once.
-Move the mouse onto the viewport: Maya's window comes in front of the picker and the hot keys work at once. The picker keeps its place and its look. Move the mouse to the part that still shows and it is in front again. When it is covered completely, use the small Picker tab. You can switch this off in the picker settings (Windows).
+Move the mouse onto the viewport and the hot keys work at once. The picker does not disappear: Maya's window comes in front of it only when at least half of the picker lies beside Maya. Move the mouse onto the picker and it is in front again. You can switch this off in the picker settings (Windows).
 With Make the picker too in AI Assistance, the picker is made after the rig. An unsaved picker of another character is kept in .arugs/backup.
 
 모션 캡처 (4 애니메이트 > 모션 캡처)
