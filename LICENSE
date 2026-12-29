@@ -1,21 +1,107 @@
-MIT License
+BONE2CTRL License
+Copyright (c) 2026 BAEK (https://github.com/Baek121088/BONE2CTRL)
 
-Copyright (c) 2026 BAEK
+BONE2CTRL is offered under the PolyForm Internal Use License 1.0.0 (Part 2, unchanged)
+together with the additional permissions of the licensor (Part 1).
+It applies to every version offered from 2026-12-29 on, including 0.0.1 to 0.0.6.
+Those versions were offered under the MIT License before; copies obtained then keep the terms they came with.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+----------------------------------------------------------------------
+요약 (한국어, 참고용 · 효력은 아래 영문에 있습니다)
+----------------------------------------------------------------------
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+할 수 있는 것
+  - 개인, 프리랜서, 회사 모두 무료로 쓸 수 있습니다. 상업적인 작업에도 쓸 수 있습니다.
+  - 이 도구로 만든 리그, 애니메이션, 씬, 영상, 게임은 자유롭게 팔고 나누고 납품할 수 있습니다.
+  - 직접 쓰려고 코드를 고칠 수 있습니다.
+
+먼저 허락을 받아야 하는 것
+  - BONE2CTRL을 다시 올리거나 나누어 주거나 파는 것. 원본, 고친 것, 일부 코드 모두 해당합니다.
+  - 다른 도구나 묶음에 넣어 배포하는 것
+
+허락 요청: https://github.com/Baek121088/BONE2CTRL/issues
+다른 사람에게 알려 줄 때는 파일 대신 릴리즈 페이지 주소를 보내 주세요.
+
+
+----------------------------------------------------------------------
+Part 1. Additional permissions
+----------------------------------------------------------------------
+
+The licensor, BAEK, grants these permissions in addition to Part 2.
+
+1. Any use of your own. Personal use, freelance and client work, teaching, and commercial use of any kind
+   are permitted purposes, for individuals as well as companies.
+
+2. Your work is yours. Rigs, controls, animation, scenes, renders, films, games and other results you make
+   with the software may be used, sold, shared and delivered without restriction, including the nodes, curves
+   and data that the software writes into them. This does not cover the program code of the software itself.
+
+3. Redistribution only with permission. You may not distribute the software, changed or unchanged, in whole or
+   in part, free or paid, alone or inside another product, unless the licensor has given you permission in
+   writing beforehand. Ask at https://github.com/Baek121088/BONE2CTRL/issues
+   Linking to the official release page is always welcome and needs no permission.
+
+4. Third-party parts. Files that come from others keep their own licenses, and nothing here limits the rights
+   those licenses give you. They are listed in README.md and in the license files next to them.
+
+
+----------------------------------------------------------------------
+Part 2. PolyForm Internal Use License 1.0.0
+----------------------------------------------------------------------
+
+# PolyForm Internal Use License 1.0.0
+
+<https://polyformproject.org/licenses/internal-use/1.0.0>
+
+## Acceptance
+
+In order to get any license under these terms, you must agree to them as both strict obligations and conditions to all your licenses.
+
+## Copyright License
+
+The licensor grants you a copyright license for the software to do everything you might do with the software that would otherwise infringe the licensor's copyright in it for any permitted purpose.  However, you may only make changes or new works based on the software according to [Changes and New Works License](#changes-and-new-works-license), and you may not distribute the software.
+
+## Changes and New Works License
+
+The licensor grants you an additional copyright license to make changes and new works based on the software for any permitted purpose.
+
+## Patent License
+
+The licensor grants you a patent license for the software that covers patent claims the licensor can license, or becomes able to license, that you would infringe by using the software.
+
+## Fair Use
+
+You may have "fair use" rights for the software under the law. These terms do not limit them.
+
+## Internal Business Use
+
+Use of the software for the internal business operations of you and your company is use for a permitted purpose.
+
+## No Other Rights
+
+These terms do not allow you to sublicense or transfer any of your licenses to anyone else, or prevent the licensor from granting licenses to anyone else.  These terms do not imply any other licenses.
+
+## Patent Defense
+
+If you make any written claim that the software infringes or contributes to infringement of any patent, your patent license for the software granted under these terms ends immediately. If your company makes such a claim, your patent license ends immediately for work on behalf of your company.
+
+## Violations
+
+The first time you are notified in writing that you have violated any of these terms, or done anything with the software not covered by your licenses, your licenses can nonetheless continue if you come into full compliance with these terms, and take practical steps to correct past violations, within 32 days of receiving notice.  Otherwise, all your licenses end immediately.
+
+## No Liability
+
+***As far as the law allows, the software comes as is, without any warranty or condition, and the licensor will not be liable to you for any damages arising out of these terms or the use or nature of the software, under any kind of legal claim.***
+
+## Definitions
+
+The **licensor** is the individual or entity offering these terms, and the **software** is the software the licensor makes available under these terms.
+
+**You** refers to the individual or entity agreeing to these terms.
+
+**Your company** is any legal entity, sole proprietorship, or other kind of organization that you work for, plus all organizations that have control over, are under the control of, or are under common control with that organization.  **Control** means ownership of substantially all the assets of an entity, or the power to direct its management and policies by vote, contract, or otherwise.  Control can be direct or indirect.
+
+**Your licenses** are all the licenses granted to you for the software under these terms.
+
+**Use** means anything you do with the software requiring one of your licenses.

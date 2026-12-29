@@ -37,7 +37,7 @@ Only Maya 2025 on Windows was actually run. The other versions were checked for 
 
 ## License
 
-[MIT](LICENSE). `kallos/mmd_studio/libzstd.dll` is Zstandard 1.5.7 by Meta Platforms, Inc., under the [BSD license](kallos/mmd_studio/ZSTD_LICENSE.txt).
+Free for commercial use; redistribution needs permission. 상업적 이용은 자유, 재배포는 허락이 필요합니다. [LICENSE](LICENSE). `kallos/mmd_studio/libzstd.dll` is Zstandard 1.5.7 by Meta Platforms, Inc., under the [BSD license](kallos/mmd_studio/ZSTD_LICENSE.txt).
 `kallos/han_table.py` is generated from Unicode CLDR data, under the [Unicode License v3](kallos/UNICODE_LICENSE.txt).
 Format reference for `.uemodel`: [UEFormat](https://github.com/h4lfheart/UEFormat).
 
