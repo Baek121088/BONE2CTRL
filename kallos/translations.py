@@ -9,6 +9,7 @@ TR = {
     'Interface size': ('화면 크기', '画面の大きさ', '界面大小'),
     'Interface size {} %': ('화면 크기 {} %', '画面の大きさ {} %', '界面大小 {} %'),
     'Automatic ({} %)': ('자동 ({} %)', '自動 ({} %)', '自动 ({} %)'),
+    'Free for commercial use. Ask for permission before redistributing BONE2CTRL itself, changed or not. What you make with it is yours.': ('상업적으로도 무료로 쓸 수 있습니다. BONE2CTRL 자체를 재배포하려면(고친 것 포함) 먼저 허락을 받아야 합니다. 만든 결과물은 자유롭게 쓰세요.', '商用利用も無料です。BONE2CTRL 自体の再配布は（改変版も含めて）事前の許可が必要です。作った成果物は自由に使えます。', '可免费用于商业用途。再分发 BONE2CTRL 本身（包括修改版）须事先获得许可。用它制作的成果可自由使用。'),
     'Size of text and buttons on this screen. Each screen keeps its own. Ctrl and + or - does the same, Ctrl+0 goes back to automatic.': ('이 모니터에서 쓰는 글자와 버튼 크기입니다. 모니터마다 따로 기억합니다. Ctrl과 +, -로도 바꿀 수 있고 Ctrl+0은 자동으로 되돌립니다.', 'この画面での文字とボタンの大きさです。画面ごとに記憶します。Ctrl と +、- でも変更でき、Ctrl+0 で自動に戻ります。', '此屏幕上文字和按钮的大小，每个屏幕分别记住。也可用 Ctrl 加 + 或 - 调整，Ctrl+0 恢复自动。'),
     'Delete only conflicting MMD twist / helper / eye expressions + reset the bones they drove to Rotate (0,0,0) (no bones deleted)': (
         '충돌하는 MMD 트위스트 / 보조 / 눈 Expression만 삭제 + 구동되던 본을 Rotate (0,0,0)으로 초기화 (본은 삭제하지 않음)',

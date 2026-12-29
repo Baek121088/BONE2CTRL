@@ -42,7 +42,17 @@ Only Maya 2025 on Windows was actually run. The other versions were checked for 
 
 ## License
 
-[MIT](LICENSE). `kallos/mmd_studio/libzstd.dll` is Zstandard 1.5.7 by Meta Platforms, Inc., under the [BSD license](kallos/mmd_studio/ZSTD_LICENSE.txt).
+**상업적 이용은 자유, 재배포는 허락이 필요합니다.** 개인과 회사 모두 무료로 쓸 수 있고, 만든 리그와 애니메이션은 자유롭게 팔거나 납품할 수 있습니다.
+BONE2CTRL 자체를 다시 올리거나, 나누거나, 팔거나, 다른 도구에 넣어 배포하려면(고친 것 포함) 먼저 [Issues](../../issues)에서 허락을 받아 주세요.
+
+**Free for commercial use; redistribution needs permission.** Individuals and companies may use it at no cost, and what you make with it is yours to sell and deliver.
+Ask in [Issues](../../issues) before you re-upload, share, sell or bundle BONE2CTRL itself, changed or not.
+
+[PolyForm Internal Use License 1.0.0 with additional permissions](LICENSE). It covers every version offered from 2026-12-29 on. Copies obtained earlier under the MIT License keep those terms.
+
+### Third-party parts
+
+These keep their own licenses. `kallos/mmd_studio/libzstd.dll` is Zstandard 1.5.7 by Meta Platforms, Inc., under the [BSD license](kallos/mmd_studio/ZSTD_LICENSE.txt).
 `kallos/han_table.py` is generated from Unicode CLDR data, under the [Unicode License v3](kallos/UNICODE_LICENSE.txt).
 Format reference for `.uemodel`: [UEFormat](https://github.com/h4lfheart/UEFormat).
 The CPU runtime in `kallos/local_cpu` is llama.cpp (MIT) with LLVM OpenMP. See [NOTICE.txt](kallos/local_cpu/NOTICE.txt).

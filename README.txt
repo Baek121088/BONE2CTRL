@@ -121,6 +121,7 @@ ENGLISH
   Check the plan before applying. Save a copy before editing. Previous steps remain after stopping.
   UEModel import is not undoable. A full MMD setup may transfer skin weights, remove duplicate helpers
   and rebuild a face board. Inspect results before animating. No external server is needed in local mode.
+  BONE2CTRL is free for commercial use; redistribution needs permission. See LICENSE.txt.
   See THIRD_PARTY for model and runtime licenses. Local AI runs on this computer.
 
 
