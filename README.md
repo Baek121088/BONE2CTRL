@@ -30,7 +30,7 @@ The AI features are optional. When used, the names of bones, morphs, textures an
 
 ## License
 
-[MIT](LICENSE). `kallos/mmd_studio/libzstd.dll` is Zstandard 1.5.7 by Meta Platforms, Inc., under the [BSD license](kallos/mmd_studio/ZSTD_LICENSE.txt).
+Free for commercial use; redistribution needs permission. 상업적 이용은 자유, 재배포는 허락이 필요합니다. [LICENSE](LICENSE). `kallos/mmd_studio/libzstd.dll` is Zstandard 1.5.7 by Meta Platforms, Inc., under the [BSD license](kallos/mmd_studio/ZSTD_LICENSE.txt).
 Format reference for `.uemodel`: [UEFormat](https://github.com/h4lfheart/UEFormat).
 
 Characters you import belong to their creators. Follow the terms of each model.
