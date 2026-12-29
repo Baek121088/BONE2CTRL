@@ -30,6 +30,12 @@ DEFAULTS = {
     "light_strength": 0.5,
     # AI page: provider, model and effort per provider, address, last folder (keys: autorig/keys.py)
     "ai": {},
+    # new versions on GitHub: look when the window opens, the last answer, the version the user has hidden
+    "updates": True,
+    "update_last": {},
+    "update_hidden": "",
+    # size of the window in percent, for each screen; a screen that is not here gets the size that fits it (ui_scale.py)
+    "ui_scale": {},
     # Advanced Skeleton NameMatcher custom folder override (empty = auto-detect)
     "as_namematcher_dir": "",
 }

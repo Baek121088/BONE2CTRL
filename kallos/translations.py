@@ -6,6 +6,10 @@ to English. Placeholders such as {} keep their order in every language.
 """
 
 TR = {
+    'Interface size': ('화면 크기', '画面の大きさ', '界面大小'),
+    'Interface size {} %': ('화면 크기 {} %', '画面の大きさ {} %', '界面大小 {} %'),
+    'Automatic ({} %)': ('자동 ({} %)', '自動 ({} %)', '自动 ({} %)'),
+    'Size of text and buttons on this screen. Each screen keeps its own. Ctrl and + or - does the same, Ctrl+0 goes back to automatic.': ('이 모니터에서 쓰는 글자와 버튼 크기입니다. 모니터마다 따로 기억합니다. Ctrl과 +, -로도 바꿀 수 있고 Ctrl+0은 자동으로 되돌립니다.', 'この画面での文字とボタンの大きさです。画面ごとに記憶します。Ctrl と +、- でも変更でき、Ctrl+0 で自動に戻ります。', '此屏幕上文字和按钮的大小，每个屏幕分别记住。也可用 Ctrl 加 + 或 - 调整，Ctrl+0 恢复自动。'),
     'Delete only conflicting MMD twist / helper / eye expressions + reset the bones they drove to Rotate (0,0,0) (no bones deleted)': (
         '충돌하는 MMD 트위스트 / 보조 / 눈 Expression만 삭제 + 구동되던 본을 Rotate (0,0,0)으로 초기화 (본은 삭제하지 않음)',
         '競合する MMD 捩じり / 補助 / 目の Expression のみ削除 + 駆動されていたボーンを Rotate (0,0,0) にリセット (ボーンは削除しない)',
@@ -2406,10 +2410,14 @@ TR = {
         '오른쪽 팔',
         '右腕',
         '右臂'),
-    'Red (L)': (
-        '빨강 (L)',
-        '赤 (L)',
-        '红 (L)'),
+    'Red': (
+        '빨강',
+        '赤',
+        '红'),
+    'Green (R)': (
+        '초록 (R)',
+        '緑 (R)',
+        '绿 (R)'),
     'Coral': (
         '코랄',
         'コーラル',
@@ -2438,10 +2446,10 @@ TR = {
         '하늘',
         '空色',
         '天蓝'),
-    'Blue (R)': (
-        '파랑 (R)',
-        '青 (R)',
-        '蓝 (R)'),
+    'Blue (L)': (
+        '파랑 (L)',
+        '青 (L)',
+        '蓝 (L)'),
     'Purple': (
         '보라',
         '紫',
@@ -4816,10 +4824,10 @@ TR.update({
         '좌/중/우 자동 색상 (L/C/R)',
         '左右自動カラー (L/C/R)',
         '左右自动配色 (L/C/R)'),
-    'Colors newly created controls red (left), blue (right), or preset color (center).': (
-        '새로 만든 컨트롤러에 왼쪽(빨강), 오른쪽(파랑), 중앙(프리셋 색)을 자동으로 입힙니다.',
-        '新規コントローラーに左(赤)・右(青)・中央(プリセット色)を自動で割り当てます。',
-        '为新建控制器自动分配左侧(红)、右侧(蓝)或中央(预设颜色)。'),
+    'Colors newly created controls blue (left), green (right), or preset color (center).': (
+        '새로 만든 컨트롤러에 왼쪽(파랑), 오른쪽(초록), 중앙(프리셋 색)을 자동으로 입힙니다.',
+        '新規コントローラーに左(青)・右(緑)・中央(プリセット色)を自動で割り当てます。',
+        '为新建控制器自动分配左侧(蓝)、右侧(绿)或中央(预设颜色)。'),
     'Replace shape on selected': (
         '선택 컨트롤러 모양 교체',
         '選択コントローラーの形状を置換',
@@ -6432,4 +6440,136 @@ TR.update({  # bones read from the shape
         '조인트 축이 이미 맞으면 건너뛰어도 됩니다. 스킨 안전 모드는 바인딩된 메시를 그대로 유지합니다.',
         'ジョイントの軸がすでに正しければ、この手順は飛ばせます。スキンセーフモードはバインド済みメッシュをそのまま保ちます。',
         '如果关节轴已经正确，可跳过此步。蒙皮安全模式会保持已绑定的网格不变。'),
+    'always the newest': (
+        '항상 최신',
+        '常に最新',
+        '始终最新'),
+    'Keep the rig, do what I wrote': (
+        '리그는 유지하고 요청한 작업만',
+        'リグはそのまま、書いた作業だけ',
+        '保留绑定，只做我写的内容'),
+    'Finding hair and clothes': (
+        '머리카락과 옷 본 진단',
+        '髪と服のボーンを判別',
+        '识别头发和衣服骨骼'),
+    'FK controls on hair and clothes': (
+        '머리카락 · 옷에 FK 컨트롤러 추가',
+        '髪・服にFKコントローラーを追加',
+        '为头发和衣服添加 FK 控制器'),
+    'Looking up a feature': (
+        '플러그인 기능 찾기',
+        '機能を検索',
+        '查找功能'),
+    'Feature': (
+        '플러그인 기능',
+        '機能',
+        '功能'),
+    'Model: {}': (
+        '모델: {}',
+        'モデル: {}',
+        '模型：{}'),
+    '{} controls': (
+        '컨트롤러 {}개',
+        'コントローラー {}個',
+        '{} 个控制器'),
+    'hair': (
+        '머리카락',
+        '髪',
+        '头发'),
+    'skirt': (
+        '치마',
+        'スカート',
+        '裙子'),
+    'cloth': (
+        '옷',
+        '服',
+        '衣服'),
+    'ear': (
+        '귀',
+        '耳',
+        '耳朵'),
+    'tail': (
+        '꼬리',
+        '尻尾',
+        '尾巴'),
+    'wing': (
+        '날개',
+        '翼',
+        '翅膀'),
+    'accessory': (
+        '장식',
+        'アクセサリー',
+        '饰品'),
+    'flesh': (
+        '가슴 · 살집',
+        '胸・肉',
+        '胸部与软组织'),
+    'Search': (
+        '검색',
+        '検索',
+        '搜索'),
+    'Search, or type a model name': (
+        '검색하거나 모델 이름 입력',
+        '検索またはモデル名を入力',
+        '搜索或输入模型名称'),
+    'On this computer': (
+        '이 컴퓨터에서 실행',
+        'このパソコンで実行',
+        '在本机运行'),
+    'Your subscription': (
+        '설치된 AI 프로그램 · 구독 계정',
+        'インストール済みのAI・契約アカウント',
+        '已安装的 AI 程序 · 订阅账号'),
+    'With an API key': (
+        'API 키로 연결',
+        'APIキーで接続',
+        '使用 API 密钥'),
+    'Hide this version': (
+        '이 버전 알림 숨기기',
+        'このバージョンの通知を隠す',
+        '隐藏此版本的提醒'),
+    'Could not reach GitHub.': (
+        'GitHub에 연결하지 못했습니다.',
+        'GitHubに接続できませんでした。',
+        '无法连接 GitHub。'),
+    'Version {} is available.': (
+        '{} 버전이 나왔습니다.',
+        'バージョン {} があります。',
+        '有新版本 {}。'),
+    'This is the newest version.': (
+        '최신 버전입니다.',
+        '最新バージョンです。',
+        '已是最新版本。'),
+    'New version {}': (
+        '새 버전 {}',
+        '新バージョン {}',
+        '新版本 {}'),
+    'Update': (
+        '업데이트',
+        '更新',
+        '更新'),
+    'Downloading': (
+        '내려받는 중',
+        'ダウンロード中',
+        '正在下载'),
+    'The update could not be downloaded': (
+        '업데이트를 내려받지 못했습니다',
+        '更新をダウンロードできませんでした',
+        '无法下载更新'),
+    'Open page': (
+        '페이지 열기',
+        'ページを開く',
+        '打开页面'),
+    'Installs when the current work is done': (
+        '진행 중인 작업이 끝나면 설치합니다',
+        '作業が終わったらインストールします',
+        '当前工作完成后安装'),
+    'Look for a new version on GitHub when the window opens': (
+        '창을 열 때 GitHub에서 새 버전 확인',
+        'ウィンドウを開くときにGitHubで新バージョンを確認',
+        '打开窗口时在 GitHub 检查新版本'),
+    'Look now': (
+        '지금 확인',
+        '今すぐ確認',
+        '立即检查'),
 })

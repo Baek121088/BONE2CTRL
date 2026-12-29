@@ -15,7 +15,7 @@ from .qt_compat import (
     wrapInstance,
 )
 
-from . import character
+from . import character, ui_scale
 from . import expressions as e
 from . import facial_ai as ai
 from . import finger_roll, quick_rig, squash_stretch
@@ -66,7 +66,9 @@ def show(owner, section):
     old = getattr(owner, "studio", None)
     if old:
         old.close()
-    d = Panel(owner, section)
+    with ui_scale.raw():
+        d = Panel(owner, section)
+    ui_scale.dialog(d)
     owner.studio = d
     d.show()
 

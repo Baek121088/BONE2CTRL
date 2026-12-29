@@ -21,6 +21,7 @@ from kallos.qt_compat import (
     text_width,
 )
 
+from kallos import ui_scale
 from kallos.picker import __title__
 from kallos.picker.ai import autofill, extras
 from kallos.picker.ai.learning import Memory
@@ -419,7 +420,7 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
         super().showEvent(event)
         # Room for the widest percentage, so the row does not jump while a value changes
         for widget, pad in ((self.opacity_label, 4), (self.zoom_reset_btn, 14)):
-            widget.setMinimumWidth(text_width(widget.fontMetrics(), "100%") + pad)
+            widget.setMinimumWidth(text_width(widget.fontMetrics(), "100%") + ui_scale.px(pad))
         self._take_newer_picker()
         self._sync_scene()
         self._viewport_focus.start()
@@ -828,7 +829,7 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
                 self, __title__, t("Add at least one button before saving a reusable preset.")
             )
             return
-        dlg = SavePresetDialog(self)
+        dlg = ui_scale.dialog(SavePresetDialog(self))
         if exec_qt(dlg) != qt_enum(QtWidgets.QDialog, "DialogCode", "Accepted"):
             return
         vals = dlg.values()
@@ -906,7 +907,7 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
         btn = page.find_button(button_id)
         if btn is None:
             return
-        dlg = ButtonEditorDialog(btn, self.backend, self)
+        dlg = ui_scale.dialog(ButtonEditorDialog(btn, self.backend, self))
         before = list(btn.controls)
         if exec_qt(dlg) == qt_enum(QtWidgets.QDialog, "DialogCode", "Accepted"):
             dlg.apply_to_button()
@@ -1138,6 +1139,7 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
             apply_builtin=self._apply_builtin,
             memory=self._memory,
         )
+        ui_scale.dialog(dlg)
         self._ai_dialog = dlg
         dlg.setModal(False)
         dlg.finished.connect(self._on_ai_dialog_finished)
@@ -1212,7 +1214,7 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
     # ---- Settings & About ----
 
     def open_settings_dialog(self) -> None:
-        dlg = SettingsDialog(self.session_store, self)
+        dlg = ui_scale.dialog(SettingsDialog(self.session_store, self))
         if exec_qt(dlg) == qt_enum(QtWidgets.QDialog, "DialogCode", "Accepted"):
             self._settings = self.session_store.load_settings()
             guides = bool(self._settings.get("show_template_guides", True))
@@ -1222,7 +1224,7 @@ class ArugsMainWindow(QtWidgets.QMainWindow):
             self.show_status(t("Settings saved."))
 
     def open_about_dialog(self) -> None:
-        dlg = AboutDialog(is_mock=self.backend.is_mock, parent=self)
+        dlg = ui_scale.dialog(AboutDialog(is_mock=self.backend.is_mock, parent=self))
         exec_qt(dlg)
 
     # ---- Lifecycle ----

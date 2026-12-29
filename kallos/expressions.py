@@ -12,6 +12,7 @@ from . import face_plan
 from . import facial_ai as ai
 from . import facial_rig as face
 from . import finger_roll
+from . import side_colors
 from .motion import meta, tag
 
 PROFILES = ["MMD Anime", "ARKit", "VRM", "Custom", "Classic"]
@@ -751,8 +752,10 @@ def mix(master, attrs, roles, sources, handles, mirror=None, loose=None):
         c.setAttr(cond + ".operation", 2)
         c.setAttr(cond + ".secondTerm", 0.00001)
         c.connectAttr(add(*(mul(knob + ".t" + a, knob + ".t" + a) for a in "xy")), cond + ".firstTerm")
-        c.setAttr(cond + ".colorIfTrue", 0.25, 1, 0.48)
-        c.setAttr(cond + ".colorIfFalse", 1, 0.74, 0.16)
+        name = knob.split("|")[-1].split(":")[-1]
+        side = "L" if re.search(r"_L\d*$|EyeL$", name) else "R" if re.search(r"_R\d*$|EyeR$", name) else "C"
+        c.setAttr(cond + ".colorIfTrue", 1, 0.45, 0.08)  # in use: a color no side has
+        c.setAttr(cond + ".colorIfFalse", *side_colors.SIDE[side])
         for shape in (c.listRelatives(knob, s=True, f=True) or [])[:1]:
             c.setAttr(shape + ".overrideEnabled", 1)
             c.setAttr(shape + ".overrideRGBColors", 1)

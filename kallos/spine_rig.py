@@ -73,11 +73,11 @@ _HEAD_SKIP_TOKENS = (
 
 _HIPS_RGB = (1.0, 0.78, 0.15)
 _PELVIS_RGB = (1.0, 0.48, 0.12)
-_FK_RGB = (0.30, 0.80, 1.00)
+_FK_RGB = (1.0, 0.66, 0.30)  # the middle stays warm: blue and green are the sides
 _IK_RGB = (1.0, 0.35, 0.55)
 _MID_RGB = (1.0, 0.62, 0.80)
 _SW_RGB = (1.0, 0.90, 0.20)
-_NECK_RGB = (0.35, 0.92, 0.78)
+_NECK_RGB = (1.0, 0.94, 0.55)
 _HEAD_RGB = (1.0, 0.85, 0.20)
 
 

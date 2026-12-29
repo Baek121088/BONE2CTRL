@@ -3,6 +3,7 @@ import traceback
 from maya import cmds, OpenMayaUI
 from ..qt_compat import QtCore, QtGui, QtWidgets as W, shiboken
 from . import scene
+from ..ui_scale import px
 from .words import tr
 from .solver import Options
 
@@ -117,13 +118,13 @@ class Response(W.QWidget):
                 values.append(pos*opt.strength/100)
             top=max(1.35,max(values)*1.1)
             def pt(i,v):
-                return QtCore.QPointF(10+i*(w-20)/48,h-12-v*(h-32)/top)
+                return QtCore.QPointF(px(10)+i*(w-px(20))/48,h-px(12)-v*(h-px(32))/top)
             painter.setPen(QtGui.QColor('#4b565f'))
             for i in range(0,49,12):painter.drawLine(pt(i,0),pt(i,top))
             for v in [0,1]:painter.drawLine(pt(0,v),pt(48,v))
             painter.setPen(QtGui.QColor('#c8d4da'))
-            painter.drawText(9,15,tr('첫 마디 반응    ·    48 f'))
-            painter.drawText(w-112,15,tr('최대  %.0f %%')%(max(values)*100))
+            painter.drawText(px(9),px(15),tr('첫 마디 반응    ·    48 f'))
+            painter.drawText(w-px(112),px(15),tr('최대  %.0f %%')%(max(values)*100))
             painter.setPen(QtGui.QPen(QtGui.QColor('#62d6ba'),2.0))
             painter.drawPolyline(QtGui.QPolygonF([pt(i,v) for i,v in enumerate(values)]))
         finally:

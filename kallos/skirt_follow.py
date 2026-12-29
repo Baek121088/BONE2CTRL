@@ -3,7 +3,7 @@ import math
 import re
 from maya import cmds as c
 import maya.api.OpenMaya as om
-from . import character
+from . import character, orient_fk
 from .math_utils import undoable, get_str_attr
 from .i18n import T
 from .stretch_layer import paused
@@ -156,7 +156,7 @@ def _chains(pelvis,legs,origin,x,y,z,length,ring=None):
         if any(c.referenceQuery(k,isNodeReferenced=True) or c.lockNode(k,q=True,lock=True)[0]
                or c.getAttr(k+'.offsetParentMatrix',lock=True)
                or not om.MMatrix(c.getAttr(k+'.offsetParentMatrix')).isEquivalent(om.MMatrix(),1.e-7)
-               or any(c.connectionInfo(k+'.'+attr,isDestination=True)
+               or any(c.connectionInfo(k+'.'+attr,isDestination=True) and not orient_fk.is_fk_driven(k,k+'.'+attr)
                       for attr in ('offsetParentMatrix','rotate','rotateX','rotateY','rotateZ','translate','translateX','translateY','translateZ'))
                for k in (root,j)):
             continue
@@ -273,6 +273,7 @@ class Graph:
         c.setAttr(mm+'.matrixIn[0]',*list(frame.inverse()),type='matrix')
         c.connectAttr(rot+'.outputMatrix',mm+'.matrixIn[1]')
         c.setAttr(mm+'.matrixIn[2]',*list(frame),type='matrix')
+        orient_fk.ride_on(j,mm+'.matrixSum')  # before the joint: its control holds the pose it has now
         c.connectAttr(mm+'.matrixSum',j+'.offsetParentMatrix')
 
 

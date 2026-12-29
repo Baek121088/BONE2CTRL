@@ -21,6 +21,7 @@ import time
 
 from maya import cmds
 
+from . import side_colors
 from .i18n import T
 from .math_utils import (
     char_unit,
@@ -615,9 +616,9 @@ def apply_preset_create(
     use_side_color=True,
     left_tok="_L, L_, hidari",
     right_tok="_R, R_, migi",
-    col_left=(1.0, 0.25, 0.25),
-    col_mid=(1.0, 0.85, 0.15),
-    col_right=(0.25, 0.55, 1.0),
+    col_left=side_colors.LEFT,
+    col_mid=side_colors.CENTER,
+    col_right=side_colors.RIGHT,
 ):
     """Create new controller(s) from `preset` at selected joint(s)/transform(s), or at origin if none selected."""
     sel = cmds.ls(selection=True, long=True, transforms=True) or []

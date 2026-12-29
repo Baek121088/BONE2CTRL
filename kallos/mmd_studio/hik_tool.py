@@ -9,6 +9,7 @@ from typing import Dict, List, Optional, Tuple
 from ..qt_compat import QtCore, QtWidgets
 from maya import cmds, mel
 
+from .. import ui_scale
 from ..i18n import T
 
 # Standard Maya HIK slot IDs -> (label, Japanese .namae candidates, English/romaji regex)

@@ -1,13 +1,13 @@
 BONE2CTRL   /   LOCAL AI                                      한국어 · EN
 
 설치
-  1   BONE2CTRL_v0.0.5.zip 전체를 로컬 폴더에 풉니다.
+  1   BONE2CTRL_v0.0.6.zip 전체를 로컬 폴더에 풉니다.
   2   Maya 뷰포트에 BONE2CTRL_Install.py를 드래그합니다.
   3   AI 어시스턴트에서 BONE2CTRL Local AI를 선택합니다. 경량 모드는 바로 작동합니다.
       기존 CLI 4종과 API 3종은 그대로 사용할 수 있습니다.
 
 대화창
-  아래 ＋ 버튼으로 캐릭터 파일을 첨부하거나 현재 씬에서 선택하세요. Enter로 보내고 Shift+Enter로 줄을 바꿉니다.
+  아래 폴더 버튼으로 캐릭터 파일을 첨부하거나 현재 씬에서 선택하세요. Enter로 보내고 Shift+Enter로 줄을 바꿉니다.
   실행 전에 작업 계획을 확인하세요. 보내기 버튼은 진행 중에 중지 버튼으로 바뀝니다.
   작업 단계 표시를 누르면 체크리스트가 열립니다. 같은 대화에서 기존 캐릭터에 이어서 요청할 수 있습니다.
   새 대화는 대화 기록과 첨부를 비우며 Maya 작업은 남습니다. 로컬 대화 기록은 파일에 저장하지 않습니다.
@@ -49,6 +49,16 @@ BONE2CTRL   /   LOCAL AI                                      한국어 · EN
   팔은 IK, 다리는 FK로 전체 세팅. 손가락은 빼고 치마는 다리를 따라가게
       퀵 메뉴 설정에서 요청한 항목만 바꿉니다. 필요한 경우 MMD 보조 본과 수식을
       정리하고 스킨 가중치를 옮깁니다. 표정 보드가 있으면 재생성할 수 있습니다.
+  머리카락, 옷에 컨트롤러를 추가해줘
+      씬의 본에서 머리카락, 치마, 옷, 귀, 꼬리, 장식을 자동으로 찾아 FK 컨트롤러를 만듭니다. 리그가 없어도 됩니다.
+      머리카락에 빨간 큐브로, 크기 1.5배처럼 모양과 색도 함께 말할 수 있습니다.
+      모양을 말하지 않으면 큐브로 만듭니다. "세컨더리 만들어줘"라고 해도 됩니다.
+  더 크게  /  빨간색으로  /  옷도  /  몇 개야?  /  취소  /  다시 해줘
+      방금 한 일에 이어서 말하면 됩니다. 새 대화를 누르면 앞의 내용을 잊습니다.
+  머리카락이랑 옷 본 진단해줘
+      씬을 바꾸지 않고 찾은 결과만 알려 줍니다.
+  머리 컨트롤러 파란색으로  /  왼손 주먹 쥐어줘  /  발 컨트롤러 좌우 똑같이  /  치마 컨트롤러 숨겨
+      플러그인의 다른 기능도 말로 실행합니다. 실행하기 전에 무엇을 할지 보여 줍니다.
   선택한 본에만 FK 컨트롤러 추가
       파일 칸을 비우고 씬에서 본을 직접 선택합니다. 하위 본까지 확장하지 않습니다.
   리그 검사만 해 줘  /  컨트롤러 크기 1.2배  /  팔 FK 다리 IK
@@ -72,6 +82,7 @@ BONE2CTRL   /   LOCAL AI                                      한국어 · EN
   기존 리그 자동 삭제, 임의 스크립트 실행, 파일 저장과 외부 게시를 지원하지 않습니다.
   신뢰하는 로컬 캐릭터 파일만 사용하세요. 로컬 모드는 모델 다운로드, 계정, 서버가 필요 없습니다.
   네트워크 공유 주소는 로컬 AI에서 지원하지 않습니다. 캐릭터와 텍스처는 로컬 드라이브를 사용하세요.
+  Qwen은 답을 하나 마칠 때마다 종료되고 메모리를 돌려줍니다. 따로 끌 필요가 없습니다.
   선택 설치 언어 모델은 Qwen3-4B-Instruct-2507 Q4_K_M입니다. 사용자 파일로 모델을 훈련하지 않습니다.
   사전에 없는 짧은 이름은 한 번에 최대 96개 단어를 모델로 번역합니다. 경량 모드에서는 사전만 사용합니다.
   CLI 또는 API를 선택하면 해당 서비스의 전송 및 과금 정책이 적용됩니다.
@@ -105,6 +116,8 @@ ENGLISH
   Choose a trusted character file or leave it blank for a scene character. Use an explicit task or a request such as
   "Translate bone names only", "Full setup with IK arms and FK legs", "Add FK to selected joints only",
   "Resize controls 1.2x" or "Check rig only". Blank Auto sets up a new character or tests an existing rig.
+  "Add controllers to the hair and clothes" finds the hair, skirt, clothes, ears, tail and accessories by itself and adds FK controls.
+  Other features can be asked for in the same way, such as "Make the hair controls blue". The plan is shown first.
   Check the plan before applying. Save a copy before editing. Previous steps remain after stopping.
   UEModel import is not undoable. A full MMD setup may transfer skin weights, remove duplicate helpers
   and rebuild a face board. Inspect results before animating. No external server is needed in local mode.
@@ -114,7 +127,7 @@ ENGLISH
 
 ----
 
-BONE2CTRL Release v0.0.5  |  Autodesk Maya 2022-2027  |  Windows / macOS / Linux
+BONE2CTRL Release v0.0.6  |  Autodesk Maya 2022-2027  |  Windows / macOS / Linux
 =============================================================================
 MMD / VRM / UEModel 캐릭터 리깅 도구 (피커와 overlap 포함)
 MMD / VRM / UEModel control rig toolbox with a built-in Animation Picker and overlap.
@@ -416,6 +429,7 @@ It is also applied to characters made with BONE2CTRL before, when their scene is
 Lights you add yourself change the picture less while it is on. Switch it off for final renders with your own lights.
 After you connect another texture to a material by hand, switch it off and on once.
 Settings > General: brightness of the side in shadow and of the side in light.
+Settings > General > Interface size, or Ctrl and + or -: size of the window on this screen. Ctrl+0: automatic.
 VRM toon materials already have their own shade color and stay as they are.
 File > Export (FBX, OBJ ...) writes the materials without the light once BONE2CTRL was opened in this Maya session.
 Switch the light off yourself before you export without BONE2CTRL, with the Game Exporter, with scripts that use FBXExport, and in the
@@ -429,11 +443,22 @@ Let an AI do everything (menu AI > AI Assistance)
 2. Choose the character file (.pmx, .vrm, .uemodel ...). Leave it empty to use the character in the scene.
 3. Press Start. The plan and every step appear below. Stop ends the run after the step Maya is working on (a big import can
    take half a minute). What was done stays, and Ctrl+Z takes it back step by step, except the import of a .uemodel.
+Ask for a part only when that is what you want: "Add controllers to the hair and clothes" leaves everything else as it is.
 The rig uses the options of the Quick Menu page. The AI may only use BONE2CTRL functions in Maya, never its own scripts.
 Names of bones, morphs, textures and files, and the part of the face each morph moves, are sent to the service you choose. The model file is not.
 Use of the AI counts against your own plan or API credit. Small models such as Claude Haiku or
 Gemini Flash-Lite are enough for most characters. Very small open models (gpt-oss-20b) often stop before the job is done.
 The final check tests the rig itself. Look at a few poses yourself before you animate.
+
+업데이트 알림 (창 오른쪽 위)
+창을 열 때 GitHub 릴리즈에서 새 버전이 있는지 확인합니다. 보내는 정보는 없으며, 확인은 6시간에 한 번까지만 합니다.
+'업데이트'를 누르면 내려받아 파일을 검사하고 설치합니다. 씬은 그대로입니다. 설치가 끝나면 씬을 저장하고 Maya를 다시 켜세요.
+설정 > 정보에서 끌 수 있습니다.
+
+Update notice (top right of the window)
+When the window opens, the GitHub releases are checked for a new version, at most once in 6 hours. Nothing about you is sent.
+Update downloads the file, checks it and installs it. Your scene stays. Save it and restart Maya afterwards.
+Switch it off in Settings > About.
 
 캐릭터 조명 (위쪽 버튼, 기본 켜짐)
 얼굴과 그늘진 쪽이 더 이상 검게 되지 않습니다. MMD처럼 모든 재질에 고른 밝기를 주고, 일부만 빛의 방향에 따라 달라집니다.
@@ -443,6 +468,7 @@ The final check tests the rig itself. Look at a few poses yourself before you an
 켜져 있으면 직접 놓은 라이트의 효과가 약해집니다. 내 라이트로 최종 렌더를 할 때는 끄세요.
 재질에 다른 텍스처를 직접 연결했다면 조명을 한 번 껐다 켜세요.
 설정 > 일반에서 그늘진 쪽과 빛 받는 쪽의 밝기를 바꿀 수 있습니다.
+설정 > 일반 > 화면 크기, 또는 Ctrl과 +, -: 이 모니터에서 쓰는 창 크기입니다. Ctrl+0은 자동입니다.
 VRM 툰 재질은 이미 자기 그늘 색이 있어서 그대로 둡니다.
 Maya를 켠 뒤 BONE2CTRL을 한 번 열었다면, 파일 > 내보내기(FBX, OBJ 등)는 조명이 없는 원래 재질로 저장합니다.
 BONE2CTRL을 열지 않고 내보낼 때, Game Exporter나 FBXExport 스크립트를 쓸 때는 먼저 조명을 끄세요. 레퍼런스한 캐릭터는 원본 리그 파일에서 끄세요.
@@ -456,6 +482,7 @@ AI에게 전부 맡기기 (AI > AI 어시스턴트)
 2. 캐릭터 파일(.pmx, .vrm, .uemodel 등)을 고릅니다. 비워 두면 씬에 있는 캐릭터로 작업합니다.
 3. 시작을 누릅니다. 아래에 계획표와 지금 하는 일이 나옵니다. 중지하면 Maya가 하고 있던 단계까지만 끝내고 멈춥니다(큰 모델 불러오기는 30초쯤 걸립니다).
    한 작업은 남으며 Ctrl+Z로 한 단계씩 되돌릴 수 있습니다. .uemodel 불러오기는 되돌릴 수 없습니다.
+일부만 원하면 그대로 말하세요. "머리카락, 옷에 컨트롤러를 추가해줘"라고 하면 다른 것은 건드리지 않습니다.
 리그는 퀵 메뉴 페이지에서 정한 옵션으로 만듭니다. AI는 Maya에서 BONE2CTRL 기능만 쓰고 직접 만든 스크립트는 실행하지 않습니다.
 뼈, 모프, 텍스처, 파일의 이름과 모프가 움직이는 얼굴 부위는 고른 서비스로 전송됩니다. 모델 파일은 보내지 않습니다.
 AI 사용량은 본인의 요금제나 API 잔액에서 나갑니다. Claude Haiku나 Gemini Flash-Lite 정도의 작은 모델이면 대부분 충분합니다.

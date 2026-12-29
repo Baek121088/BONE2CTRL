@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 
+from ..i18n import T
 from .link import NAME
 
 WINDOWS = sys.platform == "win32"
@@ -107,8 +108,16 @@ class Claude(Program):
                       _env("APPDATA", "npm", "claude.cmd"))
 
     def models(self):
+        """The program has no command that lists its models, so the versions stand here. A name that is not in the
+        list can be typed, and "always the newest" lets Claude Code choose, so an old list never locks anybody out."""
         levels = ("low", "medium", "high", "xhigh", "max")
-        return [Model(m, label, levels) for m, label in (
+        rows = [Model("claude-" + ident, label, levels) for ident, label in (
+            ("opus-5-6", "Opus 5.6"), ("sonnet-5-6", "Sonnet 5.6"), ("haiku-5-5", "Haiku 5.5"),
+            ("fable-5-2", "Fable 5.2"), ("opus-5-5", "Opus 5.5"), ("sonnet-5-5", "Sonnet 5.5"),
+            ("fable-5-1", "Fable 5.1"), ("opus-5", "Opus 5"), ("sonnet-5", "Sonnet 5"), ("fable-5", "Fable 5"),
+            ("opus-4-8", "Opus 4.8"))]
+        newest = T("always the newest")
+        return rows + [Model(m, "{} ({})".format(label, newest), levels) for m, label in (
             ("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"), ("fable", "Fable"))]
 
     def command(self, exe, folder, server, guide, prompt, model, effort):
@@ -127,6 +136,8 @@ class Claude(Program):
 
     def read(self, event):
         kind = event.get("type")
+        if kind == "system" and event.get("subtype") == "init" and event.get("model"):
+            return [("model", str(event["model"]))]  # the version behind a name such as "opus"
         if kind == "stream_event":
             part = event.get("event") or {}
             delta = part.get("delta") or {}

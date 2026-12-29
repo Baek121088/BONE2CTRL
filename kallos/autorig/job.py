@@ -37,6 +37,19 @@ The usual order:
 9. check_rig. Fix every problem it reports with the tool it names, and check again.
 10. finish with a short summary.
 
+Hair, clothes and single features:
+- build_rig makes the body only. Controls on hair, clothes, skirt, ears, tail, wings or accessories come from
+  add_part_fk. It finds the bones itself, also when their names mean nothing, with a rig or without one. diagnose_parts shows
+  what it found. Example: the user writes "add controls to hair and clothes". Then: add_part_fk with parts hair and cloth, then
+  finish. No body rig, no renaming, no other step.
+- "Secondary" (Korean "세컨더리") controls or bones mean exactly these: hair, clothes and whatever else hangs on the body.
+  Their controls are cubes, the shape that sinks into the mesh least. Use another shape only when the user names one.
+- Every other button of BONE2CTRL is in list_features and run_feature: shape, color and size of controls, joint axes,
+  IK/FK switch, foot roll, hand and face poses, stretch, mirror, locks, gaze, light, overlap, motion capture, picker.
+  When the user asks for something no other tool does, look there before you say it is not possible.
+- Bones or controls the user means with "selected" are in scene_status. run_feature works on them when you name none.
+- Use a feature that removes something only when the user asked for that.
+
 How to work:
 - Nobody can answer questions during the run. Make the sensible choice and mention it in the summary.
 - What the user asks for comes first. When they ask for only a part of the job, do only that part, then finish.
@@ -84,7 +97,7 @@ class Job(QtCore.QObject):
         self.main = link.MainThread(self)
         self.steps = [{"title": (titles or {}).get(s, s), "status": "pending", "stage": s}
                       for s in (("textures", "check") if options.get("only_check") else STAGES)
-                      if s != "import" or not options.get("character")] if not earlier else []
+                      if s != "import" or not options.get("character")] if not earlier and not request else []
         if self.local:
             self.steps = []
         self.plan.connect(self._remember)
@@ -112,7 +125,12 @@ class Job(QtCore.QObject):
         self._close("")
 
     def _task(self, state):
-        lines = ["This character has a finished rig. Keep it. Check the textures and the rig, repair what is wrong, and "
+        wish = self.request and not self.earlier
+        lines = ["The user asks:\n{}\n\nDo exactly this and what it needs. When it is only a part of the job, such as controls "
+                 "on hair or clothes, a pose or a color, do only that part. When it is about the whole rig or setup, go through "
+                 "all steps.{}".format(self.request, " The character has a rig. Keep it: nothing of it is removed or built "
+                                       "again." if self.options.get("keep_rig") else "") if wish else
+                 "This character has a finished rig. Keep it. Check the textures and the rig, repair what is wrong, and "
                  "do not build anything new unless the user asks for it." if self.options.get("only_check") else
                  "Rig this character from start to end." if not self.earlier else
                  "Earlier in this session you worked on this scene. Your report then:\n{}\n\nNow the user asks:".format(
@@ -123,8 +141,8 @@ class Job(QtCore.QObject):
             lines.append("Find the character file with find_models in: " + "; ".join(self.box.folders()))
         elif not self.earlier:
             lines.append("The character is already in the scene. Do not import anything.")
-        if self.request:
-            lines.append(self.request if self.earlier else "The user also says: " + self.request)
+        if self.request and self.earlier:
+            lines.append(self.request)
         lines.append("The scene now: " + state)
         return "\n".join(lines)
 
@@ -173,8 +191,8 @@ class Job(QtCore.QObject):
     # -- worker threads -----------------------------------------------------------------------------
     def _tool(self, name, args):
         """(text, failed) for the AI. Called on a worker thread, once per tool call."""
-        if self.stopped:
-            raise link.Closed()
+        if self.stopped or self.result and isinstance(self.backend, services.Service):
+            raise link.Closed()  # after finish there is nothing left to do, even for a model that does not stop
         spec = self._spec(name)
         self._count += 1
         number, began = self._count, time.time()

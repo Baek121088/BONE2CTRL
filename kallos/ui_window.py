@@ -24,6 +24,8 @@ import os
 from maya import cmds
 import maya.api.OpenMaya as om
 import maya.OpenMayaUI as omui
+from . import side_colors, ui_scale
+from .ui_scale import px
 from .qt_compat import (
     QShortcut,
     QtCore,
@@ -63,6 +65,7 @@ from . import (
 from .i18n import T, language
 from . import char_light, layers, ui_undo
 from .mmd_studio import texture_recovery
+from .updates import Notice
 from .ui_ai import AiPanel
 from .ui_character import CharacterBox
 from .ui_state import InputTracker
@@ -83,8 +86,8 @@ from .ui_style import (
 
 WIN_NAME = "kallosWindow"
 PRODUCT = "BONE2CTRL"
-VERSION = "0.0.5"
-VERSION_LABEL = "Release v0.0.5"
+VERSION = "0.0.6"
+VERSION_LABEL = "Release v0.0.6"
 _WINDOW = {"ref": None}
 
 
@@ -158,6 +161,9 @@ _UI_FAMILIES = {
 }
 
 
+ui_scale.families = lambda: list(_UI_FAMILIES.get(language(), _UI_FAMILIES["en"]))
+
+
 def ui_font(pixel_size=12, weight=None, lang=None):
     """A font with real glyphs for the UI language (no fallback / fake-bold blur)."""
     f = QtGui.QFont()
@@ -188,15 +194,13 @@ class NavDelegate(QtWidgets.QStyledItemDelegate):
     def __init__(self, parent=None, header_color="#8fb9e0"):
         super().__init__(parent)
         self.header_color = QtGui.QColor(header_color)
-        self.header_font = ui_font(12, qt_enum(QtGui.QFont, "Weight", "Bold"))
-        self.badge_font = ui_font(10, qt_enum(QtGui.QFont, "Weight", "DemiBold"))
 
     def sizeHint(self, option, index):
         size = super().sizeHint(option, index)
         if index.data(_ROLE_KIND) == "section":
-            size.setHeight(30 if index.row() else 26)
+            size.setHeight(px(30 if index.row() else 26))
         else:
-            size.setHeight(max(size.height(), 28))
+            size.setHeight(max(size.height(), px(28)))
         return size
 
     def paint(self, painter, option, index):
@@ -209,8 +213,8 @@ class NavDelegate(QtWidgets.QStyledItemDelegate):
         painter.save()
         painter.setRenderHint(qt_enum(QtGui.QPainter, "RenderHint", "Antialiasing"), True)
         painter.setRenderHint(qt_enum(QtGui.QPainter, "RenderHint", "TextAntialiasing"), True)
-        r = option.rect.adjusted(9, 2 if index.row() else 0, -8, -3)
-        painter.setFont(self.header_font)
+        r = option.rect.adjusted(px(9), px(2) if index.row() else 0, -px(8), -px(3))
+        painter.setFont(ui_font(px(12), qt_enum(QtGui.QFont, "Weight", "Bold")))
         painter.setPen(self.header_color)
         text = index.data(qt_enum(QtCore.Qt, "ItemDataRole", "DisplayRole")) or ""
         painter.drawText(
@@ -225,20 +229,21 @@ class NavDelegate(QtWidgets.QStyledItemDelegate):
         line.setAlpha(70)
         painter.setPen(QtGui.QPen(line, 1))
         y = option.rect.bottom()
-        painter.drawLine(option.rect.left() + 9, y, option.rect.right() - 8, y)
+        painter.drawLine(option.rect.left() + px(9), y, option.rect.right() - px(8), y)
         painter.restore()
 
     def _paint_badge(self, painter, option, text):
         painter.save()
         painter.setRenderHint(qt_enum(QtGui.QPainter, "RenderHint", "Antialiasing"), True)
-        painter.setFont(self.badge_font)
-        fm = QtGui.QFontMetrics(self.badge_font)
-        w = text_width(fm, text) + 10
+        font = ui_font(px(10), qt_enum(QtGui.QFont, "Weight", "DemiBold"))
+        painter.setFont(font)
+        fm = QtGui.QFontMetrics(font)
+        w = text_width(fm, text) + px(10)
         h = fm.height() + 2
-        rect = QtCore.QRect(option.rect.right() - w - 6, option.rect.center().y() - h // 2, w, h)
+        rect = QtCore.QRect(option.rect.right() - w - px(6), option.rect.center().y() - h // 2, w, h)
         painter.setPen(qt_enum(QtCore.Qt, "PenStyle", "NoPen"))
         painter.setBrush(QtGui.QColor("#7a5a1c"))
-        painter.drawRoundedRect(rect, 3, 3)
+        painter.drawRoundedRect(rect, px(3), px(3))
         painter.setPen(QtGui.QColor("#ffd479"))
         painter.drawText(rect, enum_int(qt_enum(QtCore.Qt, "AlignmentFlag", "AlignCenter")), text)
         painter.restore()
@@ -307,9 +312,9 @@ class LoadingPopup(QtWidgets.QDialog):
         )
         self.setWindowModality(qt_enum(QtCore.Qt, "WindowModality", "WindowModal"))
         self.setFixedWidth(380)
-        self.setFont(ui_font(12))
+        self.setFont(ui_font(px(12)))
         if parent is not None:
-            self.setStyleSheet(parent.styleSheet())
+            self.setStyleSheet(stylesheet(settings.get("theme")))
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)
@@ -333,8 +338,9 @@ class LoadingPopup(QtWidgets.QDialog):
 
         self.hint_lbl = QtWidgets.QLabel(T("Maya is working — this window will close automatically."))
         self.hint_lbl.setObjectName("Subtle")
-        self.hint_lbl.setFont(ui_font(10))
+        self.hint_lbl.setFont(ui_font(px(10)))
         lay.addWidget(self.hint_lbl)
+        ui_scale.fit(self)
 
     def set_progress(self, pct=None, message=None):
         if message is not None:
@@ -393,7 +399,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName(WIN_NAME)
-        self.setWindowIcon(QtGui.QIcon(os.path.join(os.path.dirname(__file__), "resources", "bone2ctrl_shelf.png")))
+        self.setWindowIcon(QtGui.QIcon(os.path.join(os.path.dirname(__file__), "resources", "bone2ctrl_window.png")))
         ver = maya_version_str()
         self.setWindowTitle("{} {} · Maya{}".format(PRODUCT, VERSION_LABEL, (" " + ver) if ver else ""))
         self.setWindowFlags(
@@ -405,17 +411,16 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             | qt_enum(QtCore.Qt, "WindowType", "WindowCloseButtonHint")
         )
         self.setMinimumSize(MIN_WIDTH, MIN_HEIGHT)
-        self.resize(900, 880)
         self.S = settings.load()
         self.setFont(ui_font(12))
-        self.setStyleSheet(stylesheet(self.S.get("theme")))
+        ui_scale.set_sheet(self, stylesheet(self.S.get("theme")))
         self._wheel_filter = NoWheelEventFilter(self)
         self.colors = {
-            "left": (1.0, 0.22, 0.22),
-            "mid": (1.0, 0.88, 0.18),
-            "right": (0.22, 0.42, 1.0),
-            "styler": (1.0, 0.88, 0.18),
-            "mirror_target": (0.22, 0.42, 1.0),
+            "left": side_colors.LEFT,
+            "mid": side_colors.CENTER,
+            "right": side_colors.RIGHT,
+            "styler": side_colors.CENTER,
+            "mirror_target": side_colors.RIGHT,
         }
         self._bone_records = []
         self._bones_scanned = False
@@ -435,7 +440,17 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self._inputs = InputTracker(self)
         self._restored_names = None
         self.mmd_studio = None
-        self._build_ui()
+        self._settled, self._full_size = False, ((900, 880), None)  # size at 100 %, even if the screen had no room for it
+        with ui_scale.raw():
+            self._build_ui()
+        self._place()
+        self._scale_watch = ui_scale.Watcher(self)
+        self._scale_watch.changed.connect(self._rescale)
+        for keys, way in ((("Ctrl+=", "Ctrl++"), 1), (("Ctrl+-",), -1), (("Ctrl+0",), 0)):
+            for sequence in keys:
+                short = QShortcut(QtGui.QKeySequence(sequence), self)
+                short.setContext(qt_enum(QtCore.Qt, "ShortcutContext", "WindowShortcut"))
+                short.activated.connect(lambda way=way: self.zoom(way))
         disable_wheel_recursive(self, self._wheel_filter)
         ui_undo.ensure_plugin()
         ui_undo.install_shortcuts(self)
@@ -449,6 +464,56 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             box.installEventFilter(self._tab_filter)
         QtCore.QTimer.singleShot(0, self._initial_refresh)
 
+    # -- size of the interface ----------------------------------------------------------------------------
+    def _place(self):
+        """First size, for the screen Maya is on."""
+        screen = ui_scale.screen_of(self)
+        ui_scale.use(screen, (MIN_WIDTH, MIN_HEIGHT))
+        self._dress()
+        room = screen.availableGeometry()
+        self.resize(min(px(900), int(room.width() * .96)), min(px(880), int(room.height() * .92)))
+        self._full_size = (900, 880), self.size()
+
+    def _dress(self):
+        self.setFont(ui_font(px(12)))
+        self.nav.setFont(ui_font(px(12)))
+        ui_scale.set_sheet(self, stylesheet(self.S.get("theme")))
+        ui_scale.fit(self)
+        self.nav.doItemsLayout()
+        self.ai.rescaled()
+        if getattr(self, "lib_grid", None) is not None:
+            self._run(self._lib_refresh_grid)  # its pictures are drawn in the size they are shown
+
+    def _rescale(self, *_args):
+        """The window is on another screen, or the user wants another size."""
+        screen, before, state = ui_scale.screen_of(self), ui_scale.factor(), ui_scale.now()
+        now = ui_scale.use(screen, (MIN_WIDTH, MIN_HEIGHT))
+        if ui_scale.now() == state:
+            if not self._settled:  # the first look after opening: now the real widths are known
+                self._settled = True
+                self._fit_width()
+            return
+        size, room = self.size(), screen.availableGeometry()
+        full, last = self._full_size
+        near = 20 * before  # Windows takes the height of the title bar off
+        if last is None or abs(last.width() - size.width()) > near or abs(last.height() - size.height()) > near:  # by hand
+            full = size.width() / before, size.height() / before
+        self._dress()
+        if not self.isMaximized():
+            self.resize(min(int(full[0] * now), int(room.width() * .96)), min(int(full[1] * now), int(room.height() * .92)))
+            self._full_size = full, self.size()
+            frame = self.frameGeometry()
+            self.move(max(room.left(), min(self.x(), room.right() - frame.width())), max(room.top(), min(self.y(), room.bottom() - frame.height())))
+        QtCore.QTimer.singleShot(0, self._fit_width)
+        self.update_notice.place()
+
+    def zoom(self, way):
+        """Ctrl and + or -: larger or smaller on this screen. Ctrl+0: the size that fits the screen."""
+        screen = ui_scale.screen_of(self)
+        ui_scale.choose(screen, ui_scale.step(screen, way > 0) if way else None)
+        self._rescale()
+        self._toast(T("Interface size {} %").format(int(round(ui_scale.factor() * 100))))
+
     def _initial_refresh(self):
         self._run(self.character_box.sync)
         start = self.S.get("last_page") if self.S.get("remember_page") else None
@@ -457,6 +522,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self._sync_light()
         self._sync_textures()
         self._fit_width()
+        self.update_notice.look()
 
     def _fit_width(self):
         """Open wide enough for the widest page (depends on the language and the font scale)."""
@@ -464,12 +530,16 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         for i in range(self.stack.count()):
             area = self.stack.widget(i)
             if isinstance(area, QtWidgets.QScrollArea) and area.widget() is not None:
+                for w in area.widget().findChildren(QtWidgets.QWidget):
+                    w.ensurePolished()  # a page that was never shown does not know yet what its style sheet adds
+                if area.widget().layout() is not None:
+                    area.widget().layout().invalidate()
                 need = max(need, area.widget().minimumSizeHint().width()
                            + area.verticalScrollBar().sizeHint().width())
         extra = need - self.stack.width()
         if extra <= 0:
             return
-        room = self.screen().availableGeometry() if hasattr(self, "screen") else None
+        room = ui_scale.screen_of(self).availableGeometry()
         width = self.width() + extra + 4
         if room is not None:
             width = min(width, int(room.width() * 0.95))
@@ -893,7 +963,9 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
 
         root.addWidget(self._build_texture_alert())
 
-        head = QtWidgets.QHBoxLayout()
+        header = QtWidgets.QWidget()
+        head = QtWidgets.QHBoxLayout(header)
+        head.setContentsMargins(0, 0, 0, 0)
         t_lbl = QtWidgets.QLabel(PRODUCT)
         t_lbl.setObjectName("Title")
         v_lbl = QtWidgets.QLabel(VERSION_LABEL)
@@ -925,7 +997,8 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             b.clicked.connect(lambda _=False, _s=slot: self._run(_s))
             head.addWidget(b)
             self._ai_waits += (b,)
-        root.addLayout(head)
+        root.addWidget(header)
+        self.update_notice = Notice(self, VERSION, header)
 
         # status label must exist before any page refresh runs
         self.status_lbl = self._note(T("Ready · the mouse wheel never changes values · one slider drag = one undo · Ctrl+Z / Ctrl+Y move sliders too"))
@@ -936,7 +1009,6 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self.nav = QtWidgets.QListWidget()
         self.nav.setObjectName("Nav")
         self.nav.setFixedWidth(NAV_WIDTH)
-        self.nav.setFont(ui_font(12))
         self._nav_delegate = NavDelegate(self.nav, nav_header_color(self.S.get("theme")))
         self.nav.setItemDelegate(self._nav_delegate)
         self.nav.setVerticalScrollBarPolicy(qt_enum(QtCore.Qt, "ScrollBarPolicy", "ScrollBarAsNeeded"))
@@ -1084,7 +1156,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         box.setWindowTitle(T("Recover textures"))
         box.setWindowModality(qt_enum(QtCore.Qt, "WindowModality", "WindowModal"))
         box.setMinimumDuration(400)
-        box.setMinimumWidth(460)
+        box.setMinimumWidth(px(460))
         box.setAutoReset(False)
 
         def progress(folder, share):
@@ -1182,7 +1254,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         if hide and self.nav.hasFocus():
             self.stack.setFocus()
         # Without the menu the window may become narrower; pages keep the same minimum room.
-        self.setMinimumWidth(MIN_WIDTH - NAV_WIDTH if hide else MIN_WIDTH)
+        self.setMinimumWidth(px(MIN_WIDTH - NAV_WIDTH if hide else MIN_WIDTH))
         self.nav.setVisible(not hide)
         # Windows can report a slightly smaller size just after this, so settle the width afterwards.
         QtCore.QTimer.singleShot(80, self._settle_width)
@@ -1232,6 +1304,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
             QtCore.QTimer.singleShot(0, show)
         else:
             self.apply_theme()
+            self._rescale()
             self._toast(T("Settings saved"))
         light = self.S["light_shade"], self.S["light_strength"]
         if light != before:
@@ -1240,7 +1313,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
     def apply_theme(self, theme=None):
         """Re-style the open window (no rebuild needed)."""
         theme = theme or self.S.get("theme")
-        self.setStyleSheet(stylesheet(theme))
+        ui_scale.set_sheet(self, stylesheet(theme))
         self._nav_delegate.header_color = QtGui.QColor(nav_header_color(theme))
         self.nav.viewport().update()
 
@@ -1365,6 +1438,12 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         setattr(self, "_host_" + key, host)
         return self._full_page(key, host)
 
+    @staticmethod
+    def _made(factory, host):
+        with ui_scale.raw():
+            widget = factory(host)
+        return ui_scale.fit(widget)
+
     def _mount(self, key, factory):
         """Create an embedded tool the first time its page is opened (keeps start-up fast
         and registers its Maya callbacks only when used)."""
@@ -1374,7 +1453,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         try:
             widget = self._with_loading(
                 T("Loading {}").format(T(self._page_meta[key][0])),
-                lambda _prog: factory(host),
+                lambda _prog: self._made(factory, host),
                 T("Initializing tool interface…"),
             )
         except Exception as exc:
@@ -1473,13 +1552,13 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self.bone_table.setHorizontalHeaderLabels(
             [T("Current name"), T("Original (.namae)"), T("New name (editable)"), T("Skin")])
         self.bone_table.setMinimumHeight(280)
-        self.bone_table.verticalHeader().setDefaultSectionSize(22)
+        ui_scale.rows(self.bone_table.verticalHeader(), 22)
         hdr = self.bone_table.horizontalHeader()
         hdr.setSectionResizeMode(0, qt_enum(QtWidgets.QHeaderView, "ResizeMode", "Stretch"))
         hdr.setSectionResizeMode(1, qt_enum(QtWidgets.QHeaderView, "ResizeMode", "Interactive"))
         hdr.setSectionResizeMode(2, qt_enum(QtWidgets.QHeaderView, "ResizeMode", "Stretch"))
         hdr.setSectionResizeMode(3, qt_enum(QtWidgets.QHeaderView, "ResizeMode", "ResizeToContents"))
-        self.bone_table.setColumnWidth(1, 130)
+        ui_scale.column(self.bone_table, 1, 130)
         el.addWidget(self.bone_table, 1)
         el.addLayout(self._row(
             self._btn(T("Apply new names"), self._apply_bone_renames, primary=True),
@@ -2379,8 +2458,8 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         # Corner badge for user-saved custom presets
         if not preset.get("builtin"):
             p.setPen(QtGui.QColor("#ffd45a"))
-            p.setFont(ui_font(11, qt_enum(QtGui.QFont, "Weight", "Bold")))
-            p.drawText(QtCore.QRectF(4, 3, 18, 16), qt_enum(QtCore.Qt, "AlignmentFlag", "AlignLeft"), "★")
+            p.setFont(ui_font(size * 11 // 84, qt_enum(QtGui.QFont, "Weight", "Bold")))
+            p.drawText(QtCore.QRectF(size * 4 / 84.0, size * 3 / 84.0, size * 18 / 84.0, size * 16 / 84.0), qt_enum(QtCore.Qt, "AlignmentFlag", "AlignLeft"), "★")
 
         p.end()
         return QtGui.QIcon(pm)
@@ -2440,7 +2519,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self.lib_constrain_jnt = self._check(T("Constrain to selected joint"), True,
                                              T("When creating on a joint, adds an offset group and parentConstraint."))
         self.lib_side_col = self._check(T("Auto side color (L/C/R)"), True,
-                                        T("Colors newly created controls red (left), blue (right), or preset color (center)."))
+                                        T("Colors newly created controls blue (left), green (right), or preset color (center)."))
         gl.addLayout(self._row(self.lib_use_color, self.lib_constrain_jnt, self.lib_side_col))
 
         gl.addLayout(self._row(
@@ -4321,7 +4400,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         self.lib_grid.clear()
         for p in self._lib_presets:
             label = p.get("name", "Preset")
-            it = QtWidgets.QListWidgetItem(self._render_preset_icon(p, 84), label)
+            it = QtWidgets.QListWidgetItem(self._render_preset_icon(p, px(84)), label)
             it.setData(qt_enum(QtCore.Qt, "ItemDataRole", "UserRole"), p["id"])
             kind = T("Custom") if not p.get("builtin") else T("Built-in")
             it.setToolTip("{} ({} · {})".format(label, T(p.get("category", "Custom")), kind))
@@ -4679,7 +4758,7 @@ class RiggingToolboxWindow(QtWidgets.QDialog):
         hl.addWidget(k_btn)
         hl.addWidget(z_btn)
         self._facial_sliders[t] = sr
-        return row
+        return ui_scale.fit(row)
 
     def _sync_mixer_from_scene(self):
         bs = self.bs_combo.currentText()

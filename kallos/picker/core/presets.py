@@ -22,14 +22,14 @@ COLOR_CENTER = "#E5B94E"     # Warm gold for spine / head / COG
 COLOR_COG = "#EFA13C"        # Orange gold: the control that carries the whole body
 COLOR_ROOT = "#8BC34A"       # Green for root / global control
 COLOR_LEFT = "#4E9AE5"       # Character Left (viewer right) - Blue
-COLOR_RIGHT = "#E55E5E"      # Character Right (viewer left) - Red
+COLOR_RIGHT = "#45B05A"      # Character Right (viewer left) - Green, as in 3ds Max
 COLOR_LEFT_PV = "#56C7D9"    # Left Pole Vector - Cyan
-COLOR_RIGHT_PV = "#F08C5B"   # Right Pole Vector - Orange
+COLOR_RIGHT_PV = "#A3D65C"   # Right Pole Vector - Lime
 COLOR_SWITCH = "#A57CE5"     # IK/FK Switch - Purple
 COLOR_LEFT_FINGER = "#5CA4EC"
-COLOR_RIGHT_FINGER = "#E86C6C"
+COLOR_RIGHT_FINGER = "#5BC470"
 COLOR_LEFT_PALM = "#3B82CC"
-COLOR_RIGHT_PALM = "#CC4747"
+COLOR_RIGHT_PALM = "#2F9145"
 
 # Standard limb groups supporting independent IK/FK display switching
 LIMB_GROUPS: List[Tuple[str, str]] = [

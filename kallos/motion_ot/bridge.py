@@ -22,10 +22,13 @@ def play_range():
 def _name(n):
     return n.rsplit('|',1)[-1].rsplit(':',1)[-1]
 
-def resolve(ids,part):
+def resolve(ids,part,known=False):
+    """known: the diagnosis named these chains, so their names are not judged again."""
     roots=c.ls(ids,long=True,type='transform') if ids else []
     if not roots or len(roots)!=len(ids):
         raise ValueError('체인의 시작 본이나 컨트롤러를 선택하세요. / Select chain roots.')
+    if known:
+        return ids
     picked=[]
     for root in roots:
         tree=scene.selection(False,True,[root])
@@ -62,7 +65,7 @@ def apply_motion(box,part='other',strength=50.,loop='auto',style=40.,wind=0.,
     if any(not 0<=v<=100 for v in (strength,style,bounce,softness,weight) if v is not None):
         raise ValueError('조절값은 0~100 사이여야 합니다.')
     ids=box.options.get('local_chain') or []
-    if set(resolve(ids,part))!=set(ids):
+    if set(resolve(ids,part,box.options.get('chains_known')))!=set(ids):
         raise ValueError('대상이 바뀌었습니다. 체인을 다시 확인하세요.')
     roots=c.ls(ids,long=True,type='transform')
     names=scene.selection(False,True,roots)

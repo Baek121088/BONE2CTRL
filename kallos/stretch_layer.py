@@ -25,6 +25,7 @@ import math
 import maya.api.OpenMaya as om
 from maya import cmds
 
+from . import side_colors
 from . import character
 from .i18n import T
 from .layers import sort_after
@@ -50,7 +51,7 @@ _AXES = "XYZ"
 _I = om.MMatrix()
 _MIN_RATIO = 0.05        # a bone never gets shorter than this share of its rest length
 _HANGING = 1.25          # a side chain longer than this share of its bone is cloth or a prop
-_COLORS = {"L": (1.0, 0.42, 0.62), "R": (0.40, 0.72, 1.0), "C": (0.62, 1.0, 0.42)}
+_COLORS = dict(side_colors.SOFT, C=(1.0, 0.72, 0.36))
 KINDS = ("spine", "neck", "shoulder", "arm", "leg", "finger", "chain")
 
 

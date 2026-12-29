@@ -20,6 +20,7 @@ import math
 import maya.api.OpenMaya as om
 from maya import cmds
 
+from . import side_colors
 from . import bone_sense, character
 from .character import bone_name
 from .i18n import T
@@ -56,7 +57,7 @@ _FIST_THUMB = (0.25, 0.55)  # thumb base joint, other thumb joints
 _RELAX_W = {"Thumb": 0.0, "Index": 0.25, "Middle": 0.5, "Ring": 0.75, "Pinky": 1.0}
 _SPREAD_W = {"Thumb": 0.8, "Index": 1.0, "Middle": 0.0, "Ring": 0.7, "Pinky": 1.3}
 DEFAULT_ANGLES = (("FistAngle", 85.0), ("CurlAngle", 90.0), ("SpreadAngle", 12.0), ("RelaxAngle", 35.0))
-SIDE_COLORS = {"L": (1.0, 0.45, 0.30), "R": (0.35, 0.68, 1.0), "C": (1.0, 0.88, 0.18)}
+SIDE_COLORS = side_colors.SOFT
 
 
 # ---------------------------------------------------------------------------

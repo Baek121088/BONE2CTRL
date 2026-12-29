@@ -3,6 +3,7 @@
 
 from maya import cmds
 
+from . import side_colors
 from .math_utils import (
     euler_to_matrix,
     has_token,
@@ -13,15 +14,15 @@ from .math_utils import (
 )
 
 COLOR_PRESETS = [
-    ("Red (L)", (1.0, 0.22, 0.22)),
+    ("Blue (L)", side_colors.LEFT),
+    ("Green (R)", side_colors.RIGHT),
+    ("Yellow (C)", side_colors.CENTER),
+    ("Red", (1.0, 0.22, 0.22)),
     ("Coral", (1.0, 0.45, 0.30)),
     ("Orange", (1.0, 0.60, 0.12)),
-    ("Yellow (C)", (1.0, 0.88, 0.18)),
     ("Lime", (0.55, 0.92, 0.25)),
-    ("Green", (0.18, 0.80, 0.42)),
     ("Cyan", (0.18, 0.85, 0.92)),
     ("Sky", (0.35, 0.68, 1.0)),
-    ("Blue (R)", (0.22, 0.42, 1.0)),
     ("Purple", (0.68, 0.38, 1.0)),
     ("Pink", (1.0, 0.42, 0.78)),
     ("White", (0.96, 0.96, 0.96)),
@@ -252,12 +253,20 @@ def auto_color_by_side(
     scope="all",
     left_tok="hidari, _L, L_, Left",
     right_tok="migi, _R, R_, Right",
-    col_left=(1.0, 0.22, 0.22),
-    col_mid=(1.0, 0.88, 0.18),
-    col_right=(0.22, 0.42, 1.0),
+    col_left=side_colors.LEFT,
+    col_mid=side_colors.CENTER,
+    col_right=side_colors.RIGHT,
 ):
     """Automatically color controllers based on Left / Right / Center naming tokens."""
     transforms = _collect_curve_transforms(scope)
+    from . import orient_fk, part_sense
+
+    place = {}  # FK controls whose name has no side: by where their bones are
+    joints = cmds.ls(type="joint", long=True) or []
+    for j, side in part_sense.sides(joints).items():
+        control = orient_fk.find_existing_control_for_joint(j) if side != "C" else None
+        if control:
+            place[(cmds.ls(control, long=True) or [control])[0]] = side
     count = 0
     for t in transforms:
         shapes = (
@@ -266,9 +275,10 @@ def auto_color_by_side(
         if not shapes:
             continue
         name = short_name(t)
-        if has_token(name, left_tok):
+        side = "L" if has_token(name, left_tok) else "R" if has_token(name, right_tok) else place.get((cmds.ls(t, long=True) or [t])[0])
+        if side == "L":
             rgb = col_left
-        elif has_token(name, right_tok):
+        elif side == "R":
             rgb = col_right
         else:
             rgb = col_mid

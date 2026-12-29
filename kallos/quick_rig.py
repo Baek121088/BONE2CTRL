@@ -19,6 +19,7 @@ import json
 
 from maya import cmds
 
+from . import side_colors
 from . import bone_sense, character, finger_roll, limb_rig, orient_fk, spine_rig
 from .character import bone_name
 from .i18n import T
@@ -54,9 +55,9 @@ from .math_utils import (
 META = "rtQuickRig"
 RIG_GRP_NAME = "QuickRig_grp"
 
-_RGB_MAIN = (1.0, 0.88, 0.18)
-_RGB_CLAV = {"L": (1.0, 0.42, 0.25), "R": (0.28, 0.62, 1.0)}
-_RGB_FINGER = {"L": (1.0, 0.55, 0.22), "R": (0.28, 0.80, 1.0), "C": (1.0, 0.88, 0.18)}
+_RGB_MAIN = side_colors.CENTER
+_RGB_CLAV = side_colors.SHOULDER
+_RGB_FINGER = side_colors.SOFT
 
 _CLAV_SKIP_TOKENS = (
     "helper", "twist", "cancel",

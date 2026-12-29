@@ -17,6 +17,7 @@ from kallos.qt_compat import (
     text_width,
 )
 
+from kallos import ui_scale
 from kallos.picker.i18n import t
 
 from kallos.picker.core.layout import FEET
@@ -73,7 +74,7 @@ def _rotate_point(dx: float, dy: float, angle_deg: float) -> Tuple[float, float]
 def _ui_font(points: float) -> QtGui.QFont:
     """Font sized in pixels like the shapes it labels, so display scaling does not blow the text up."""
     font = QtGui.QFont("Segoe UI")
-    font.setPixelSize(max(8, int(round(points * 96.0 / 72.0))))
+    font.setPixelSize(max(8, int(round(points * 96.0 / 72.0 * ui_scale.factor()))))
     return font
 
 
@@ -699,7 +700,7 @@ class PickerCanvas(QtWidgets.QWidget):
 
         op = self._button_opacity
         painter.save()
-        chain_pen_r = QtGui.QPen(QtGui.QColor(229, 94, 94, int(130 * op)), 1.6)
+        chain_pen_r = QtGui.QPen(QtGui.QColor(69, 176, 90, int(130 * op)), 1.6)
         chain_pen_l = QtGui.QPen(QtGui.QColor(78, 154, 229, int(130 * op)), 1.6)
         pv_pen_r = QtGui.QPen(QtGui.QColor(240, 140, 91, int(170 * op)), 1.3, qt_enum(QtCore.Qt, "PenStyle", "DashLine"))
         pv_pen_l = QtGui.QPen(QtGui.QColor(86, 199, 217, int(170 * op)), 1.3, qt_enum(QtCore.Qt, "PenStyle", "DashLine"))
@@ -723,11 +724,11 @@ class PickerCanvas(QtWidgets.QWidget):
             painter.drawLine(self.norm_to_pixel(*pv_xy), joint_pt)
 
         if "arm_ik_r" in pos_by_slot:
-            draw_chain(sh_r, el_r, pos_by_slot["arm_ik_r"], chain_pen_r, "#E55E5E")
+            draw_chain(sh_r, el_r, pos_by_slot["arm_ik_r"], chain_pen_r, "#45B05A")
         if "arm_ik_l" in pos_by_slot:
             draw_chain(sh_l, el_l, pos_by_slot["arm_ik_l"], chain_pen_l, "#4E9AE5")
         if "leg_ik_r" in pos_by_slot:
-            draw_chain(hp_r, kn_r, pos_by_slot["leg_ik_r"], chain_pen_r, "#E55E5E")
+            draw_chain(hp_r, kn_r, pos_by_slot["leg_ik_r"], chain_pen_r, "#45B05A")
         if "leg_ik_l" in pos_by_slot:
             draw_chain(hp_l, kn_l, pos_by_slot["leg_ik_l"], chain_pen_l, "#4E9AE5")
 

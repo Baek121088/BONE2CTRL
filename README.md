@@ -3,25 +3,25 @@
 MMD / VRM / UEModel 캐릭터를 위한 Autodesk Maya 컨트롤 리그 도구입니다. 애니메이션 피커와 오버랩이 들어 있습니다.
 A control rig toolbox for MMD / VRM / UEModel characters in Autodesk Maya, with a built-in animation picker and overlap.
 
-**v0.0.5** · Maya 2022–2027 · Windows / macOS / Linux
+**v0.0.6** · Maya 2022–2027 · Windows / macOS / Linux
 
 ## 설치
 
-1. [Releases](../../releases/latest)에서 `BONE2CTRL_v0.0.5.zip`을 받아 압축을 풉니다.
+1. [Releases](../../releases/latest)에서 `BONE2CTRL_v0.0.6.zip`을 받아 압축을 풉니다.
 2. `BONE2CTRL_Install.py`를 Maya 뷰포트에 끌어다 놓습니다.
 3. 셸프에 생긴 BONE2CTRL 버튼으로 엽니다.
 
 소스에서 바로 설치하려면 이 저장소를 받은 뒤 `install_drag_and_drop.py`를 뷰포트에 끌어다 놓으세요.
-사용법과 문제 해결은 [README.txt](README.txt), 바뀐 점은 [CHANGELOG_v0.0.5.txt](CHANGELOG_v0.0.5.txt)에 있습니다.
+사용법과 문제 해결은 [README.txt](README.txt), 바뀐 점은 [CHANGELOG_v0.0.6.txt](CHANGELOG_v0.0.6.txt)에 있습니다.
 
 ## Install
 
-1. Download `BONE2CTRL_v0.0.5.zip` from [Releases](../../releases/latest) and unzip it.
+1. Download `BONE2CTRL_v0.0.6.zip` from [Releases](../../releases/latest) and unzip it.
 2. Drag `BONE2CTRL_Install.py` into the Maya viewport.
 3. Open it with the BONE2CTRL button on the shelf.
 
 To install from source, get this repository and drag `install_drag_and_drop.py` into the viewport instead.
-See [README.txt](README.txt) for usage and troubleshooting and [CHANGELOG_v0.0.5.txt](CHANGELOG_v0.0.5.txt) for changes.
+See [README.txt](README.txt) for usage and troubleshooting and [CHANGELOG_v0.0.6.txt](CHANGELOG_v0.0.6.txt) for changes.
 
 ## AI
 
@@ -31,6 +31,9 @@ The built-in AI of the picker and of the bone detection runs on your computer on
 The AI features that use a chatbot, an API or a CLI are optional. When used, the names of bones, morphs, textures and files, and which part of the face each morph moves, are sent to the AI service you choose. Model files are not sent.
 BONE2CTRL Local AI는 인터넷 없이 이 컴퓨터에서 실행됩니다. Qwen3 4B 모델 파일은 선택이며 따로 받습니다. [LOCAL_AI.txt](LOCAL_AI.txt)
 BONE2CTRL Local AI runs on this computer without internet. The Qwen3 4B model file is optional and downloaded separately.
+
+창을 열 때 GitHub 릴리즈에서 새 버전을 확인합니다. 설정에서 끌 수 있으며, 누르기 전에는 아무것도 내려받지 않습니다.
+The window looks for a new version in the GitHub releases when it opens. It can be switched off in the settings, and nothing is downloaded before you click.
 
 ## 시험한 환경 / Tested on
 

@@ -3,12 +3,15 @@
 import re
 import unicodedata
 
+from . import features, local_words
+
 
 LABELS = {
     "auto": ("요청에 맞게 · 빈칸은 전체", "From request · blank for all"),
     "full": ("전체 자동 세팅", "Complete setup"),
     "import": ("캐릭터 가져오기", "Import character"),
     "info": ("캐릭터 요약", "Character summary"),
+    "diagnose": ("머리카락 · 옷 본 진단", "Find hair and cloth joints"),
     "textures": ("텍스처 검사", "Inspect textures"),
     "names": ("본 이름 영어로 번역", "Translate bone names"),
     "picked_names": ("선택한 본만 번역", "Translate selected joints"),
@@ -17,15 +20,18 @@ LABELS = {
     "rig": ("바디 컨트롤러 생성", "Build body controls"),
     "selected": ("선택한 본에 FK 추가", "Add FK to selected joints"),
     "switch": ("팔·다리 IK/FK 전환", "Match arm or leg IK/FK"),
-    "color": ("바디 컨트롤러 좌우 색상", "Color body controls by side"),
+    "parts": ("머리카락 · 옷에 FK 추가", "Add FK to hair and clothes"),
+    "color": ("컨트롤러 좌우 색상", "Color controls by side"),
     "resize": ("바디 컨트롤러 크기 변경", "Resize body controls"),
     "face": ("표정 컨트롤러 생성", "Build face controls"),
+    "feature": ("플러그인 기능", "Feature"),
     "organize": ("그룹과 레이어 정리", "Organize groups and layers"),
     "check": ("리그 검사", "Test rig"),
     "repair": ("검사 후 제한된 수리", "Test and repair"),
     "overlap": ("선택 체인 오버랩 · 새 레이어", "Overlap selected chains · new layer"),
     "advice": ("리깅 질문 · 읽기 전용", "Rigging Q&A · read only")
 }
+HIDDEN = ("clean", "feature")  # no entry of the task list: they need the words of a request
 ORDER = tuple(k for k in LABELS if k not in ("full", "auto"))
 FULL = {"textures", "names", "rig", "face", "organize", "check", "repair"}
 TASKS = {
@@ -88,7 +94,9 @@ def scale(text):
 
 def motion_request(text,mode="auto"):
     return mode=="overlap" or (mode=="auto" and
-        bool(re.search(r"오버랩|오버렙|오버래핑|\boverlap\b|secondary motion|揺れ物|二次运动",text,re.I)) and
+        (bool(re.search(r"오버랩|오버렙|오버래핑|\boverlap\b|揺れ物|二次运动",text,re.I)) or
+         bool(re.search("(?:"+local_words.SECONDARY+r")\s*(?:모션|애니메이션|motion|animation|モーション)",text,re.I)) and
+         not re.search(local_words.CONTROL,text,re.I)) and
         not re.search(r"어떻게|왜\s|설명|알려|how |explain|why |[?？]",text,re.I))
 
 
@@ -137,14 +145,64 @@ def motion_settings(text):
 
 
 def question(text):
+    """A question, not a request in polite words such as "could you add ...?"."""
+    if re.search(r"(?:해|아|어|여|려|워|춰|꿔|켜|펴|줘)\s*(?:줄래|줄\s*수|주실|주겠|줘요?\s*[?？]|주세요)|할\s*수\s*있[을어나니]|"
+                 r"\b(?:can|could|would|will) you\b(?! (?:explain|tell))|\bplease\b", text, re.I) and not re.search(
+                     r"어떻게|왜\s|알려|설명|차이|무엇|뭐야|뭔가요|how (?:to|can|do)|explain|why ", text, re.I):
+        return False
     return bool(re.search(r"어떻게|왜\s|알려|설명|차이|무엇|뭐야|뭔가요|how (?:to|can|do)|explain|why |what (?:is|are)|[?？]\s*$",text,re.I))
+
+
+def readonly(request):
+    """Only an answer is wanted, so nothing has to be prepared for a change."""
+    text = unicodedata.normalize("NFKC", request).strip().lower()
+    return question(text) and not local_words.read(text)["diagnose"]
+
+
+COLOR_WORDS = r"(?:색상|색깔|색|컬러)(?:을|를|은|는|도|만)?|색?칠\S*|\bcolou?rs?\b"
+
+
+def _only_color(text):
+    """Besides "by side" only the controls, the parts and small words are left."""
+    if re.search(r"리깅\s*(?:을|를|좀)?\s*(?:하|해|부탁)|\brig(?:ging)?\s+(?:the|this|my|it|and)\b|추가|만들|생성|\b(?:add|create|make|build)\b", text):
+        return False
+    for pattern in [COLOR_WORDS, local_words.CONTROL + r"(?:을|를|은|는|의|도|들)*"] + [p for _n, p in local_words.PART] + [
+            r"(?:이|그|저)?\s*(?:모든|모두|전부|전체|다)(?=\s|$)", r"\b(?:the|all|of|by|side|please|in|to|and|like|as|my)\b",
+            r"(?:바꿔|바꾸|변경|맞춰|적용|나눠|구분|해|지정|부탁)\S*", r"세컨\S*", r"(?<!\S)(?:을|를|은|는|의|이|가|도|과|와|이랑|랑|하고|및|으로|로|에|좀|줘|주세요|처럼|같이|똑같이)+(?!\S)"]:
+        text = re.sub(pattern, " ", text)
+    return not re.search(r"\w{2,}", text)
 
 
 def choose(request, mode="auto", cpu=None, existing=False, has_file=False, ko=True, fast=False):
     text = unicodedata.normalize("NFKC", request).strip().lower()
     invalid = "작업을 특정할 수 없습니다. 로컬 작업 목록에서 선택하세요." if ko else "Choose a supported local task."
-    if len(text) > 600 or mode not in LABELS or mode == "clean" or re.search(DANGER, text):
+    if len(text) > 600 or mode not in LABELS or mode in HIDDEN:
         raise ValueError(invalid)
+    asked = question(text)
+    try:
+        size = scale(text)
+    except ValueError:
+        size = None
+    read = local_words.read(text, existing, size) if mode in ("auto", "parts") and not motion_request(text, mode) else {
+        "parts": None, "features": [], "diagnose": False, "rest": text}
+    if mode == "auto" and not asked and re.search(local_words.BY_SIDE, text) and not re.search(NEG, text) and \
+            not motion_request(text, mode):
+        named = local_words.parts(text)[0]
+        paint = ("style.color_by_side", {"parts": named} if named else {}, [])
+        other = re.sub(local_words.BY_SIDE, " ", text, count=1).strip()
+        if not _only_color(other):  # more is wanted than the color
+            steps, flags = choose(re.sub(COLOR_WORDS, " ", other).strip(), mode, cpu, existing, has_file, ko, fast)
+            if set(steps) & {"rig", "parts", "selected", "advice"}:
+                return steps, flags  # new controls have the colors of their side anyway
+            flags = dict(flags, features=list(flags.get("features") or ()) + [paint] * (bool(named) or not existing))
+            extra = ["feature"] if named or not existing else ["color"]
+            return [s for s in ORDER if s in set(steps) | set(extra)], flags
+        return (["color"], {}) if existing and not named else (["feature"], {"features": [paint]})
+    wanted, known = read["features"], bool(read["parts"] or read["features"] or read["diagnose"])
+    whole = text
+    if re.search(DANGER, read["rest"] if wanted else text):
+        raise ValueError(invalid)
+    text = read["rest"].strip() if known else text
     if motion_request(text,mode):
         if has_file:
             raise ValueError("파일을 비우고 체인을 선택하세요." if ko else "Clear the file and select the chain.")
@@ -173,7 +231,7 @@ def choose(request, mode="auto", cpu=None, existing=False, has_file=False, ko=Tr
             flags[name] = m.group(1) == "ik"
     if re.search(r"팔과 다리|팔 다리|팔다리|arms and legs", text) and "legs_ik" in flags:
         flags.setdefault("arms_ik", flags["legs_ik"])
-    size = scale(text)
+    size = scale(whole)
     if "color" in positive or "info" in positive:
         positive.discard("rig")
     if "textures" in positive and re.search(r"검사만|only|텍스처만", text):
@@ -198,6 +256,15 @@ def choose(request, mode="auto", cpu=None, existing=False, has_file=False, ko=Tr
     if existing and set(flags) & {"arms_ik","legs_ik"} and not positive - {"rig","check"}:
         positive.discard("rig")
         positive.add("switch")
+    if known:
+        if "full" not in positive and not re.search(local_words.WHOLE, text):
+            positive.discard("rig")
+            positive -= {"color", "resize", "selected", "switch"}
+        if any(n.startswith("face.") for n, _a, _m in wanted) and not re.search(r"보드|board", text):
+            positive.discard("face")
+        if read["diagnose"]:
+            positive -= {"check", "detect", "info"}
+        positive |= {k for k, on in (("parts", read["parts"]), ("feature", wanted), ("diagnose", read["diagnose"])) if on}
     if "selected" in positive and "names" in positive and not re.search(r"컨트롤|control|\bfk\b", text):
         positive -= {"selected","names"}
         positive.add("picked_names")
@@ -205,10 +272,14 @@ def choose(request, mode="auto", cpu=None, existing=False, has_file=False, ko=Tr
         positive.add("check")
     if mode != "auto":
         steps = {mode}
-    elif not text:
+        if mode == "parts" and not read["parts"]:
+            read["parts"] = dict(parts=local_words.parts(whole)[0] or ["hair", "cloth"], **local_words.look(whole, size))
+    elif not whole:
         steps = {"check", "repair", "textures"} if existing else {"full"}
-    elif question(text) and "info" not in positive:
+    elif asked and "info" not in positive and not read["diagnose"]:
         steps = {"advice"}
+    elif known:
+        steps = positive
     elif not positive and excluded:
         raise ValueError(invalid)
     elif cpu and not ((fast or re.search(ONLY, text)) and positive) and not positive & {"color","switch","picked_names"}:
@@ -223,12 +294,25 @@ def choose(request, mode="auto", cpu=None, existing=False, has_file=False, ko=Tr
             steps = {"advice"}
         else:
             steps = guess
+            if "parts" in steps:
+                # Without a part that the model can name it is about what swings: the preview says what was found.
+                kinds = local_words.ask_parts(cpu, text) or ["hair", "cloth"]
+                steps = steps - {"rig", "selected"}
+                read["parts"] = dict(parts=kinds, **local_words.look(text, size))
+            if "feature" in steps:
+                one = local_words.ask_feature(cpu, text, size)
+                wanted = [one] if one else []
+                steps = steps if one else steps - {"feature"}
+                if not steps:
+                    steps = {"advice"}
     else:
         steps = positive
     if "full" in steps:
+        more = steps & {"parts", "feature", "diagnose"}
         steps = set(FULL)
         if existing:
             steps = {"check", "repair", "textures"}
+        steps |= more
     steps -= excluded
     if "advice" in steps:
         steps = {"advice"}
@@ -245,7 +329,8 @@ def choose(request, mode="auto", cpu=None, existing=False, has_file=False, ko=Tr
     if "selected" in steps and (has_file or len(steps)>1):
         raise ValueError("씬에서 본을 선택하고 FK 추가만 실행하세요." if ko else "Select joints and run Add FK alone.")
     if existing and steps & {"rig", "names"}:
-        raise ValueError("기존 리그를 유지합니다. 검사 또는 크기 변경을 선택하세요." if ko else "Existing rig kept. Try check or resize.")
+        raise ValueError("이미 바디 리그가 있어 그대로 둡니다. 어디에 추가할지 적어 주세요. 예) 머리카락과 옷에 컨트롤러 추가, 선택한 본에 FK 추가"
+                         if ko else "The body rig is kept. Say where, e.g. Add controls to hair and clothes, or Add FK to selected joints.")
     if "color" in steps and not existing and "rig" not in steps:
         raise ValueError("기존 바디 리그가 필요합니다." if ko else "Build a body rig first.")
     if "resize" in steps and (not existing or not size):
@@ -262,6 +347,14 @@ def choose(request, mode="auto", cpu=None, existing=False, has_file=False, ko=Tr
         flags = {}
     if size and steps & {"rig", "selected", "resize"}:
         flags["control_size"] = size
+    if "selected" in steps:
+        flags["look"] = {k: v for k, v in local_words.look(whole).items() if k != "size"}
+        if re.search(r"하위|아래|자식|밑에|children|below|hierarchy", whole):
+            flags["look"]["children"] = True
+    if "parts" in steps:
+        flags["parts"] = dict({"shape": features.part_fk.SHAPE}, **read["parts"])
+    if "feature" in steps:
+        flags["features"] = local_words.complete(cpu, whole, wanted)
     if "rig" in steps and "check" not in excluded:
         steps.add("check")
     return [s for s in ORDER if s in steps], flags

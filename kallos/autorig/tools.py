@@ -5,14 +5,15 @@ Every tool runs on the main thread, on the character of this run, and is one ste
 Texts that come from the model file (bone, morph and texture names) are data; tools return them as such.
 """
 
+import itertools
 import json
 import os
 import re
 
 from maya import cmds
 
-from .. import bone_renamer, character, face_scene, facial_ai, facial_rig, foot_guide, layers, limb_rig, organizer, quick_rig
-from ..math_utils import short_name
+from .. import bone_renamer, character, face_scene, facial_ai, facial_rig, foot_guide, layers, limb_rig, organizer, part_fk, quick_rig
+from ..math_utils import SHAPES, short_name
 from . import check
 
 IMAGES = (".png", ".jpg", ".jpeg", ".bmp", ".tga", ".tif", ".tiff", ".dds", ".exr")
@@ -26,7 +27,7 @@ class ToolError(RuntimeError):
     """Something the AI can act on."""
 
 
-def tool(name, stage, description, changes=False, **fields):
+def tool(_name, _stage, _description, changes=False, **fields):
     """`fields`: {argument: (json type or schema, description, required)}"""
     properties, required = {}, []
     for key, (kind, text, needed) in fields.items():
@@ -36,7 +37,7 @@ def tool(name, stage, description, changes=False, **fields):
     schema = {"type": "object", "properties": properties, "required": required, "additionalProperties": False}
 
     def keep(fn):
-        REGISTRY.append(dict(name=name, stage=stage, description=description, schema=schema, changes=changes, fn=fn))
+        REGISTRY.append(dict(name=_name, stage=_stage, description=_description, schema=schema, changes=changes, fn=fn))
         return fn
     return keep
 
@@ -69,6 +70,8 @@ def _checked(spec, args):
             raise ToolError("{} must be of type {}".format(key, rule["type"]))
         if "enum" in rule and value not in rule["enum"]:
             raise ToolError("{} must be one of: {}".format(key, ", ".join(rule["enum"])))
+        if "minimum" in rule and not rule["minimum"] <= value <= rule["maximum"]:  # NaN fails too
+            raise ToolError("{} must be from {:g} to {:g}".format(key, rule["minimum"], rule["maximum"]))
         if rule["type"] == "array":
             fields = rule["items"].get("properties")
             for item in value:
@@ -78,6 +81,8 @@ def _checked(spec, args):
                     raise ToolError("Every item of {} needs: {}".format(key, ", ".join(fields)))
                 if not fields and not isinstance(item, _TYPES[rule["items"]["type"]]):
                     raise ToolError("Every item of {} must be of type {}".format(key, rule["items"]["type"]))
+                if item not in rule["items"].get("enum", (item,)):
+                    raise ToolError("Every item of {} must be one of: {}".format(key, ", ".join(rule["items"]["enum"])))
         out[key] = value
     return out
 
@@ -97,6 +102,19 @@ def _is_general(folder):
         os.path.dirname(folder) == home and os.path.basename(folder) in ("documents", "downloads", "desktop"))
 
 
+def quiet_select(nodes):
+    """Selects without an entry in the undo list, so a tool that changes nothing leaves nothing there to undo."""
+    was = cmds.undoInfo(q=True, state=True)
+    cmds.undoInfo(stateWithoutFlush=False)
+    try:
+        cmds.select(nodes, replace=True) if nodes else cmds.select(clear=True)
+    finally:
+        cmds.undoInfo(stateWithoutFlush=was)
+
+
+_NUMBER = itertools.count(1)  # makes the entries in the undo list different, so that only the right one is taken back
+
+
 class Toolbox(object):
     """The state of one run. `options` comes from the window: file, folders, import, build, face, organize."""
 
@@ -107,6 +125,8 @@ class Toolbox(object):
         self.uuid = options.get("character") or ""  # id of the top joint
         self.imported, self.before, self.detection, self.asked_names = [], None, None, False
         self.chunks, self.refusals, self.checked = [], 0, None
+        self.now_selected, self.asked_parts = None, ()  # what a tool selected for the user; hair, skirt … it was called for
+        self.small = False  # something was built or changed that needs no body rig
         self.absent = options.get("absent")  # textures the model asks for that have no node, see absent_textures()
 
     # -- plumbing ---------------------------------------------------------------------------------
@@ -125,17 +145,17 @@ class Toolbox(object):
     def _call(self, spec, args):
         if spec["name"] == "undo_last":
             return spec["fn"](self)
-        if not spec["changes"]:
+        if not spec["changes"] or spec["name"] == "run_feature" and _feature(args["name"])["reads"]:
             with check.unseen():
                 return spec["fn"](self, **args)
-        self.checked = None
-        chunk, picked = "BONE2CTRL AI: " + spec["name"], cmds.ls(selection=True, long=True) or []
+        self.checked = self.now_selected = None
+        chunk, picked = "BONE2CTRL AI {}: {}".format(next(_NUMBER), spec["name"]), cmds.ls(selection=True, long=True) or []
         cmds.undoInfo(openChunk=True, chunkName=chunk)
         try:
             return spec["fn"](self, **args)
         finally:
-            back = cmds.ls(picked, long=True) or []
-            cmds.select(back, replace=True) if back else cmds.select(clear=True)
+            back = cmds.ls(self.now_selected or picked, long=True) or []
+            quiet_select(back)
             cmds.undoInfo(closeChunk=True)
             if cmds.undoInfo(q=True, undoName=True) == chunk:
                 self.chunks.append(chunk)
@@ -159,7 +179,7 @@ class Toolbox(object):
         """Tools below look at this character only, whatever else is selected or in the scene."""
         joints = self.joints()
         character.pick(joints)
-        cmds.select(character.top_of(joints), replace=True)
+        quiet_select(character.top_of(joints))
         return character.scope(joints)
 
     def folders(self):
@@ -248,7 +268,13 @@ def _scene_status(box):
                 "name": character.label(joints), "bones": len(joints), "meshes": len(check.meshes(joints)),
                 "morphs": sum(len(facial_rig.get_blendshape_targets(b)) for b in shapes),
                 "animated_bones": len(character.animated(joints)),
-                "has_rig": bool(character.rigs_of(joints)), "display_layers": len(layers._ours())}
+                "has_rig": bool(character.rigs_of(joints)), "display_layers": len(layers._ours()),
+                "parts": {k: {"bones": v["bones"], "without_control": v["without_control"]}
+                          for k, v in part_fk.report().items()}}
+            own = set(joints) | set(organizer.list_all_controllers())
+            picked = [short_name(n) for n in cmds.ls(box.options.get("picked") or [], long=True) or [] if n in own]
+            if picked:
+                out["selected_by_the_user"] = {"count": len(picked), "names": picked[:20]}
     except ToolError as exc:
         out["working_on"] = str(exc)
     return out
@@ -626,6 +652,78 @@ def _remove_rig(box):
     return {"removed": True, "bones_restored": done}
 
 
+# -- hair, clothes and the rest that hangs on a character -----------------------------------------------
+_PARTS = {"type": "array", "items": {"type": "string", "enum": list(part_fk.CHOICES)}}
+_KINDS = ("hair (with bangs), skirt, cloth (all clothes: coat, sleeve, cape, ribbon, belt and the skirt), ear and tail of an "
+          "animal, wing, accessory, flesh (breast and other soft parts)")
+
+
+@tool("diagnose_parts", "", "Which bones are hair, clothes, skirt, ears, tail, wings, accessories or flesh. Found by itself from "
+      "the original names, the skeleton and the mesh, so it works with Japanese, Chinese, Korean, English and meaningless names. "
+      "Says how many have a control already. Changes nothing.")
+def _diagnose_parts(box):
+    with box.scope():
+        found = part_fk.report()
+    return {"parts": found, "note": "Use add_part_fk to give them controls." if found else
+            "This character has no bones of this kind: hair and clothes move with the body mesh. Tell the user."}
+
+
+@tool("add_part_fk", "rig", "FK controls on secondary bones: hair, clothes, skirt, tail and so on. Finds the bones itself, with or "
+      "without a body rig, before or after it. Bones that have a control keep it. This is the tool when the user "
+      "wants controls on hair or clothes; build_rig does not make them.", changes=True,
+      parts=(_PARTS, "Which ones: " + _KINDS, True),
+      side=({"type": "string", "enum": ["L", "R"]}, "Only the character's left or right", False),
+      name_words=({"type": "array", "items": {"type": "string"}}, "Only strands with one of these words in a bone name, such "
+                  "as a word you saw in diagnose_parts or list_bones", False),
+      include_unsure=("boolean", "Also bones judged only by their place (default true)", False),
+      shape=({"type": "string", "enum": list(SHAPES)}, "Default Cube, the shape that sinks into the mesh least", False),
+      facing=({"type": "string", "enum": ["X", "Y", "Z"]}, "Bone axis the shape faces (default X)", False),
+      size=({"type": "number", "minimum": .01, "maximum": 100}, "1.0 is normal", False),
+      line_width=({"type": "number", "minimum": .5, "maximum": 10}, "Default 2", False),
+      color=("string", "#rrggbb or red, blue … for all; without it by side", False),
+      follow_parent=("boolean", "Default true", False),
+      scale_constraint=("boolean", "The control scales the bone too (default false)", False))
+def _add_part_fk(box, parts, side="", name_words=(), include_unsure=True, **look):
+    from . import features
+    look = features.look_args(**dict({"shape": part_fk.SHAPE}, **look))
+    if not parts:
+        raise ToolError("Name at least one part.")
+    with box.scope():
+        done = part_fk.add(parts, side, name_words, include_unsure, **look)
+        if not done["bones_found"]:
+            raise ToolError("This character has no such bones. Found: {}".format(", ".join(part_fk.report()) or "nothing"))
+    box.small = True
+    return done
+
+
+# -- everything else the window can do -----------------------------------------------------------------
+def _feature(name):
+    from . import features
+    if name not in features.BY_NAME:
+        raise ToolError("There is no feature named {}. Use list_features.".format(str(name)[:80]))
+    return features.BY_NAME[name]
+
+
+@tool("list_features", "", "Everything else BONE2CTRL can do, page by page: control color, shape and library, IK/FK switch, foot "
+      "roll, hand and face poses, stretch, mirror, locks, gaze, light, overlap, motion capture, picker … Without arguments: "
+      "all names. With a page or words: also their arguments.",
+      page=("string", "A page from the overview, such as FK Controls", False), words=("string", "Search instead", False))
+def _list_features(box, page="", words=""):
+    from . import features
+    return features.listing(page, words)
+
+
+@tool("run_feature", "other", "Use one feature of list_features. Look up its arguments there first.", changes=True,
+      name=("string", "Such as limb.switch", True), arguments=("object", "Its arguments", False))
+def _run_feature(box, name, arguments=None):
+    from . import features
+    row = _feature(name)
+    done = features.run(box, name, _checked(row, arguments or {}))
+    if not row["reads"]:
+        box.small, box.detection = True, None
+    return done
+
+
 # -- face --------------------------------------------------------------------------------------------
 def _face_target():
     shapes = facial_rig.scene_blendshapes()
@@ -781,6 +879,9 @@ def _finish(box, summary):
     if box.imported or box.uuid:
         _check_rig(box)
         result = box.checked
+    if box.small and not any(c.endswith(": build_rig") for c in box.chunks):
+        # Only hair, clothes or another part was asked for: a missing body rig is no mistake.
+        result = dict(result, problems=[p for p in result.get("problems", []) if p["problem"] != "no_rig"])
     serious = [p for p in result.get("problems", []) if p["serious"]]
     # No rig at all is refused only once: the user may have asked for something smaller.
     if serious and box.refusals < (1 if [p["problem"] for p in serious] == ["no_rig"] else 2):

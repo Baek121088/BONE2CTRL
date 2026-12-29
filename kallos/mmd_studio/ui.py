@@ -514,7 +514,7 @@ class MMDStudioPanel(W.QWidget):
         try:
             from .hik_tool import HumanIKDialog
             if self._legacy is None:
-                self._legacy = HumanIKDialog(self)
+                self._legacy = ui_scale.dialog(HumanIKDialog(self))
             self._legacy.show()
             self._legacy.raise_()
             self._legacy.activateWindow()

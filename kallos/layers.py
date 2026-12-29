@@ -207,6 +207,7 @@ def sort_after(fn):
             keep = cmds.ls(selection=True, long=True) or []
             try:
                 given = [a.get("top_root") if isinstance(a, dict) else a for a in list(args) + list(kwargs.values())]
+                given += [a for row in given if isinstance(row, (list, tuple)) for a in row[:1]]
                 _sort_for([a for a in given if isinstance(a, str)] + near)
             except Exception as exc:
                 cmds.warning("Layers: {}".format(exc))

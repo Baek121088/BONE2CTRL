@@ -169,10 +169,10 @@ TR = {
     "No objects are currently selected in Maya.": ("Maya에서 선택한 오브젝트가 없습니다.", "Maya で選択されているオブジェクトがありません。", "Maya 中当前没有选择任何对象。"),
     "Center Gold": ("가운데 금색", "中央ゴールド", "中间金色"),
     "Left Blue": ("왼쪽 파랑", "左ブルー", "左侧蓝色"),
-    "Right Red": ("오른쪽 빨강", "右レッド", "右侧红色"),
+    "Right Green": ("오른쪽 초록", "右グリーン", "右侧绿色"),
     "Root Green": ("루트 초록", "ルートグリーン", "根绿色"),
     "Left PV Cyan": ("왼쪽 PV 청록", "左 PV シアン", "左 PV 青色"),
-    "Right PV Orange": ("오른쪽 PV 주황", "右 PV オレンジ", "右 PV 橙色"),
+    "Right PV Lime": ("오른쪽 PV 라임", "右 PV ライム", "右 PV 青柠色"),
     "Switch Purple": ("스위치 보라", "スイッチパープル", "切换紫色"),
     "Maya Blue": ("Maya 파랑", "Maya ブルー", "Maya 蓝色"),
     # Shapes

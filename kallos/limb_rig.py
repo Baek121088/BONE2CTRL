@@ -20,6 +20,7 @@ from maya import cmds
 import maya.api.OpenMaya as om
 import maya.api.OpenMayaAnim as oma
 
+from . import side_colors
 from .math_utils import (
     in_root_namespace,
     add,
@@ -2466,8 +2467,8 @@ FOOT_PIVOT_KEYS = ("Heel", "ToeTip", "BankIn", "BankOut", "Ball", "ToeWiggle")
 _FOOT_PIVOT_STYLE = {
     "Heel": ((1.0, 0.80, 0.20), 2.0),
     "ToeTip": ((1.0, 0.80, 0.20), 2.0),
-    "BankIn": ((0.45, 0.95, 0.55), 2.0),
-    "BankOut": ((0.45, 0.95, 0.55), 2.0),
+    "BankIn": ((0.72, 0.56, 1.0), 2.0),
+    "BankOut": ((0.72, 0.56, 1.0), 2.0),
     "Ball": ((1.0, 0.50, 0.15), 2.5),
     "ToeWiggle": ((0.95, 0.45, 0.85), 2.0),
 }
@@ -2678,7 +2679,7 @@ def restyle_foot_pivot_controls(foot_ctrl, restyle_foot=True):
         done += 1
     if restyle_foot:
         old = cmds.listRelatives(foot_ctrl, shapes=True, type="nurbsCurve", fullPath=True) or []
-        rgb = cmds.getAttr(old[0] + ".overrideColorRGB")[0] if old else (1.0, 0.25, 0.25)
+        rgb = cmds.getAttr(old[0] + ".overrideColorRGB")[0] if old else side_colors.LEFT
         tmp = _foot_box_from_pivots(foot_ctrl, ctrls, L, H)
         _swap_curve_shapes(foot_ctrl, tmp)
         set_curve_color(foot_ctrl, rgb)
@@ -2971,7 +2972,7 @@ def build_standalone_ball_roll(
     cmds.setAttr(sys_grp + ".visibility", 0)
 
     foot_ctrl = _make_foot_box(p_ankle, foot_contact, ctrl_size, unique_name(prefix + "_IK_ctrl"))
-    rgb = (1.0, 0.25, 0.25) if side_sign >= 0 else (0.25, 0.55, 1.0)
+    rgb = side_colors.LEFT if side_sign >= 0 else side_colors.RIGHT
     set_curve_color(foot_ctrl, rgb)
     set_curve_width(foot_ctrl, 2.5)
     foot_off = cmds.group(empty=True, name=foot_ctrl + "_offset", parent=ctrl_grp)
@@ -3535,8 +3536,8 @@ def build_fkik_limb(
     if not limb_name:
         limb_name = short_name(s_j) + "_FKIK"
 
-    side_rgb = (1.0, 0.25, 0.25) if side_sign >= 0 else (0.25, 0.55, 1.0)
-    fk_rgb = (1.0, 0.55, 0.20) if side_sign >= 0 else (0.25, 0.78, 1.0)
+    side_rgb = side_colors.LEFT if side_sign >= 0 else side_colors.RIGHT
+    fk_rgb = side_colors.SOFT["L" if side_sign >= 0 else "R"]
     sw_rgb = (1.0, 0.90, 0.20)
 
     limb_len = max(dist(p_start, p_mid) + dist(p_mid, p_end), 1e-3)

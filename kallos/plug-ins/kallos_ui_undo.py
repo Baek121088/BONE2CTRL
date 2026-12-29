@@ -100,7 +100,7 @@ class KallosKeysCmd(om.MPxCommand):
 
 
 def initializePlugin(mobject):
-    plugin = om.MFnPlugin(mobject, "BONE2CTRL", "0.0.5", "Any")
+    plugin = om.MFnPlugin(mobject, "BONE2CTRL", "0.0.6", "Any")
     plugin.registerCommand(CMD_NAME, KallosUiValueCmd.creator, KallosUiValueCmd.syntax)
     plugin.registerCommand(KEYS_NAME, KallosKeysCmd.creator, KallosKeysCmd.syntax)
 

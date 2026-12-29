@@ -8,10 +8,13 @@ import time
 
 from maya import cmds
 
-from . import character, settings
-from .autorig import job, keys, programs, services, local, local_plan
+from . import character, settings, ui_icons, ui_scale
+from .autorig import features, job, keys, programs, services, local, local_plan, local_talk
 from .i18n import T, language
-from .qt_compat import QtCore, QtGui, QtWidgets, is_valid, qt_enum
+from .qt_compat import QtCore, QtGui, QtWidgets, enum_int, is_valid, qt_enum
+from .ui_choice import NOTE, SECTION, TITLE, ChoiceButton
+from .ui_icons import Fold, IconButton, Mark
+from .ui_scale import px
 from .ui_style import NoWheelComboBox
 
 BACKENDS = (local.LOCAL,) + tuple(programs.ALL) + tuple(services.ALL)
@@ -29,6 +32,8 @@ TOOL_TITLES = {
     "local_overlap": "overlap",
     "picked_labels": "Reading the bone names", "picked_translate": "Translating the bone names",
     "switch_limbs": "IK / FK", "color_controls": "Color · Controls",
+    "diagnose_parts": "Finding hair and clothes", "add_part_fk": "FK controls on hair and clothes",
+    "list_features": "Looking up a feature", "run_feature": "Feature",
     "selected_fk": "FK · Selected", "resize_controls": "Resize · Controls",
     "scene_status": "Looking at the scene", "find_models": "Looking for model files",
     "inspect_model": "Reading the model file", "import_model": "Importing the character",
@@ -38,7 +43,7 @@ TOOL_TITLES = {
     "detect_rig": "Finding the body parts", "build_rig": "Building the rig", "remove_rig": "Removing the rig",
     "list_morphs": "Reading the face morphs", "build_face": "Building the face board",
     "organize": "Sorting controls into groups and layers", "check_rig": "Checking the finished rig",
-    "repair": "Repairing", "undo_last": "Undoing the last step", "finish": "Final check", "update_plan": "Plan",
+    "repair": "Repairing", "undo_last": "Undoing the last step", "undo_request": "Undoing the last step", "finish": "Final check", "update_plan": "Plan",
 }
 PROBLEMS = {
     "no_rig": "There is no rig", "controls_not_at_zero": "Some controls are not at zero",
@@ -53,7 +58,6 @@ PROBLEMS = {
 }
 REPAIRS = {"zero_controls": "Controls back to zero", "mesh_follow": "Meshes that move twice",
            "ik_space": "IK hands and feet follow the root", "empty_groups": "Empty groups"}
-MARK = {"pending": "☐", "in_progress": "◐", "completed": "☑", "skipped": "–", "stopped": "☒"}
 COLOR = {"text": "#e6e6e6", "dim": "#9a9a9a", "run": "#e3c472", "done": "#7fbf7f", "failed": "#f08c8c",
          "note": "#8fb9e0"}
 
@@ -67,6 +71,13 @@ def outcome(event):
     if event["state"] == "failed":
         return (event.get("text") or "").strip().replace("\n", " ")[:200]
     n = lambda k: d[k] if isinstance(d.get(k), int) else len(d.get(k) or ())
+    if name == "diagnose_parts":
+        return "  ·  ".join("{} {}".format(T(k), v["bones"]) for k, v in (d.get("parts") or {}).items()) or T("Nothing found")
+    if name == "add_part_fk":
+        return T("{} controls").format(n("created")) + "".join(
+            "  ·  {} {}".format(T(k), v) for k, v in (d.get("by_part") or {}).items())
+    if name == "run_feature":
+        return ", ".join(map(str, d["failed"]))[:200] if d.get("failed") else ""
     if name in ("selected_fk","resize_controls"):
         return str(d.get("created", d.get("resized", 0)))
     if name == "find_models" or name == "find_images":
@@ -104,6 +115,14 @@ def outcome(event):
     return ""
 
 
+def tool_title(event):
+    if event["name"] == "run_feature":
+        row = features.BY_NAME.get((event.get("args") or {}).get("name"))
+        if row:
+            return row["ko"] if language() == "ko" else row["en"]
+    return T(TOOL_TITLES.get(event["name"], event["name"]))
+
+
 def problem_texts(rows):
     out = []  # [[text, names]]
     for p in rows or ():
@@ -115,6 +134,10 @@ def problem_texts(rows):
         same[1].extend(n for n in p.get("names") or () if n not in same[1])
     return [text + (" ({}{})".format(", ".join(names[:8]), " …" if len(names) > 8 else "") if names else "")
             for text, names in out]
+
+
+ICON = "icon:"  # a drawn mark instead of text (ui_icons.py)
+BUBBLE = enum_int(qt_enum(QtGui.QTextFormat, "Property", "UserProperty")) + 7  # marks the blocks the user wrote
 
 
 class Log(QtWidgets.QTextEdit):
@@ -145,7 +168,21 @@ class Log(QtWidgets.QTextEdit):
         """A new run: its tool calls are counted from one again."""
         self._blocks, self._open, self._words = {}, None, ""
 
+    def _icon(self, cursor, kind, color):
+        """A drawn mark in the line of text."""
+        size = int(self.fontMetrics().height() * .8)
+        f = QtGui.QTextImageFormat()
+        f.setName("mark:{}:{}:{}".format(kind, color, size))
+        f.setWidth(size)
+        f.setHeight(size)
+        f.setVerticalAlignment(qt_enum(QtGui.QTextCharFormat, "VerticalAlignment", "AlignMiddle"))
+        self.document().addResource(enum_int(qt_enum(QtGui.QTextDocument, "ResourceType", "ImageResource")), QtCore.QUrl(f.name()),
+                                    ui_icons.image(kind, COLOR[color], size, self.devicePixelRatioF()))
+        cursor.insertImage(f)
+
     def _write(self, cursor, text, color, bold=False, italic=False):
+        if text.startswith(ICON):
+            return self._icon(cursor, text[len(ICON):], color)
         f = QtGui.QTextCharFormat()
         f.setForeground(QtGui.QColor(COLOR[color]))
         f.setFontWeight(qt_enum(QtGui.QFont, "Weight", "Bold" if bold else "Normal"))
@@ -159,28 +196,97 @@ class Log(QtWidgets.QTextEdit):
         if not self.document().isEmpty():
             cursor.insertBlock()
         fmt=QtGui.QTextBlockFormat()
-        fmt.setTopMargin(6)
+        fmt.setTopMargin(px(6))
         cursor.setBlockFormat(fmt)
         return cursor
 
-    def speaker(self, name, mine):
+    def speaker(self, name):
         self.end()
         cursor=self._new_line()
         fmt=cursor.blockFormat()
-        fmt.setTopMargin(18)
-        if mine:
-            fmt.setAlignment(qt_enum(QtCore.Qt,"AlignmentFlag","AlignRight"))
+        fmt.setTopMargin(px(18))
         cursor.setBlockFormat(fmt)
-        self._write(cursor,name,"dim" if mine else "note",True)
+        self._write(cursor,name,"note",True)
+
+    def _bubble_format(self, text):
+        """Margins of a message of the user: at the right edge, as wide as its longest line and never wider than 80 %."""
+        room=self.viewport().width()-2*self.document().documentMargin()
+        metrics=QtGui.QFontMetricsF(self.font())
+        longest=max(metrics.horizontalAdvance(line) for line in text.split("\u2028"))+4
+        fmt=QtGui.QTextBlockFormat()
+        fmt.setProperty(BUBBLE,True)
+        fmt.setTopMargin(px(24))
+        fmt.setBottomMargin(px(14))
+        fmt.setRightMargin(px(14))
+        fmt.setLeftMargin(max(room*.2,room-px(14)-longest))
+        return fmt
+
+    def _bubbles(self):
+        block=self.document().begin()
+        while block.isValid():
+            if block.blockFormat().property(BUBBLE):
+                yield block
+            block=block.next()
+
+    def rescaled(self, times):
+        """Margins and marks of what is there already."""
+        self.document().setDocumentMargin(px(10))
+        block = self.document().begin()
+        while times != 1 and block.isValid():
+            fmt = block.blockFormat()
+            fmt.setTopMargin(fmt.topMargin() * times)
+            cursor = QtGui.QTextCursor(block)
+            cursor.setBlockFormat(fmt)
+            it, marks = block.begin(), []
+            while not it.atEnd():
+                piece = it.fragment()
+                if piece.isValid() and piece.charFormat().isImageFormat():
+                    marks.append((piece.position(), piece.charFormat().toImageFormat().name()))
+                it += 1
+            for at, name in marks:
+                cursor.setPosition(at)
+                cursor.setPosition(at + 1, qt_enum(QtGui.QTextCursor, "MoveMode", "KeepAnchor"))
+                cursor.removeSelectedText()
+                self._icon(cursor, *name.split(":")[1:3])
+            block = block.next()
+        self._reflow()
+
+    def resizeEvent(self, event):
+        super(Log,self).resizeEvent(event)
+        self._reflow()
+
+    def _reflow(self):
+        for block in list(self._bubbles()):
+            fmt=self._bubble_format(block.text())
+            if abs(fmt.leftMargin()-block.blockFormat().leftMargin())>1:
+                QtGui.QTextCursor(block).setBlockFormat(fmt)
+
+    def paintEvent(self, event):
+        """What the user wrote stands on a background of its own, as in other AI chats."""
+        p=QtGui.QPainter(self.viewport())
+        p.setRenderHint(qt_enum(QtGui.QPainter,"RenderHint","Antialiasing"))
+        p.setPen(qt_enum(QtCore.Qt,"PenStyle","NoPen"))
+        p.setBrush(QtGui.QColor("#5a6673"))
+        down=self.verticalScrollBar().value()
+        for block in self._bubbles():
+            lay=block.layout()
+            if not lay.lineCount():
+                continue
+            box=QtCore.QRectF()
+            for i in range(lay.lineCount()):
+                line=lay.lineAt(i)
+                box=box.united(line.naturalTextRect())
+                box.setRight(max(box.right(),line.x()+line.width()))  # every bubble ends at the same edge
+            box.translate(lay.position())
+            box.translate(0,-down)
+            p.drawRoundedRect(box.adjusted(-px(13),-px(8),px(13),px(8)),px(9),px(9))
+        p.end()
+        super(Log,self).paintEvent(event)
 
     def message(self,text):
         cursor=self._new_line()
-        fmt=cursor.blockFormat()
-        fmt.setAlignment(qt_enum(QtCore.Qt,"AlignmentFlag","AlignRight"))
-        fmt.setLeftMargin(42)
-        fmt.setBottomMargin(5)
-        cursor.setBlockFormat(fmt)
-        self._write(cursor,text.replace("\\n","\\u2028"),"text",True)
+        cursor.setBlockFormat(self._bubble_format(text.replace("\n","\u2028")))
+        self._write(cursor,text.replace("\n","\u2028"),"text")
 
     def _refill(self, cursor, parts):
         cursor.movePosition(qt_enum(QtGui.QTextCursor, "MoveOperation", "StartOfBlock"))
@@ -212,8 +318,9 @@ class Log(QtWidgets.QTextEdit):
 
     def tool(self, event):
         ident, state = event["id"], event["state"]
-        title = [("●  ", {"running": "run", "failed": "failed"}.get(state, "done")),
-                 (T(TOOL_TITLES.get(event["name"], event["name"])), "text", True)]
+        title = [(ICON + {"running": "in_progress", "failed": "failed"}.get(state, "completed"),
+                  {"running": "run", "failed": "failed"}.get(state, "done")), ("  ", "text"),
+                 (tool_title(event), "text", True)]
         detail = self._detail(event)
         if detail:
             title.append(("   " + detail, "dim"))
@@ -230,7 +337,7 @@ class Log(QtWidgets.QTextEdit):
             below = QtGui.QTextCursor(cursor)
             below.movePosition(qt_enum(QtGui.QTextCursor, "MoveOperation", "EndOfBlock"))
             below.insertBlock()
-            self._write(below, "     └  " + text, "failed" if state == "failed" else "dim")
+            self._write(below, "        " + text, "failed" if state == "failed" else "dim")
             cursor.setPosition(below.block().previous().position())
 
     @staticmethod
@@ -293,6 +400,7 @@ class AiPanel(QtWidgets.QWidget):
         self.memory = dict(settings.get("ai") or {})
         self.job, self._installed, self._models, self._summary, self._began = None, None, {}, "", 0
         self._doing, self._percent = "", None
+        self._steps, self._factor = [], 1.0
         self._asked, self._asks = {}, 0  # {provider: number of the question that is under way}
         self.finder = _Finder(self)
         self.finder.programs.connect(self._found)
@@ -310,21 +418,24 @@ class AiPanel(QtWidgets.QWidget):
         self.setObjectName("AiChat")
         self.setStyleSheet("""
         QWidget#AiChat {background:transparent;}
-        QFrame#ChatInput {background:#343434;border:1px solid #636363;border-radius:13px;}
+        QFrame#ChatInput {background:#343434;border:1px solid #636363;border-radius:9px;}
         QFrame#ChatInput[active="true"] {border:1px solid #74abe1;}
         QFrame#ChatPlan,QFrame#ChatOptions {background:#3c3c3c;border:1px solid #575757;border-radius:9px;}
         QPlainTextEdit#Ask,QTextEdit#Conversation {background:transparent; border:none; padding:2px; color:#f0f0f0;}
         QPlainTextEdit#Ask {font-size:14px;}
         QTextEdit#Conversation {font-size:14px;}
-        QPushButton#Send {background:#599bd6;color:white;border:0;border-radius:14px;font-size:19px;font-weight:bold;padding:0;}
-        QPushButton#Send:hover {background:#73afe5;}
-        QPushButton#Halt {background:#ddd;color:#343434;border:0;border-radius:14px;padding:0;}
+        QPushButton#Send {background:#4a7fb0;color:#ffffff;border:0;border-radius:5px;padding:0;}
+        QPushButton#Send:hover {background:#5b95ca;}
+        QPushButton#Send:pressed {background:#3d6c97;}
+        QPushButton#Send:disabled {background:#4a4a4a;}
+        QPushButton#Halt {background:#5a5a5a;color:#f3f3f3;border:0;border-radius:5px;padding:0;}
+        QPushButton#Halt:hover {background:#a5524b;}
         QPushButton#Small {background:transparent;color:#dddddd;border:0;padding:2px 6px;border-radius:5px;}
         QPushButton#Small:hover,QPushButton#Small:checked {background:#545454;color:white;}
         QPushButton#Hint {text-align:left;border:1px solid #616161;background:#484848;color:#e6e6e6;border-radius:8px;padding:8px 12px;}
         QPushButton#Hint:hover {border:1px solid #78ade0;background:#505962;}
-        QPushButton#Attach {border:none;background:#474747;color:#eeeeee;font-size:20px;border-radius:14px;padding:0;}
-        QPushButton#Attach:hover {background:#606060;}
+        QPushButton#Attach {border:none;background:transparent;color:#cfcfcf;border-radius:5px;padding:0;}
+        QPushButton#Attach:hover {background:#4d4d4d;color:#ffffff;}
         QComboBox#ChatChoice {border:0;background:transparent;color:#ededed;padding:3px 20px 3px 5px;border-radius:4px;}
         QComboBox#ChatChoice::drop-down {background:transparent;border:0;}
         QComboBox#ChatChoice:hover {background:#505050;}
@@ -346,12 +457,12 @@ class AiPanel(QtWidgets.QWidget):
             return h
         self._has_chat=False
         self._chat_provider=None
-        self._qa=[]
+        self._past=[]  # what the local AI did in this conversation, see autorig/local_talk.py
         head=row()
         title=W.QLabel("AI 어시스턴트" if ko else T("AI Assistance"))
         title.setObjectName("PageTitle")
         head.addWidget(title,1)
-        self.fresh=small("＋  새 대화" if ko else "＋  New chat",self._new_chat)
+        self.fresh=small("새 대화" if ko else "New chat",self._new_chat)
         head.addWidget(self.fresh)
         lay.addLayout(head)
         self.state=b._note("")
@@ -363,9 +474,8 @@ class AiPanel(QtWidgets.QWidget):
         welcome.setSpacing(11)
         welcome.addStretch(3)
         center=qt_enum(QtCore.Qt,"AlignmentFlag","AlignCenter")
-        badge=W.QLabel("✦")
-        badge.setStyleSheet("color:#80b9ec;font-size:38px;")
-        welcome.addWidget(badge,0,center)
+        self.badge=W.QLabel()
+        welcome.addWidget(self.badge,0,center)
         prompt=W.QLabel("어떤 작업을 도와드릴까요?" if ko else "What would you like to rig?")
         prompt.setObjectName("ChatPrompt")
         welcome.addWidget(prompt,0,center)
@@ -380,12 +490,12 @@ class AiPanel(QtWidgets.QWidget):
         sample=W.QGridLayout(self.examples)
         sample.setContentsMargins(0,0,0,0)
         sample.setSpacing(8)
-        pairs=([("본 이름 번역","본 이름만 영어로 번역해 줘"),("선택한 본에 FK 추가","선택한 본에만 FK 컨트롤러 추가해 줘"),
+        pairs=([("머리카락 · 옷에 컨트롤러","머리카락, 옷에 컨트롤러를 추가해 줘"),("선택한 본에 FK 추가","선택한 본에만 FK 컨트롤러 추가해 줘"),
                 ("전체 리깅","팔은 IK, 다리는 FK로 전체 세팅"),("머리카락 오버랩","머리카락 오버랩 강도 40 루프")] if ko else
-               [("Translate bones","Translate bone names only"),("Add selected FK","Add FK to selected joints only"),
+               [("Hair and clothes","Add controllers to the hair and clothes"),("Add selected FK","Add FK to selected joints only"),
                 ("Full rig","Full setup with arms IK, legs FK"),("Hair overlap","Hair overlap strength 40 loop")])
         for i,(label,q) in enumerate(pairs):
-            btn=W.QPushButton("↗    "+label)
+            btn=W.QPushButton(label)
             btn.setObjectName("Hint")
             btn.setMinimumHeight(42)
             btn.setToolTip(q)
@@ -402,7 +512,6 @@ class AiPanel(QtWidgets.QWidget):
         self.log=Log()
         self.log.setObjectName("Conversation")
         self.log.setMinimumHeight(98)
-        self.log.document().setDocumentMargin(10)
         self.log.hide()
         lay.addWidget(self.greeting,1)
         lay.addWidget(self.log,1)
@@ -411,10 +520,10 @@ class AiPanel(QtWidgets.QWidget):
         plans=W.QVBoxLayout(self.plan_box)
         plans.setContentsMargins(9,5,9,7)
         plans.setSpacing(2)
-        self.plan_toggle=small("",self._toggle_plan)
-        self.plan_toggle.setCheckable(True)
+        self.plan_toggle=Fold(self._toggle_plan)
+        self.plan_toggle.setObjectName("Small")
+        self.plan_toggle.setStyleSheet("font-weight:bold;")
         self.plan_toggle.setChecked(True)
-        self.plan_toggle.setStyleSheet("text-align:left;font-weight:bold;")
         plans.addWidget(self.plan_toggle)
         self.plan_scroll=W.QScrollArea()
         self.plan_scroll.setWidgetResizable(True)
@@ -444,6 +553,11 @@ class AiPanel(QtWidgets.QWidget):
         self.provider=NoWheelComboBox()
         for provider in BACKENDS:
             self.provider.addItem(provider.title,provider.key)
+            at=self.provider.count()-1
+            for first,heading in ((local.LOCAL,T("On this computer")),(programs.ALL[0],T("Your subscription")),
+                                  (services.ALL[0],T("With an API key"))):
+                if provider is first:
+                    self.provider.setItemData(at,heading,SECTION)
         self.model=NoWheelComboBox()
         self.model.setEditable(True)
         self.model.setInsertPolicy(qt_enum(W.QComboBox,"InsertPolicy","NoInsert"))
@@ -455,10 +569,13 @@ class AiPanel(QtWidgets.QWidget):
             menu.setMinimumContentsLength(6)
             menu.setSizeAdjustPolicy(qt_enum(W.QComboBox,"SizeAdjustPolicy","AdjustToMinimumContentsLengthWithIcon"))
             menu.setObjectName("ChatChoice")
+        self.provider_btn,self.model_btn=ChoiceButton(self.provider,parent=self),ChoiceButton(self.model,True,self)
+        self.model_btn.typed.connect(self._model_changed)
         self.effort=NoWheelComboBox()
         self.effort.setToolTip(T("How long the AI thinks before it acts. Higher is slower and uses more of your limit."))
-        self.refresh=small("↻",self.look,T("Look again for installed programs and their models"))
-        self.refresh.setFixedWidth(30)
+        self.refresh=IconButton("refresh",lambda:b._act(self.look),T("Look again for installed programs and their models"),14)
+        self.refresh.setObjectName("Small")
+        self.refresh.setFixedSize(28,24)
         self.settings_btn=small("모델 설정" if ko else "Options",self._toggle_settings)
         self.settings_btn.setCheckable(True)
         self.options_card=W.QFrame()
@@ -476,12 +593,12 @@ class AiPanel(QtWidgets.QWidget):
         self.key_row=self._line(T("API key"),self.key,self.key_save,self.key_drop)
         self.model_state=W.QLabel()
         self.model_state.setWordWrap(True)
-        self.get_weights=b._btn("모델 다운로드 ↗" if ko else "Download ↗",self._download_model)
+        self.get_weights=b._btn("모델 다운로드" if ko else "Download",self._download_model)
         self.load_weights=b._btn("모델 불러오기…" if ko else "Load model…",self._load_model)
         self.weights_row=self._line("",self.model_state,self.get_weights,self.load_weights)
         self.local_task=NoWheelComboBox()
         for name in local_plan.LABELS:
-            if name!="clean":
+            if name not in local_plan.HIDDEN:
                 self.local_task.addItem(local_plan.label(name,ko),name)
         self.local_row=self._line("로컬 작업" if ko else "Local task",self.local_task)
         for r in (self.url_row,self.key_row,self.weights_row,self.local_row):
@@ -508,7 +625,8 @@ class AiPanel(QtWidgets.QWidget):
         self.attached=W.QLabel()
         self.attached.setTextFormat(qt_enum(QtCore.Qt,"TextFormat","PlainText"))
         self.attached.setSizePolicy(qt_enum(W.QSizePolicy,"Policy","Ignored"),qt_enum(W.QSizePolicy,"Policy","Preferred"))
-        remove=small("×",self.file.clear,"첨부 해제" if ko else "Remove attachment")
+        remove=IconButton("cross",self.file.clear,"첨부 해제" if ko else "Remove attachment",13)
+        remove.setObjectName("Small")
         remove.setFixedWidth(28)
         self.file_row=self._line(T("Character"),self.attached,remove)
         self.file_row.hide()
@@ -519,32 +637,36 @@ class AiPanel(QtWidgets.QWidget):
         self.composer.setObjectName("ChatInput")
         composer=row(self.composer)
         composer.setContentsMargins(9,8,9,8)
-        self.browse=small("＋",self._browse,T("Choose the character"))
+        self.browse=IconButton("folder",lambda:b._act(self._browse),T("Choose the character"),17)
         self.browse.setObjectName("Attach")
         self.wish=QtWidgets.QPlainTextEdit()
         self.wish.setObjectName("Ask")
-        self.wish.setFixedHeight(42)
+        self.wish.setFixedHeight(30)
         self.wish.setTabChangesFocus(True)
         self.wish.installEventFilter(self)
         self.wish.textChanged.connect(self._grow)
         self._wish_hint="메시지를 입력하세요" if ko else "Type a message"
         self._effort_tip=self.effort.toolTip()
         self._model_tip=self.model.toolTip()
-        self.start_btn=b._btn("↑",self._send,tip="전송  Enter" if ko else "Send  Enter")
+        self.start_btn=IconButton("send",lambda:b._act(self._send),"전송  Enter" if ko else "Send  Enter",15)
         self.start_btn.setObjectName("Send")
-        self.stop_btn=b._btn("■",self.stop,tip=T("Stop"))
+        self.stop_btn=IconButton("stop",lambda:b._act(self.stop),T("Stop"),16)
         self.stop_btn.setObjectName("Halt")
         for btn in (self.browse,self.start_btn,self.stop_btn):
-            btn.setFixedSize(29,29)
-            btn.setAccessibleName(btn.toolTip())
-        composer.addWidget(self.browse)
+            btn.setFixedSize(30,30)
+        bottom=qt_enum(QtCore.Qt,"AlignmentFlag","AlignBottom")  # beside the last line, also when the text grows
+        composer.addWidget(self.browse,0,bottom)
         composer.addWidget(self.wish,1)
-        composer.addWidget(self.start_btn)
-        composer.addWidget(self.stop_btn)
+        composer.addWidget(self.start_btn,0,bottom)
+        composer.addWidget(self.stop_btn,0,bottom)
         lay.addWidget(self.composer)
         footer=row()
-        footer.addWidget(self.provider,4)
-        footer.addWidget(self.model,5)
+        for hidden in (self.provider,self.model):  # they keep the entries; the buttons show them
+            hidden.setParent(self)
+            hidden.hide()
+        footer.addWidget(self.provider_btn)
+        footer.addWidget(self.model_btn)
+        footer.addStretch(1)
         footer.addWidget(self.settings_btn)
         footer.addWidget(self.refresh)
         lay.addLayout(footer)
@@ -563,15 +685,32 @@ class AiPanel(QtWidgets.QWidget):
     def _toggle_plan(self):
         expanded=self.plan_toggle.isChecked()
         self.plan_scroll.setVisible(expanded)
-        self.plan_box.setFixedHeight(self.plan_toggle.sizeHint().height()+15+(self.plan_scroll.height() if expanded else 0))
-        self.plan_toggle.setText(("⌄  " if expanded else "›  ")+self._plan_text)
+        self.plan_box.setFixedHeight(self.plan_toggle.sizeHint().height()+px(15)+(self.plan_scroll.height() if expanded else 0))
+        self.plan_toggle.setText(self._plan_text)
+
+    def rescaled(self):
+        """The window has another size of text and buttons now."""
+        now = ui_scale.factor()
+        self.log.rescaled(now / self._factor)
+        self._factor = now
+        ratio, size = self.devicePixelRatioF(), px(48)
+        picture = QtGui.QPixmap(os.path.join(os.path.dirname(__file__), "resources", "bone2ctrl_icon_192.png")).scaled(
+            int(size * ratio), int(size * ratio), qt_enum(QtCore.Qt, "AspectRatioMode", "KeepAspectRatio"),
+            qt_enum(QtCore.Qt, "TransformationMode", "SmoothTransformation"))
+        picture.setDevicePixelRatio(ratio)
+        self.badge.setPixmap(picture)
+        self._grow()
+        shown = not self.plan_box.isHidden()
+        self._show_plan(self._steps)
+        self.plan_box.setVisible(shown)
 
     def _toggle_settings(self):
         self.options_card.setVisible(self.settings_btn.isChecked())
 
     def _grow(self):
         lines=max(1,self.wish.document().size().height())
-        self.wish.setFixedHeight(int(min(110,max(42,lines*self.wish.fontMetrics().height()+19))))
+        edge=2*self.wish.document().documentMargin()+px(4)+2
+        self.wish.setFixedHeight(int(min(px(110),max(px(30),lines*self.wish.fontMetrics().height()+edge))))
 
     def eventFilter(self, obj, event):
         if obj is getattr(self,"wish",None):
@@ -605,7 +744,7 @@ class AiPanel(QtWidgets.QWidget):
         self._has_chat=False
         self._options={}
         self._summary=""
-        self._qa=[]
+        self._past=[]
         self.job_character=""
         self.log.reset()
         self.log.hide()
@@ -645,9 +784,8 @@ class AiPanel(QtWidgets.QWidget):
                          self.local_task.currentData()!="auto" else ("전체 세팅" if ko else "Full setup"))
         if options.get("file"):
             title=job.file_name(options["file"].split("|")[0])+"   ·   "+title
-        self.log.speaker("나" if ko else "You",True)
         self.log.message(title)
-        self.log.speaker(self.backend.title,False)
+        self.log.speaker(self.backend.title)
         self.wish.clear()
         self._last_query=request
         self._hint()
@@ -706,7 +844,7 @@ class AiPanel(QtWidgets.QWidget):
         self._installed = installed
         for i, p in enumerate(BACKENDS):
             if p.key in installed:
-                self.provider.setItemText(i, p.title + ("" if installed[p.key] else "  ({})".format(T("not installed"))))
+                self.provider.setItemData(i, "" if installed[p.key] else T("not installed"), NOTE)
         if not self.memory.get("provider") and self.backend is not local.LOCAL:
             here = next((i for i, p in enumerate(BACKENDS) if installed.get(p.key)), None)
             if here is not None:
@@ -786,6 +924,9 @@ class AiPanel(QtWidgets.QWidget):
             box.addItem(T("Default of the program"), "")
         for m in rows:
             box.addItem(m.label if p is local.LOCAL or m.label == m.id else "{}  ·  {}".format(m.label, m.id), m.id)
+            box.setItemData(box.count() - 1, m.label, TITLE)
+            if m.label != m.id and p is not local.LOCAL:
+                box.setItemData(box.count() - 1, m.id, NOTE)
         at = box.findData(wanted) if wanted else -1
         if at < 0 and not wanted:
             at = next((i for i in (box.findData(m) for m in PREFERRED) if i >= 0), 0) if rows or not self._is_service() \
@@ -794,6 +935,7 @@ class AiPanel(QtWidgets.QWidget):
         if at < 0:
             box.setEditText(wanted)
         box.blockSignals(False)
+        self.model_btn.sync()
         self._fill_efforts()
 
     def model_id(self):
@@ -862,7 +1004,7 @@ class AiPanel(QtWidgets.QWidget):
             self.model_state.setText("Qwen3 4B  ·  %s  ·  2.5 GB" % status)
             lite = mode=="lite" or mode=="auto" and not local.local_cpu.enough_memory()
             engine = ("경량 엔진" if ko else "Lite") if lite else "Qwen3 4B"
-            text = ('<b style="color:#7fcfb4">●  %s</b> &nbsp;·&nbsp; %s &nbsp;·&nbsp; %s' %
+            text = ('<b style="color:#7fcfb4">%s</b> &nbsp;·&nbsp; %s &nbsp;·&nbsp; %s' %
                     ("오프라인" if ko else "Offline", engine,
                      "API 키 및 GPU 불필요" if ko else "No API key or GPU needed"))
         elif self._is_service():
@@ -888,6 +1030,8 @@ class AiPanel(QtWidgets.QWidget):
                 error[:160].replace("<", "&lt;"))
         self.state.setText(text)
         self.state.setVisible(bool(text))
+        self.provider_btn.sync()
+        self.model_btn.sync()
 
     def _save_key(self):
         text = self.key.text().strip()
@@ -975,11 +1119,13 @@ class AiPanel(QtWidgets.QWidget):
         path = self.file.text().strip().strip('"')
         options = self.box._ai_options()
         options.update(file="", paths=[], character="")
+        follows=self.backend is local.LOCAL and not path and self.local_task.currentData()=="auto" and local_talk.follow(
+            self.wish.toPlainText(),self._past)
         if self.backend is local.LOCAL and local_plan.motion_request(self.wish.toPlainText(),self.local_task.currentData()):
             if path:
                 raise RuntimeError("파일을 비우고 체인을 선택하세요." if language()=="ko" else "Clear the file and select the chain.")
-        elif self.backend is local.LOCAL and (self.local_task.currentData()=="advice" or
-                not path and self.local_task.currentData()=="auto" and local_plan.question(self.wish.toPlainText())):
+        elif self.backend is local.LOCAL and not follows and (self.local_task.currentData()=="advice" or
+                not path and self.local_task.currentData()=="auto" and local_plan.readonly(self.wish.toPlainText())):
             self.local_task.setCurrentIndex(self.local_task.findData("advice"))
             people = [p for p in character.find() if p]
             if people:
@@ -1014,7 +1160,9 @@ class AiPanel(QtWidgets.QWidget):
         """A character with a rig or an animation: ask before anything is changed."""
         cancel = T("Cancel")
         if character.rigs_of(mine):
-            keep, again = T("Keep the rig, only check and repair"), T("Remove it and build a new one")
+            wish = self.wish.toPlainText().strip()
+            keep, again = T("Keep the rig, do what I wrote") if wish else T("Keep the rig, only check and repair"), T(
+                "Remove it and build a new one")
             got = cmds.confirmDialog(
                 title=T("This character already has a rig"), icon="question",
                 message=T("What should the AI do with the rig of {}?").format(character.label(mine)),
@@ -1022,7 +1170,8 @@ class AiPanel(QtWidgets.QWidget):
             if got == cancel:
                 return False
             options["may_replace_rig"] = got == again
-            options["only_check"] = got == keep
+            options["only_check"] = got == keep and not wish
+            options["keep_rig"] = got == keep
             if got == again:
                 options["note"] = "Remove the rig that is there now with remove_rig and build a new one."
         elif not self.box._qr_keys_ok({"animated": len(character.animated(mine))}):
@@ -1051,7 +1200,7 @@ class AiPanel(QtWidgets.QWidget):
         if not text:
             raise RuntimeError(T("Write what the AI should do next."))
         self._check_choice()
-        options = dict(self._options, file="", may_replace_rig=True, only_check=False, note="")
+        options = dict(self._options, file="", may_replace_rig=True, only_check=False, keep_rig=False, note="")
         options.update({k: v for k, v in self.box._ai_options().items()})
         options["character"] = self.job_character or options.get("character", "")
         self._run(options, text, self._summary or "(no report)")
@@ -1074,18 +1223,23 @@ class AiPanel(QtWidgets.QWidget):
                            local_confirm=self._confirm_local, local_picker=self.picker.isChecked(),
                            local_built=False, local_joints=cmds.ls(picked, uuid=True) if picked else [],
                            may_replace_rig=False)
+            from .motion_ot.bridge import play_range
+            nodes = cmds.ls(selection=True, long=True, type="transform") or []
+            options.update(local_chain=cmds.ls(nodes,uuid=True) if nodes else [],local_range=play_range())
             if local_plan.motion_request(request,options["local_task"]):
-                from .motion_ot.bridge import play_range
-                nodes = cmds.ls(selection=True, long=True, type="transform") or []
-                options.update(local_chain=cmds.ls(nodes,uuid=True) if nodes else [],local_range=play_range())
+                pass
             elif earlier and not options.get("character") and self.local_task.currentData()=="advice":
                 options["local_task"] = "advice"
             elif earlier and not options.get("character"):
                 raise RuntimeError(T("There is no character in the scene. Choose a character file first."))
         if p is local.LOCAL:
-            options["local_chat"]=list(self._qa)
+            now = self._picked()
+            options.update(local_past=list(self._past), local_now=now if self._past and now != self._past[-1]["picked"] else [])
+        now = cmds.ls(selection=True, objectsOnly=True, long=True, dagObjects=False) or []
+        options.update(picked=cmds.ls(now, uuid=True) if now else [], make_picker=self.box.make_picker, open_page="",
+                       chains_known=False)
         self._options = options
-        request = "\n".join(t for t in (options.get("note"), request) if t)
+        shown, request = request, "\n".join(t for t in (options.get("note"), request) if t)
         service = self._is_service()
         self.job = job.Job(
             options, p, self.model_id(), self.effort.currentData() or "", keys.load(p.key) if service else "",
@@ -1096,7 +1250,7 @@ class AiPanel(QtWidgets.QWidget):
         self.job.over.connect(self._over)
         self._began, self._doing, self._percent = time.time(), T("Starting {}…").format(p.title), None
         self.log.begin()
-        self._chat_turn(request,options)
+        self._chat_turn(shown,options)
         self.picker_btn.hide()
         self._show_running(True)
         self.busy.emit(True)
@@ -1109,6 +1263,13 @@ class AiPanel(QtWidgets.QWidget):
             self._ended()
             raise
 
+    @staticmethod
+    def _picked():
+        """Ids of the joints and controls that are selected."""
+        nodes = [n for n in cmds.ls(selection=True, long=True, type="transform") or [] if cmds.nodeType(n) == "joint" or
+                 cmds.listRelatives(n, shapes=True, type="nurbsCurve", fullPath=True)]
+        return sorted(cmds.ls(nodes, uuid=True)) if nodes else []
+
     def stop(self):
         if self.job is not None:
             self.job.stop()
@@ -1120,7 +1281,7 @@ class AiPanel(QtWidgets.QWidget):
             self.job.stop()
 
     def _show_running(self, on):
-        for w in (self.provider, self.model, self.effort, self.refresh, self.url_row, self.key_row, self.file, self.browse,
+        for w in (self.provider, self.model, self.provider_btn, self.model_btn, self.effort, self.refresh, self.url_row, self.key_row, self.file, self.browse,
                   self.wish, self.picker, self.start_btn, self.local_row, self.weights_row, self.examples):
             w.setEnabled(not on)
         self.start_btn.setVisible(not on)
@@ -1139,7 +1300,7 @@ class AiPanel(QtWidgets.QWidget):
         if kind == "tool":
             self.log.tool(e)
             self._percent = None
-            self._doing = T(TOOL_TITLES.get(e["name"], e["name"])) if e["state"] == "running" else T("Thinking…")
+            self._doing = tool_title(e) if e["state"] == "running" else T("Thinking…")
         elif kind == "progress":
             self._percent = e["percent"]
         elif kind in ("more", "text"):
@@ -1150,6 +1311,8 @@ class AiPanel(QtWidgets.QWidget):
             self._doing = T("Thinking…")
             if self.thoughts.isChecked() and e["text"].strip():
                 self.log.stream(e["text"], "think")
+        elif kind == "model":
+            self.log.line((T("Model: {}").format(e["text"]), "dim"))
         elif kind == "end":
             self.log.end()
         elif kind == "note":
@@ -1158,6 +1321,7 @@ class AiPanel(QtWidgets.QWidget):
         self._tick()
 
     def _show_plan(self, steps):
+        self._steps = steps
         while self.plan_lay.count():
             w = self.plan_lay.takeAt(0).widget()
             if w is not None:
@@ -1166,17 +1330,26 @@ class AiPanel(QtWidgets.QWidget):
         self.plan_box.setVisible(bool(steps))
         count=sum(1 for step in steps if step["status"]=="completed")
         self._plan_text=("작업 단계" if language()=="ko" else "Steps")+"    %d / %d" % (count,len(steps))
-        self.plan_scroll.setFixedHeight(min(145,10+len(steps)*(self.fontMetrics().height()+5)))
+        self.plan_scroll.setFixedHeight(min(px(145),px(10)+len(steps)*(self.fontMetrics().height()+px(5))))
         self._toggle_plan()
         for s in steps:
-            lbl = QtWidgets.QLabel("{}  {}".format(MARK[s["status"]], s["title"]))
+            lbl = QtWidgets.QLabel(s["title"])
             lbl.setTextFormat(qt_enum(QtCore.Qt, "TextFormat", "PlainText"))
             lbl.setWordWrap(True)
-            lbl.setStyleSheet("color: {}; {}".format(
-                {"completed": COLOR["done"], "in_progress": COLOR["run"], "stopped": COLOR["failed"],
-                 "skipped": COLOR["dim"]}.get(s["status"], COLOR["text"]),
-                "font-weight: bold;" if s["status"] == "in_progress" else ""))
-            self.plan_lay.addWidget(lbl)
+            now = s["status"] == "in_progress"
+            lbl.setStyleSheet("color: {}; {}".format(COLOR["text"] if now else COLOR["dim"], "font-weight: bold;" if now else ""))
+            lbl.setAlignment(qt_enum(QtCore.Qt, "AlignmentFlag", "AlignTop") | qt_enum(QtCore.Qt, "AlignmentFlag", "AlignLeft"))
+            with ui_scale.raw():
+                mark = Mark(s["status"], {"completed": COLOR["done"], "in_progress": COLOR["run"], "stopped": COLOR["failed"]}.get(
+                    s["status"], COLOR["dim"]))
+            line = QtWidgets.QWidget()
+            pair = QtWidgets.QHBoxLayout(line)
+            pair.setContentsMargins(0, 0, 0, 0)
+            pair.setSpacing(7)
+            pair.addWidget(mark)
+            pair.addWidget(lbl, 1)
+            self.plan_lay.addWidget(line)
+            ui_scale.fit(line)
 
     def _tick(self):
         if self.job is None or not is_valid(self):
@@ -1195,15 +1368,17 @@ class AiPanel(QtWidgets.QWidget):
         took = "{}:{:02d}".format(gone // 60, gone % 60)
         check = r.get("check") or {}
         left = problem_texts(check.get("problems"))
+        rec = self._options.pop("local_record", None)
+        if rec is not None:  # the last one stands at the end, also when it is an earlier one that was taken back
+            rec["picked"] = self._picked()
+            self._past = [r for r in self._past if r is not rec][-11:] + [rec]
         if r["finished"]:
             self._summary = r["summary"]
             answer=self._options.pop("local_answer",None)
             if answer:
-                self._qa=(self._qa+[(self._last_query[:180],answer[:280])])[-2:]
                 self.plan_box.hide()
             else:
-                self._qa=[]
-                self.log.line(("✔  " + T("Done in {}").format(took), "done", True))
+                self.log.line((T("Done in {}").format(took), "done", True))
             self.log.stream(answer or r["summary"])
             self.log.end()
             if left:
@@ -1216,19 +1391,27 @@ class AiPanel(QtWidgets.QWidget):
         elif r["stopped"]:
             self._summary = r["summary"] or "The user stopped the run."
             self._options.pop("local_answer",None)
-            self.log.line(("■  " + T("Stopped. What was done so far stays; Ctrl+Z takes it back step by step."), "run", True))
-            self.box._toast(T("The AI was stopped."))
+            if rec is not None and rec["state"] == "cancelled":
+                self.plan_box.hide()
+                self.log.line(("실행하지 않았습니다. 바꿀 내용을 적거나 ‘응’이라고 보내면 이어서 합니다." if language()=="ko" else
+                               "Nothing was run. Write what to change, or send ‘yes’ to go on.", "dim"))
+            else:
+                self.log.line((T("Stopped. What was done so far stays; Ctrl+Z takes it back step by step."), "run", True))
+                self.box._toast(T("The AI was stopped."))
         else:
             self._summary = r["summary"]
             self._options.pop("local_answer",None)
             unfinished = r["error"] == "unfinished"
-            self.log.line(("✘  " + (T("The AI ended before the job was finished. Another model or a higher effort may do "
+            self.log.line(((T("The AI ended before the job was finished. Another model or a higher effort may do "
                                       "better.") if unfinished else T("The AI could not go on: {}").format(r["error"][:600])),
                            "failed", True))
             if not unfinished and self.backend is not local.LOCAL and not self._is_service() and _ACCOUNT.search(r["error"]):
                 self.log.line((T("If it is about signing in, open {} once in a terminal and sign in there.").format(
                     self.backend.title), "dim"))
             self.box._toast(T("The AI could not finish the job."))
+        page = self._options.pop("open_page", "")
+        if page:
+            self.box.go(page)
         self.plan_toggle.setChecked(False)
         self._toggle_plan()
         if self.job_character or r["finished"]:
@@ -1248,9 +1431,9 @@ class AiPanel(QtWidgets.QWidget):
         if got.get("kept"):
             self.log.line((T("Your unsaved picker was kept here: {}").format(got["kept"]), "note"))
         if not got["buttons"]:
-            self.log.line(("✘  " + T("The picker could not be made: {}").format(got["message"]), "failed"))
+            self.log.line((T("The picker could not be made: {}").format(got["message"]), "failed"))
             return
-        self.log.line(("✔  " + T("Picker: {}").format(got["message"]), "done"))
+        self.log.line((T("Picker: {}").format(got["message"]), "done"))
         self.picker_btn.show()
 
     def _ended(self):

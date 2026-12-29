@@ -22,15 +22,19 @@ DOWNLOAD = ("https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/
             "a06e946bb6b655725eafa393f4a9745d460374c9/Qwen3-4B-Instruct-2507-Q4_K_M.gguf?download=true")
 _VERIFIED = {}
 ACTIONS = ("full", "import", "textures", "names", "detect", "rig", "face", "organize", "check", "repair",
-           "selected", "resize", "info", "advice", "unsupported")
+           "selected", "resize", "info", "advice", "parts", "feature", "unsupported")
 PROMPT = """Classify a request for Maya BONE2CTRL. Output a bracketed list of the minimal requested actions.
 full = complete setup. import = load file. textures = inspect textures. names = English bone naming.
 detect = identify anatomy. rig = build body controllers. face = make facial expression controls.
 organize = groups and layers. check = test. repair = fix. selected = add FK on selected joints.
+parts = add controllers on hair, clothes, skirt, tail, ears, wings or accessories.
+feature = one other function: hand pose, expression, IK/FK switch, foot roll, stretch, mirror, colors, shapes, locks, light, picker, motion.
 resize = scale existing controls. info = scene summary. advice = rigging question. unsupported = otherwise.
 Example: translate and rig with FK legs -> [names,rig]
 본 이름만 번역해 줘 -> [names]
 치마가 따라가게 전체 세팅 -> [full]
+트윈테일 움직일 수 있게 해줘 -> [parts]
+왼손 주먹 쥐게 -> [feature]
 """
 
 
@@ -123,6 +127,32 @@ def choices(tokens):
     return " | ".join(json.dumps(t) for t in tokens)
 
 
+class _Limits(ctypes.Structure):  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+    _fields_ = [("times", ctypes.c_int64 * 2), ("flags", ctypes.c_uint32), ("sizes", ctypes.c_size_t * 2),
+                ("active", ctypes.c_uint32), ("affinity", ctypes.c_size_t), ("priority", ctypes.c_uint32 * 2),
+                ("io", ctypes.c_uint64 * 6), ("memory", ctypes.c_size_t * 4)]
+
+
+def end_with_maya(process):
+    """Windows ends the model together with Maya, even when Maya crashes. Returns a handle to close when the model is done."""
+    try:
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateJobObjectW.restype = ctypes.c_void_p
+        kernel.CreateJobObjectW.argtypes = (ctypes.c_void_p, ctypes.c_wchar_p)
+        kernel.SetInformationJobObject.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32)
+        kernel.AssignProcessToJobObject.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
+        kernel.CloseHandle.argtypes = (ctypes.c_void_p,)
+        job = kernel.CreateJobObjectW(None, None)
+        if not job:
+            return lambda: None
+        limits = _Limits(flags=0x2000)  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        kernel.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+        kernel.AssignProcessToJobObject(job, int(process._handle))
+        return lambda: kernel.CloseHandle(job)
+    except (OSError, AttributeError, ValueError):
+        return lambda: None
+
+
 class CPU:
     def __init__(self, effort=""):
         self.cancel = threading.Event()
@@ -159,6 +189,7 @@ class CPU:
                 raise RuntimeError("Stopped")
             p = self.process = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                                 stderr=subprocess.PIPE, cwd=str(ROOT), env=env, creationflags=0x08000000)
+            release = end_with_maya(p)
             try:
                 if self.cancel.is_set():
                     self.stop()
@@ -169,6 +200,9 @@ class CPU:
                 raise RuntimeError("CPU inference timed out. Choose Lite.")
             finally:
                 self.process = None
+                if p.poll() is None:
+                    p.kill()
+                release()
             if p.returncode or self.cancel.is_set():
                 raise RuntimeError("CPU inference stopped (%s). Try Lite." % p.returncode)
             return re.sub(r"\s*\[end of text\]\s*$", "", out.decode("utf-8", "replace")).strip()
@@ -182,6 +216,14 @@ class CPU:
         if not words.issubset(ACTIONS):
             raise ValueError("Unknown operation.")
         return words
+
+    def pick(self, system, request, options, most=1):
+        """Some of `options`, and nothing else: the grammar leaves the model no other answer."""
+        grammar = 'root ::= item' + (' ("," item){0,%d}' % (most - 1) if most > 1 else "") + "\nitem ::= " + choices(options) + "\n"
+        got = self.infer(system, request, 12 * most, grammar).split(",")
+        if not set(got).issubset(options):
+            raise ValueError("Incomplete answer.")
+        return list(dict.fromkeys(got))
 
     def translate(self, words):
         # Output has no tool or argument channel. The caller handles ambiguous words without guessing.

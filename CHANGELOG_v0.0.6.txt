@@ -1,0 +1,85 @@
+BONE2CTRL Release v0.0.6
+
+AI 어시스턴트 · 머리카락과 옷에 컨트롤러를 만듭니다
+"머리카락, 옷에 컨트롤러를 추가해줘"처럼 말하면 됩니다. 씬의 본을 머리카락, 치마, 옷, 귀, 꼬리, 장식으로 자동 진단한 뒤 FK 컨트롤러를 만듭니다.
+이름뿐 아니라 뼈의 위치와 스킨도 보고 판단합니다. 진단만 받고 싶으면 "머리카락이랑 옷 본 진단해줘"라고 하세요.
+리그가 이미 있어도, 없어도 됩니다. 색, 모양, 크기, 선 굵기도 함께 말할 수 있습니다. 한 번에 Ctrl+Z로 되돌릴 수 있습니다.
+
+AI 어시스턴트 · 플러그인의 기능을 직접 씁니다
+FK 컨트롤러, 팔다리, 척추, 발, 손가락, 스타일, 미러, 얼굴, 정리 등의 기능을 AI가 찾아서 실행합니다. 로컬 AI와 외부 AI 모두 됩니다.
+파일을 고르거나 답변을 붙여 넣는 창처럼 사람이 직접 해야 하는 것은 빠져 있습니다.
+
+AI 어시스턴트 · 화면
+내가 보낸 말에 말풍선 배경이 생겼습니다.
+AI와 모델을 고르는 칸을 새로 만들었습니다. 검색할 수 있고, 목록에 없는 모델 이름을 직접 넣을 수도 있습니다.
+Claude Code의 모델에 버전이 나옵니다(예: Opus 5.6). 'always the newest'가 붙은 항목은 늘 최신 모델을 씁니다.
+
+로컬 AI · 답하면 바로 꺼집니다
+Qwen3 4B는 답을 하나 마칠 때마다 종료되어 메모리를 돌려줍니다. Maya가 갑자기 꺼져도 남지 않습니다.
+
+로컬 AI · 이어서 한 말을 알아듣습니다
+컨트롤러를 만든 다음 "더 크게", "빨간색으로", "옷도", "몇 개야?", "취소", "다시 해줘"라고 하면 방금 한 일을 이어서 합니다. 경량 모드와 Qwen3 4B 모두 됩니다.
+
+세컨더리 컨트롤러는 큐브입니다
+머리카락, 옷 같은 세컨더리 본에는 따로 말하지 않으면 큐브를 만듭니다. "세컨더리 만들어줘"라고 해도 됩니다. 다른 모양은 "원형으로"처럼 말하세요.
+
+컨트롤러 색 · 3ds Max와 같습니다
+캐릭터의 왼쪽은 파랑, 오른쪽은 초록, 가운데는 노랑입니다. 팔다리, 손가락, 얼굴, 피커가 모두 같습니다.
+이름에 좌우가 없는 머리카락과 옷은 위치를 보고 색을 정합니다. 이미 만든 리그는 컨트롤러 스타일 > 좌우별 색으로 바꿀 수 있습니다.
+
+화면 크기
+고해상도 태블릿이나 노트북에서 창이 작게 나오던 문제를 고쳤습니다. 모니터에 맞춰 크기를 정하고, 창을 다른 모니터로 옮기면 다시 맞춥니다.
+설정 > 일반 > 화면 크기나 Ctrl과 +, -로 바꿀 수 있습니다. 모니터마다 따로 기억하고, Ctrl+0은 자동으로 되돌립니다.
+
+아이콘
+보내기, 멈추기, 첨부, 작업 단계 아이콘을 새로 그렸습니다. 이제 버튼 한가운데에 있습니다.
+플러그인 아이콘도 새 그림입니다. 셸프, 창, AI 화면에 나옵니다.
+
+업데이트 알림
+새 버전이 나오면 창 오른쪽 위에 작은 알림이 뜹니다. '업데이트'를 누르면 GitHub 릴리즈에서 받아 검사한 뒤 설치합니다. ×를 누르면 그 버전은 다시 알리지 않습니다.
+설정 > 정보에서 끄거나 바로 확인할 수 있습니다.
+
+업데이트한 뒤에는 Maya를 다시 켜세요.
+
+----------------------------------------------------------------------
+
+AI Assistance · Controls on hair and clothes
+Just ask: "Add controllers to the hair and clothes". The joints of the scene are sorted into hair, skirt, clothes, ears, tail and accessories, then get FK controls.
+It looks at the place of the joints and at the skin, not only at names. Ask "Diagnose hair and clothes bones" to only see the result.
+It works with and without a rig. Color, shape, size and line width can be part of the request. One Ctrl+Z takes it back.
+
+AI Assistance · Uses the features of the plug-in
+The AI finds and runs the features for FK controls, arms and legs, spine, feet, fingers, style, mirror, face, cleaning up and more. This works with the local AI and with the others.
+Windows that need you, such as choosing a file or pasting an answer, are left out.
+
+AI Assistance · Look
+Your own messages stand on a background.
+The AI and the model are chosen in a new list with a search field. A model that is not in the list can be typed.
+Claude Code models show their version, such as Opus 5.6. Entries marked 'always the newest' use the newest model.
+
+Local AI · Closes after each answer
+Qwen3 4B ends after every answer and gives its memory back. It does not stay behind when Maya stops suddenly.
+
+Local AI · Understands what you say next
+After making controls, say "bigger", "in red", "the clothes too", "how many?", "undo that" or "do it again". It goes on from what it just did, in Lite and with Qwen3 4B.
+
+Secondary controls are cubes
+Hair, clothes and other secondary bones get cubes unless you ask for another shape. "Make the secondary controls" works too.
+
+Control colors · As in 3ds Max
+The character's left is blue, its right is green, the middle is yellow: limbs, fingers, face and picker alike.
+Hair and clothes without a side in their name are colored by where they are. For rigs you have already, use Control Style > Color by side.
+
+Interface size
+The window was too small on tablets and laptops with a high resolution. It now fits the screen, and fits itself again when you move it to another one.
+Change it in Settings > General > Interface size or with Ctrl and + or -. Each screen keeps its own size, and Ctrl+0 goes back to automatic.
+
+Icons
+Send, stop, attach and the steps have new icons that stand in the middle of their buttons.
+The plug-in has a new icon as well: on the shelf, the window and the AI page.
+
+Update notice
+A small notice at the top right of the window tells you about a new version. Update downloads it from the GitHub releases, checks it and installs it. The cross hides that version.
+Switch it off or look right away in Settings > About.
+
+Restart Maya after the update.

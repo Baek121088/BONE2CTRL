@@ -8,6 +8,7 @@ import re
 from maya import cmds
 from maya.api import OpenMaya as om
 
+from . import side_colors
 from . import character
 from .math_utils import (
     char_unit,
@@ -1424,8 +1425,8 @@ def build_eye_aim_rig(aim_distance=30.0, ctrl_size=1.0):
 
     l_ctrl = make_curve("Circle", normal="Z", radius=eye_span * 0.22 * ctrl_size, name=unique_name("Eye_L_Aim_ctrl"))
     r_ctrl = make_curve("Circle", normal="Z", radius=eye_span * 0.22 * ctrl_size, name=unique_name("Eye_R_Aim_ctrl"))
-    set_curve_color(l_ctrl, (1.0, 0.25, 0.25))
-    set_curve_color(r_ctrl, (0.25, 0.55, 1.0))
+    set_curve_color(l_ctrl, side_colors.LEFT)
+    set_curve_color(r_ctrl, side_colors.RIGHT)
     set_curve_width(l_ctrl, 2.0)
     set_curve_width(r_ctrl, 2.0)
 
@@ -2765,9 +2766,9 @@ def build_facial_joint_controls(ctrl_size=1.0):
         low = sn.lower()
         rad = 0.85 * ctrl_size * unit
         if "hidari" in low or low.endswith("_l"):
-            rgb = (1.0, 0.28, 0.28)
+            rgb = side_colors.LEFT
         elif "migi" in low or low.endswith("_r"):
-            rgb = (0.28, 0.58, 1.0)
+            rgb = side_colors.RIGHT
         elif "tongue" in low or (low.startswith("shita") and low != "shita_"):
             rgb = (1.0, 0.45, 0.72)
             rad = 0.65 * ctrl_size * unit

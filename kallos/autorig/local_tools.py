@@ -2,14 +2,15 @@
 """Private Maya operations. No change to the CLI or HTTP tool registry."""
 import json
 import math
+import re
 from maya import cmds
-from .. import character, orient_fk, styler, limb_rig, bone_renamer
+from .. import character, orient_fk, part_fk, styler, limb_rig, bone_renamer
 from . import local_names
 from . import local_paths
 from . import tools, check
 
 
-def _selected(box, factor):
+def _selected(box, factor, **look):
     ids = box.options.get("local_joints") or []
     with box.scope():
         own = set(character.scan_joints())
@@ -18,8 +19,10 @@ def _selected(box, factor):
             raise tools.ToolError("Select joints of this character only.")
         if character.animated(targets) or any(cmds.referenceQuery(j, isNodeReferenced=True) for j in targets):
             raise tools.ToolError("Animated or referenced joints cannot be changed here.")
-        cmds.select(targets, replace=True)
-        return orient_fk.create_controls(hierarchy=False, size=factor)
+        tools.quiet_select(targets)
+        from . import features
+        look.setdefault("shape", features.part_fk.usual_shape(targets))
+        return orient_fk.create_controls(hierarchy=look.pop("children", False), **features.look_args(size=factor, **look))
 
 
 def _resize(box, factor, color=False):
@@ -28,6 +31,8 @@ def _resize(box, factor, color=False):
         if len(rigs) != 1:
             raise tools.ToolError("Choose one character with a body rig.")
         controls = check._controls(cmds.ls(rigs[0], long=True)[0])
+        if color:  # hair and clothes as well
+            controls = list(dict.fromkeys(list(controls) + [c for c in cmds.ls(part_fk.controls_of(), long=True)]))
         if not color:
             controls = [c for c in controls if not any(cmds.listConnections(s+".create",s=True,d=False)
                         for s in styler._editable_curve_shapes(c))]
@@ -147,6 +152,33 @@ def _overlap(box, **flags):
     return apply_motion(box, **flags)
 
 
+_PICKING = re.compile(r"\W*(?:select|hilite|pickWalk|selectMode|SelectTool)\b", re.I)
+
+
+def _undo_request(box):
+    """Takes back all steps of an earlier request, as long as nothing but selecting was done since."""
+    done = []
+    for chunk in reversed(box.options.get("local_undo") or []):
+        if chunk.endswith(": import_model"):
+            break  # the character stays
+        passed = 0
+        while cmds.undoInfo(q=True, undoName=True) != chunk:
+            if passed > 40 or not _PICKING.match(cmds.undoInfo(q=True, undoName=True) or ""):
+                for _i in range(passed):
+                    cmds.redo()
+                if done:
+                    return {"undone": done, "all": False}
+                raise tools.ToolError("Something else was changed since then, so it stays.")
+            cmds.undo()
+            passed += 1
+        cmds.undo()
+        done.append(chunk.split(": ")[-1])
+    if not done:
+        raise tools.ToolError("Nothing to take back.")
+    box.detection = box.checked = None
+    return {"undone": done, "all": True}
+
+
 EXTRA = {n: dict(name=n, stage="rig", changes=True, fn=f)
          for n, f in (("selected_fk", _selected), ("resize_controls", _resize),
                       ("color_controls", _resize), ("switch_limbs", _switch))}
@@ -157,11 +189,15 @@ EXTRA["picked_labels"] = dict(name="picked_labels",stage="names",changes=False,f
 EXTRA["picked_translate"] = dict(name="picked_translate",stage="names",changes=True,fn=_picked_translate)
 
 
+EXTRA["undo_request"] = dict(name="undo_request",stage="other",changes=True,fn=_undo_request)
+
+
 class LocalBox(tools.Toolbox):
     # Separate allowlist. New external-provider tools do not become local capabilities implicitly.
     SHARED = frozenset(("scene_status", "import_model", "check_textures", "list_bones",
                         "translate_bones", "clean_duplicate_bones", "detect_rig", "build_rig",
-                        "list_morphs", "build_face", "organize", "check_rig", "repair"))
+                        "list_morphs", "build_face", "organize", "check_rig", "repair",
+                        "diagnose_parts", "add_part_fk", "run_feature"))
 
     def spec(self, name):
         return tools.find_spec(name) if name in self.SHARED else EXTRA.get(name)
@@ -182,7 +218,18 @@ class LocalBox(tools.Toolbox):
             # The preview explicitly distinguishes "keep names" from translation.
             self.asked_names = True
         if name not in EXTRA:
-            return super(LocalBox, self).run(name, args)
+            depth = len(self.chunks)
+            text, failed = super(LocalBox, self).run(name, args)
+            if failed and name in ("add_part_fk", "run_feature") and len(self.chunks) > depth and \
+                    cmds.undoInfo(q=True, undoName=True) == self.chunks[-1]:
+                cmds.undo()
+                self.chunks.pop()
+            return text, failed
+        if name == "undo_request":  # outside of an undo step of its own
+            try:
+                return json.dumps(_undo_request(self)), False
+            except tools.ToolError as exc:
+                return str(exc), True
         depth = len(self.chunks)
         try:
             if name in ("picked_labels","picked_translate","local_overlap"):
@@ -196,7 +243,7 @@ class LocalBox(tools.Toolbox):
             factor = float(args["factor"])
             if not math.isfinite(factor) or not 0.1 <= factor <= 5.0:
                 raise ValueError("Invalid scale")
-            return json.dumps(self._call(EXTRA[name], {"factor": factor})), False
+            return json.dumps(self._call(EXTRA[name], dict(args, factor=factor))), False
         except Exception as exc:
             if len(self.chunks)>depth and cmds.undoInfo(q=True,undoName=True)==self.chunks[-1]:
                 cmds.undo()

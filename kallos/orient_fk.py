@@ -15,7 +15,9 @@ Key safety guarantees:
 """
 
 from maya import cmds
+import maya.api.OpenMaya as om
 
+from . import side_colors
 from .math_utils import (
     EPS,
     IDENT3,
@@ -399,7 +401,6 @@ _IDLE_TYPES = ("dagPose", "objectSet", "displayLayer", "nodeGraphEditorInfo", "h
 
 def _weighted_joints(clusters):
     """Joints that really move points of these skinClusters. A cluster that cannot be read counts with all its joints."""
-    import maya.api.OpenMaya as om
     import maya.api.OpenMayaAnim as oma
 
     found = set()
@@ -464,6 +465,62 @@ def joints_without_effect(joints):
     return set(joints) - useful
 
 
+def _parent_offset(joint):
+    """The plug that drives the offset parent matrix of a joint, or ""."""
+    plug = joint + ".offsetParentMatrix"
+    if not cmds.objExists(plug):
+        return ""
+    return (cmds.listConnections(plug, source=True, destination=False, plugs=True, skipConversionNodes=True) or [""])[0]
+
+
+def _swing_group(joint, parent, swing, dest, name, follow, cons_grp):
+    """A group that turns as the joint would: the control then rides on Skirt Follow instead of cancelling it.
+
+    A joint is local * offset matrix * parent. The first group is the parent, the second one adds the offset matrix.
+    """
+    space = cmds.ls(cmds.group(empty=True, name=unique_name(name + "_space"), parent=dest), long=True)[0]
+    if parent is not None:
+        cmds.matchTransform(space, parent, position=True, rotation=True)
+        if follow:
+            cons = cmds.parentConstraint(parent, space, maintainOffset=False)[0]
+            cmds.parent(cons, cons_grp)
+    turn = cmds.ls(cmds.group(empty=True, name=unique_name(name + "_swing"), parent=space), long=True)[0]
+    cmds.connectAttr(swing, turn + ".offsetParentMatrix")
+    return turn
+
+
+def is_fk_driven(joint, plug):
+    """True if this channel follows an FK control that create_controls made."""
+    source = cmds.listConnections(plug, source=True, destination=False) or []
+    if not source or cmds.nodeType(source[0]) not in ("parentConstraint", "scaleConstraint"):
+        return False
+    ctrl = find_existing_control_for_joint(joint)
+    return bool(ctrl) and get_str_attr(ctrl, "rtControlRole", "") == "FK"
+
+
+def ride_on(joint, swing):
+    """The FK control of this joint now turns with `swing`, the plug that drives the offset matrix of the joint."""
+    ctrl = find_existing_control_for_joint(joint)
+    if not ctrl or get_str_attr(ctrl, "rtControlRole", "") != "FK":
+        return
+    off, pj = ctrl.rpartition("|")[0], parent_of(joint)
+    if not off.endswith("_offset") or not cmds.objExists(off):
+        return
+    dest = off.rpartition("|")[0]
+    if dest.endswith("_swing"):  # from an earlier build that was removed
+        cmds.connectAttr(swing, dest + ".offsetParentMatrix", force=True)
+        return
+    old = [n for n in cmds.listConnections(off, source=True, destination=False, type="parentConstraint") or []]
+    group = (cmds.listRelatives(old[0], parent=True, fullPath=True) or [None])[0] if old else None
+    space = pj if pj is not None else dest
+    here = om.MMatrix(cmds.getAttr(off + ".worldMatrix[0]")) * om.MMatrix(cmds.getAttr(space + ".worldInverseMatrix[0]"))
+    if old:
+        cmds.delete(list(dict.fromkeys(old)))
+    turn = _swing_group(joint, pj, swing, dest, short_name(ctrl), bool(old), group)
+    off = cmds.ls(cmds.parent(off, turn)[0], long=True)[0]
+    cmds.xform(off, matrix=list(here), objectSpace=True)
+
+
 @undoable
 @sort_after
 @paused()
@@ -473,9 +530,9 @@ def create_controls(
     size=1.0,
     left_tok="_L, L_, hidari",
     right_tok="_R, R_, migi",
-    col_left=(1.0, 0.25, 0.25),
-    col_mid=(1.0, 0.85, 0.15),
-    col_right=(0.25, 0.55, 1.0),
+    col_left=side_colors.LEFT,
+    col_mid=side_colors.CENTER,
+    col_right=side_colors.RIGHT,
     hierarchy=True,
     follow_parent=True,
     scale_constraint=False,
@@ -483,17 +540,22 @@ def create_controls(
     skip_fkik=True,
     skip_existing=True,
     skip_idle=False,
+    joints=None,
 ):
     """Create FK controls for selected joints, safely skipping FK/IK or already-controlled joints.
 
-    `skip_idle`: also leave out joints that move nothing, unless only such joints are selected."""
-    chosen = selected_joints()
+    `skip_idle`: also leave out joints that move nothing, unless only such joints are selected.
+    `joints`: work on these (long names) instead of the selection."""
+    chosen = list(joints) if joints is not None else selected_joints()
     all_targets = collect_joints(chosen, hierarchy)
     idle = joints_without_effect(all_targets) if skip_idle else set()
     if idle.issuperset(chosen):
         idle = set()
     fkik_joints = get_fkik_driven_joints() if skip_fkik else set()
 
+    from . import part_sense
+
+    sides = part_sense.sides(all_targets)
     targets = []
     skipped_fkik = 0
     skipped_existing = 0
@@ -526,6 +588,7 @@ def create_controls(
     )[0]
     cmds.setAttr(cons_grp + ".visibility", 0)
     ctrl_of, made = {}, []
+    swings = {j: _parent_offset(j) for j in targets}  # Skirt Follow turns a bone through its offset matrix
 
     for j in targets:
         short = short_name(j)
@@ -539,14 +602,16 @@ def create_controls(
         ctrl = cmds.ls(cmds.parent(ctrl, off, relative=True)[0], long=True)[0]
         pj = parent_of(j)
         dest = ctrl_of[pj] if pj in ctrl_of else ctrl_grp
+        if swings[j]:
+            dest = _swing_group(j, pj, swings[j], dest, cname, pj not in ctrl_of, cons_grp)
         off = cmds.ls(cmds.parent(off, dest)[0], long=True)[0]
         ctrl = off + "|" + ctrl.split("|")[-1]
         ctrl_of[j] = ctrl
         made.append((j, ctrl, off, pj))
 
-        if has_token(short, left_tok):
+        if has_token(short, left_tok) or not has_token(short, right_tok) and sides.get(j) == "L":
             rgb = col_left
-        elif has_token(short, right_tok):
+        elif has_token(short, right_tok) or sides.get(j) == "R":
             rgb = col_right
         else:
             rgb = col_mid
@@ -565,7 +630,7 @@ def create_controls(
         nodes = [cmds.parentConstraint(ctrl, j, maintainOffset=True)[0]]
         if scale_constraint:
             nodes.append(cmds.scaleConstraint(ctrl, j, maintainOffset=True)[0])
-        if follow_parent and pj is not None and pj not in ctrl_of:
+        if follow_parent and pj is not None and pj not in ctrl_of and not swings[j]:
             nodes.append(cmds.parentConstraint(pj, off, maintainOffset=True)[0])
         for n in nodes:
             cmds.parent(n, cons_grp)

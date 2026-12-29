@@ -27,10 +27,10 @@ from kallos.picker.i18n import t, t_html
 SWATCH_COLORS = [
     ("#E5B94E", "Center Gold"),
     ("#4E9AE5", "Left Blue"),
-    ("#E55E5E", "Right Red"),
+    ("#45B05A", "Right Green"),
     ("#8BC34A", "Root Green"),
     ("#64C7D9", "Left PV Cyan"),
-    ("#F08C5B", "Right PV Orange"),
+    ("#A3D65C", "Right PV Lime"),
     ("#A57CE5", "Switch Purple"),
     ("#5a9bd6", "Maya Blue"),
 ]
